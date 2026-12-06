@@ -1,0 +1,41 @@
+{
+  "$comment": "Multiple roots (two unrelated silos in one chart) plus the document-level attachment path for groups and overlays: members are listed by id reference here rather than with inline `group` fields on the nodes. Both paths are supported and may be mixed; explicit members come first, then inline ones in walk order.",
+
+  "diagram": {
+    "title": "Project Kestrel — Two Silos",
+    "theme": "house-default@1.0",
+    "label_policy": "grey-100"
+  },
+
+  "roots": [
+    {
+      "id": "spv-a",
+      "name": "Kestrel Sponsor A SCSp",
+      "jurisdiction": "LU",
+      "tags": ["Sponsor"],
+      "kind": "sponsor",
+      "children": [
+        { "id": "hold-a", "name": "Kestrel HoldCo A Limited", "jurisdiction": "GB", "tags": ["Borrower"], "pct": 100 }
+      ]
+    },
+    {
+      "id": "spv-b",
+      "name": "Kestrel Sponsor B SCSp",
+      "jurisdiction": "LU",
+      "tags": ["Sponsor"],
+      "kind": "sponsor",
+      "children": [
+        { "id": "hold-b", "name": "Kestrel HoldCo B Limited", "jurisdiction": "GB", "tags": ["Guarantor"], "pct": 100 }
+      ]
+    }
+  ],
+
+  "groups": [
+    { "id": "silo-a", "label": "Silo A", "members": ["hold-a"] },
+    { "id": "silo-b", "label": "Silo B", "members": ["hold-b"] }
+  ],
+
+  "overlays": [
+    { "id": "guarantors", "label": "Guarantor Group", "members": ["hold-b"], "style": "dashed-green" }
+  ]
+}

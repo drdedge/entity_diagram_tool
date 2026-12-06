@@ -1,0 +1,42 @@
+# YAML twin of d1-derived-ids.json (R18.2 / FR-27b rule 1).
+#
+# Hand-authored against the DERIVED ids, so it pins the derivation rule: change
+# the slug rule and this pair stops hash-matching. Entity, holding and group
+# member order is the nested walk order — node, then its co-owners, then its
+# children — which is what a YAML author would write anyway.
+diagram:
+  title: Project Kestrel — Derived Ids
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  label_policy: grey-100
+
+entities:
+  - { id: kestrel-topco-s-a-r-l, name: Kestrel TopCo S.à r.l., jurisdiction: LU }
+  - { id: kestrel-bidco-limited, name: Kestrel BidCo Limited, jurisdiction: GB, tags: [Borrower], footnotes: [1] }
+  - { id: kestrel-polska-sp-z-o-o, name: Kestrel Polska sp. z o.o., jurisdiction: PL, tags: [Guarantor] }
+  - { id: kestrel-turkey-a-s, name: Kestrel Turkey A.Ş., jurisdiction: TR, tags: [Non-Guarantor], other_holders: "25% held by local minority shareholders" }
+  - { id: kestrel-finance-designated-activity-company-irel, name: Kestrel Finance Designated Activity Company (Ireland) Limited, short: Kestrel FinCo DAC, jurisdiction: IE, tags: [Issuer] }
+  - { id: kestrel-nova-jv-b-v, name: Kestrel-Nova JV B.V., jurisdiction: NL, kind: jv }
+  - { id: nova-holdings-b-v, name: Nova Holdings B.V., jurisdiction: NL, tags: [JV Partner], external: true }
+
+holdings:
+  - { parent: kestrel-topco-s-a-r-l, child: kestrel-bidco-limited, pct: 100 }
+  - { parent: kestrel-bidco-limited, child: kestrel-polska-sp-z-o-o, pct: 100 }
+  - { parent: kestrel-bidco-limited, child: kestrel-turkey-a-s, pct: 75 }
+  - { parent: kestrel-bidco-limited, child: kestrel-finance-designated-activity-company-irel, pct: 100 }
+  - { parent: kestrel-bidco-limited, child: kestrel-nova-jv-b-v, pct: 50 }
+  - { parent: nova-holdings-b-v, child: kestrel-nova-jv-b-v, pct: 50, style: dashed }
+
+groups:
+  - id: restricted
+    label: Restricted Group
+    members: [kestrel-bidco-limited, kestrel-polska-sp-z-o-o, kestrel-turkey-a-s, kestrel-finance-designated-activity-company-irel]
+
+overlays:
+  - id: guarantors
+    label: Guarantor Group
+    members: [kestrel-bidco-limited, kestrel-polska-sp-z-o-o]
+    style: dashed-green
+
+footnotes:
+  - { id: 1, text: "€200m TLB borrowed at BidCo level." }

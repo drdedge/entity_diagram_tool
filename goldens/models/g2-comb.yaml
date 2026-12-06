@@ -1,0 +1,36 @@
+# Golden 2 — Comb (spec §8.2)
+# BidCo with 9 OpCos wrapping into two centred rows under ONE bus.
+# Pass bar: % on every drop, rows centred, equal gutters, no collisions.
+diagram:
+  title: Project Falcon — Operating Subsidiaries
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  label_policy: show
+  comb_max: 5
+  target:
+    template: templates/house-deck.potx
+    layout: Structure Chart
+    region: content
+
+entities:
+  - { id: bidco,  name: Falcon BidCo Limited, jurisdiction: GB, tags: [Borrower] }
+  - { id: op-uk,  name: Falcon Operations (UK) Limited, short: Falcon UK, jurisdiction: GB, tags: [Guarantor] }
+  - { id: op-ie,  name: Falcon Ireland Limited, jurisdiction: IE, tags: [Guarantor] }
+  - { id: op-de,  name: Falcon Deutschland GmbH, jurisdiction: DE, tags: [Guarantor] }
+  - { id: op-nl,  name: Falcon Nederland B.V., jurisdiction: NL, tags: [Guarantor] }
+  - { id: op-fr,  name: Falcon France SAS, jurisdiction: FR, tags: [Guarantor] }
+  - { id: op-es,  name: Falcon España S.L.U., jurisdiction: ES, tags: [Non-Guarantor] }
+  - { id: op-it,  name: Falcon Italia S.r.l., jurisdiction: IT, tags: [Non-Guarantor], other_holders: "5.1% held by local minority shareholders" }
+  - { id: op-pl,  name: Falcon Polska sp. z o.o., jurisdiction: PL, tags: [Non-Guarantor] }
+  - { id: op-se,  name: Falcon Sverige AB, jurisdiction: SE, tags: [Non-Guarantor] }
+
+holdings:
+  - { parent: bidco, child: op-uk, pct: 100 }
+  - { parent: bidco, child: op-ie, pct: 100 }
+  - { parent: bidco, child: op-de, pct: 100 }
+  - { parent: bidco, child: op-nl, pct: 100 }
+  - { parent: bidco, child: op-fr, pct: 100 }
+  - { parent: bidco, child: op-es, pct: 100 }
+  - { parent: bidco, child: op-it, pct: 94.9 }
+  - { parent: bidco, child: op-pl, pct: 100 }
+  - { parent: bidco, child: op-se, pct: 100 }

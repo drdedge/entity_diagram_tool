@@ -1,0 +1,23 @@
+# Project Falcon, the following quarter: the register a diff is actually run against.
+# Sponsor stake diluted 90% -> 72.4%, France sold, Spain acquired, Nederland renamed.
+# Used by the FR-26 diff render fixture (harness/ext-v1scope.mjs).
+# title: Project Falcon — Group Structure
+# as_at: 2026-09-30
+# theme: house-default@1.0
+# label_policy: grey-100
+# source: Company information; structure as at 30 September 2026.
+# target.template: templates/house-deck.potx
+# target.layout: Structure Chart
+# target.region: content
+# group restricted: Restricted Group
+id,entity,parent,%,jurisdiction,tags,kind,short,group,footnote
+fund,Example Credit Fund IV SCSp,,,LU,Sponsor,sponsor,Fund IV,,
+mgmt,Management,,,,Management,management,,,
+topco,Falcon TopCo S.à r.l.,fund,72.4,LU,,,,Restricted Group,
+topco,Falcon TopCo S.à r.l.,mgmt,27.6,LU,,,,Restricted Group,
+bidco,Falcon BidCo Limited,topco,100%,GB,Borrower,,,Restricted Group,€350m TLB and €60m RCF borrowed at BidCo level.
+opco-uk,Falcon Operations (UK) Limited,bidco,100%,GB,Guarantor,,,Restricted Group,
+opco-ie,Falcon Ireland Limited,bidco,100%,IE,Guarantor,,,Restricted Group,
+opco-de,Falcon Deutschland GmbH,bidco,100%,DE,Guarantor,,,Restricted Group,
+opco-nl,Falcon Benelux B.V.,bidco,100%,NL,Non-Guarantor,,,Restricted Group,
+opco-es,Falcon España S.L.,bidco,100%,ES,Non-Guarantor,,,Restricted Group,

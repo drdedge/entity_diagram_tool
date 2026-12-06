@@ -1,0 +1,80 @@
+{
+  "$comment": "Derived-id fixture (FR-27b rule 1). NOT ONE EXPLICIT ID IN THE FILE — every entity id in the imported model comes out of the name-derivation rule, and this file must import hash-equal to its YAML twin d1-derived-ids.yaml, which spells those ids out. Covers diacritics (Ş -> s, à -> a), the undecomposable l-stroke via Polska's o.o., punctuation runs collapsing to a single '-', and the 48-character cap (the Irish FinCo's name is 59 characters slugged and lands on 'kestrel-finance-designated-activity-company-irel').",
+
+  "diagram": {
+    "title": "Project Kestrel — Derived Ids",
+    "as_at": "2026-06-30",
+    "theme": "house-default@1.0",
+    "label_policy": "grey-100"
+  },
+
+  "tree": {
+    "name": "Kestrel TopCo S.à r.l.",
+    "jurisdiction": "LU",
+    "children": [
+      {
+        "name": "Kestrel BidCo Limited",
+        "jurisdiction": "GB",
+        "tags": ["Borrower"],
+        "footnotes": [1],
+        "pct": 100,
+        "group": "restricted",
+        "overlay": "guarantors",
+        "children": [
+          {
+            "name": "Kestrel Polska sp. z o.o.",
+            "jurisdiction": "PL",
+            "tags": ["Guarantor"],
+            "pct": 100,
+            "group": "restricted",
+            "overlay": "guarantors"
+          },
+          {
+            "name": "Kestrel Turkey A.Ş.",
+            "jurisdiction": "TR",
+            "tags": ["Non-Guarantor"],
+            "other_holders": "25% held by local minority shareholders",
+            "pct": 75,
+            "group": "restricted"
+          },
+          {
+            "name": "Kestrel Finance Designated Activity Company (Ireland) Limited",
+            "short": "Kestrel FinCo DAC",
+            "jurisdiction": "IE",
+            "tags": ["Issuer"],
+            "pct": 100,
+            "group": "restricted"
+          },
+          {
+            "name": "Kestrel-Nova JV B.V.",
+            "jurisdiction": "NL",
+            "kind": "jv",
+            "pct": 50,
+            "other_owners": [
+              {
+                "name": "Nova Holdings B.V.",
+                "jurisdiction": "NL",
+                "tags": ["JV Partner"],
+                "external": true,
+                "pct": 50,
+                "style": "dashed"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+
+  "groups": [
+    { "id": "restricted", "label": "Restricted Group" }
+  ],
+
+  "overlays": [
+    { "id": "guarantors", "label": "Guarantor Group", "style": "dashed-green" }
+  ],
+
+  "footnotes": [
+    { "id": 1, "text": "€200m TLB borrowed at BidCo level." }
+  ]
+}

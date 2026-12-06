@@ -1,0 +1,266 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://structchart.dev/schemas/model.schema.json",
+  "title": "structchart model",
+  "description": "Source of truth for an entity / holding-structure chart. Spec v0.2 §4.",
+  "type": "object",
+  "required": ["diagram", "entities", "holdings"],
+  "additionalProperties": false,
+  "properties": {
+    "diagram": {
+      "type": "object",
+      "required": ["title"],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "type": "string" },
+        "as_at": { "type": "string", "format": "date" },
+        "theme": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*@[0-9]+\\.[0-9]+$",
+          "description": "Pinned theme version, e.g. house-default@1.2 (FR-20)."
+        },
+        "source": { "type": "string" },
+        "label_policy": {
+          "enum": ["show", "grey-100", "suppress-100"],
+          "default": "grey-100",
+          "description": "DL-4 policy for 100% stakes."
+        },
+        "dual_pct": {
+          "type": "boolean",
+          "default": false,
+          "description": "DL-4 optional dual display: '90% (75% voting)'."
+        },
+        "comb_max": {
+          "type": "integer",
+          "minimum": 2,
+          "default": 6,
+          "description": "DL-5 max children per comb row."
+        },
+        "density": {
+          "description": "FR-28 whitespace control. A name (comfortable|compact|dense) or a number 0..1: 1 = comfortable = today's spacing exactly, 0 = the densest legal chart. Part of the model hash — it changes the chart's identity.",
+          "oneOf": [
+            { "enum": ["comfortable", "compact", "dense"] },
+            { "type": "number", "minimum": 0, "maximum": 1 }
+          ]
+        },
+        "pct_position": {
+          "enum": ["line", "box"],
+          "default": "line",
+          "description": "FR-30 where a holding's % renders: on the connector (line, today) or as a chip inside the owned entity's card (box). Part of the model hash."
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Templated-slide binding (FR-21).",
+          "properties": {
+            "template": { "type": "string" },
+            "layout": { "type": "string" },
+            "region": { "type": "string", "default": "content" },
+            "slide": { "type": "integer", "minimum": 1, "description": "1-based slide index for in-place refresh (FR-22)." }
+          }
+        }
+      }
+    },
+
+    "entities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "short": { "type": "string", "description": "FR-10 fallback when the full name cannot be set above the font floor." },
+          "jurisdiction": { "type": "string", "maxLength": 24, "description": "DL-12 line beneath the name." },
+          "tags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Role tags; drive DL-15 fill semantics and FR-17 coherence lints."
+          },
+          "kind": {
+            "enum": ["entity", "jv", "person", "management", "sponsor", "branch", "trust"],
+            "default": "entity"
+          },
+          "external": { "type": "boolean", "default": false, "description": "DL-10 muted grey, side-anchored, outside all groups." },
+          "footnotes": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+          "other_holders": { "type": "string", "description": "Explicit declaration of the ownership balance that is deliberately not drawn as a box, e.g. '25% held by local minority shareholders'. Satisfies the FR-15 sum-under lint without spending chart width." },
+          "wide": { "type": "boolean", "default": false, "description": "DL-6 permitted second box width." },
+          "rank_hint": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+
+    "holdings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["parent", "child"],
+        "additionalProperties": false,
+        "properties": {
+          "parent": { "type": "string" },
+          "child": { "type": "string" },
+          "pct": { "type": "number", "minimum": 0, "maximum": 100 },
+          "voting_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+          "style": { "enum": ["solid", "dashed", "dotted"], "default": "solid" },
+          "label": { "type": "string", "description": "Override the computed % text." },
+          "note": { "type": "string" }
+        }
+      }
+    },
+
+    "groups": {
+      "type": "array",
+      "description": "DL-8a/b containment boxes; nesting via parent.",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+          "label": { "type": "string" },
+          "members": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "parent": { "type": "string", "description": "Enclosing group id for the DL-8b shading ladder." },
+          "device": {
+            "enum": ["box", "brace", "rule"],
+            "default": "box",
+            "description": "DL-8a box, DL-8d side brace, DL-9 boundary rule."
+          },
+          "side": { "enum": ["left", "right"], "default": "right", "description": "Brace side." },
+          "density": {
+            "description": "FR-28 scoped density: applies to gaps wholly inside this group's member set instead of the global density. Innermost group wins on nesting (R17.2).",
+            "oneOf": [
+              { "enum": ["comfortable", "compact", "dense"] },
+              { "type": "number", "minimum": 0, "maximum": 1 }
+            ]
+          }
+        }
+      }
+    },
+
+    "overlays": {
+      "type": "array",
+      "description": "DL-8c cross-cutting perimeters.",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+          "label": { "type": "string" },
+          "members": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "style": { "type": "string", "default": "dashed-accent", "description": "Theme-defined overlay style token." }
+        }
+      }
+    },
+
+    "collapse": {
+      "type": "array",
+      "description": "DL-11 stacked-box glyph with count badge.",
+      "items": {
+        "type": "object",
+        "required": ["label", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "members": { "type": "array", "items": { "type": "string" }, "minItems": 2 },
+          "when": { "enum": ["always", "page-overflow", "never"], "default": "page-overflow" }
+        }
+      }
+    },
+
+    "footnotes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string" }
+        }
+      }
+    },
+
+    "callouts": {
+      "type": "array",
+      "description": "DL-13 side annotations with leader lines.",
+      "items": {
+        "type": "object",
+        "required": ["target", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "target": { "type": "string" },
+          "text": { "type": "string" },
+          "side": { "enum": ["left", "right", "auto"], "default": "auto" }
+        }
+      }
+    },
+
+    "annotations": {
+      "type": "array",
+      "description": "Non-printing review comments.",
+      "items": {
+        "type": "object",
+        "required": ["target", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "target": { "type": "string" },
+          "author": { "type": "string" },
+          "text": { "type": "string" }
+        }
+      }
+    },
+
+    "pins": {
+      "type": "array",
+      "description": "FR-8 manual placement deltas, stored separately from derived layout.",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "dx": { "type": "number", "default": 0 },
+          "dy": { "type": "number", "default": 0 },
+          "model_hash": { "type": "string", "description": "Hash at pin time; mismatch flags the pin stale." }
+        }
+      }
+    },
+
+    "layout_hint": {
+      "type": "object",
+      "description": "Pick among the compaction search's LEGAL layouts (the editor's Alternatives panel). Constrains the search to candidates matching every specified field; the winner still runs the full pipeline and every assertion. Excluded from the model hash like pins and routes — choosing among legal layouts is a nudge, not chart identity.",
+      "additionalProperties": false,
+      "properties": {
+        "row_target": { "type": "integer", "minimum": 1, "description": "Comb wrap target (DL-5 rows)." },
+        "box_width": { "type": "integer", "description": "Card width; must be on the theme's box.width_ladder." },
+        "rank_gap": { "type": "integer", "description": "Vertical gap between ranks (pt, grid-legal)." },
+        "sib_gap": { "type": "integer", "description": "Sibling gutter (pt, grid-legal)." },
+        "comb_row_gap": { "type": "integer", "description": "Gap between wrapped comb rows (pt, grid-legal)." },
+        "external_gap": { "type": "integer", "description": "Side-anchor gap (pt, grid-legal)." },
+        "model_hash": { "type": "string", "description": "Hash at pick time; mismatch warns stale-layout-hint, like pins." }
+      }
+    },
+
+    "routes": {
+      "type": "array",
+      "description": "Bus route hints: manual nudges to a derived bus, keyed by parent+row. Like pins, excluded from the model hash — a route moves ink, not chart identity.",
+      "items": {
+        "type": "object",
+        "required": ["parent"],
+        "additionalProperties": false,
+        "properties": {
+          "parent": { "type": "string", "description": "Entity id whose bus the hint addresses." },
+          "row": { "type": "integer", "minimum": 0, "default": 0, "description": "Comb row of that parent's bus (DL-5)." },
+          "bar_shift": { "type": "integer", "default": 0, "description": "Whole grid multiples (grid.unit) added to the bus bar's y; negative raises it. Trunk and drops follow — the bus stays connected." },
+          "corridor": { "enum": ["left", "right"], "description": "Preferred flank where the engine makes a left/right choice for this bus; warned route-corridor-ignored where no such choice exists." },
+          "model_hash": { "type": "string", "description": "Hash at route time; mismatch flags the route stale (stale-route), like pins." }
+        }
+      }
+    }
+  }
+}

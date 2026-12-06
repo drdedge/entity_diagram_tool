@@ -1,0 +1,7 @@
+# Shipped Python runtime (R14.1). The harness's own evidence toolchain — cairosvg,
+# numpy, LibreOffice — is NOT here: it is not shipped and is not a runtime dependency.
+#
+#   py/export.py, py/theme_extract.py  ->  python-pptx
+#   py/mcp_server.py                   ->  fastmcp   (spec §7, Ruling 6)
+python-pptx>=0.6.23
+fastmcp>=2.0

@@ -1,0 +1,7 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://structchart.dev/schemas/model.json.schema.json",
+  "title": "structchart canonical model — JSON authoring (FR-27a)",
+  "description": "A JSON document authored against this schema IS the canonical model: the JSON authoring path is 1:1 with the YAML authoring path, key for key and value for value, because both are the same object tree after parsing. There is therefore nothing to specify here that model.schema.json does not already specify, and a second copy of those 200 lines would be a copy that drifts. This file is a $ref wrapper published for tooling that wants a *.json.schema.json entry point; the importer (src/import/json.mjs) validates canonical JSON with the SAME compiled schema the YAML path uses — schemaErrors() from src/core/model.mjs over schemas/model.schema.json — so the two paths cannot diverge even by accident. R18.2 is the mechanical proof: the same model expressed as YAML and as JSON must produce hash-equal models via modelHash().",
+  "$ref": "model.schema.json"
+}

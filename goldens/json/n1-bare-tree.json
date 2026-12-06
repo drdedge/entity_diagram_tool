@@ -1,0 +1,20 @@
+{
+  "name": "Falcon TopCo S.à r.l.",
+  "jurisdiction": "LU",
+  "children": [
+    {
+      "name": "Falcon BidCo Limited",
+      "pct": 100,
+      "tags": ["Borrower"],
+      "children": [
+        { "name": "Falcon Operations (UK) Ltd", "pct": 100, "tags": ["Guarantor"] },
+        {
+          "name": "Falcon-Nova JV B.V.",
+          "pct": 50,
+          "kind": "jv",
+          "other_owners": [{ "name": "Nova Holdings B.V.", "pct": 50, "external": true }]
+        }
+      ]
+    }
+  ]
+}

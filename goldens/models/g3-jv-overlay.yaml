@@ -1,0 +1,60 @@
+# Golden 3 — JV + overlay (spec §8.3)
+# 50/50 external JV; guarantor perimeter crossing a nested silo;
+# side-brace on non-guarantors; legend must be correct.
+diagram:
+  title: Project Falcon — Guarantor Perimeter and Joint Venture
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  label_policy: grey-100
+  source: "Company information; credit agreement dated 12 March 2026."
+  target:
+    template: templates/house-deck.potx
+    layout: Structure Chart
+    region: content
+
+entities:
+  - { id: fund,     name: Example Credit Fund IV SCSp, short: Fund IV, jurisdiction: LU, tags: [Sponsor], kind: sponsor }
+  - { id: topco,    name: Falcon TopCo S.à r.l., jurisdiction: LU }
+  - { id: bidco,    name: Falcon BidCo Limited, jurisdiction: GB, tags: [Borrower], footnotes: [1] }
+  - { id: holdco-eu, name: Falcon Europe Holdings B.V., jurisdiction: NL, tags: [Guarantor] }
+  - { id: opco-uk,  name: Falcon Operations (UK) Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: opco-de,  name: Falcon Deutschland GmbH, jurisdiction: DE, tags: [Guarantor] }
+  - { id: opco-pl,  name: Falcon Polska sp. z o.o., jurisdiction: PL, tags: [Non-Guarantor] }
+  - { id: opco-tr,  name: Falcon Turkey A.Ş., jurisdiction: TR, tags: [Non-Guarantor], other_holders: "25% held by local minority shareholders" }
+  - { id: jv,       name: Falcon-Nova JV B.V., jurisdiction: NL, kind: jv, footnotes: [2] }
+  - { id: partner,  name: Nova Holdings B.V., jurisdiction: NL, tags: [JV Partner], external: true }
+
+holdings:
+  - { parent: fund,      child: topco,     pct: 100 }
+  - { parent: topco,     child: bidco,     pct: 100 }
+  - { parent: bidco,     child: holdco-eu, pct: 100 }
+  - { parent: holdco-eu, child: opco-uk,   pct: 100 }
+  - { parent: holdco-eu, child: opco-de,   pct: 100 }
+  - { parent: holdco-eu, child: opco-pl,   pct: 100 }
+  - { parent: holdco-eu, child: opco-tr,   pct: 75 }
+  - { parent: holdco-eu, child: jv,        pct: 50 }
+  - { parent: partner,   child: jv,        pct: 50, style: dashed }
+
+groups:
+  - id: restricted
+    label: Restricted Group
+    members: [topco, bidco, holdco-eu, opco-uk, opco-de, opco-pl, opco-tr]
+  - id: eu-silo
+    label: European Silo
+    parent: restricted
+    members: [holdco-eu, opco-uk, opco-de, opco-pl, opco-tr]
+  - id: non-guar
+    label: Non-guarantor subsidiaries
+    members: [opco-pl, opco-tr]
+    device: brace
+    side: right
+
+overlays:
+  - id: guarantors
+    label: Guarantor Group
+    members: [bidco, holdco-eu, opco-uk, opco-de]
+    style: dashed-green
+
+footnotes:
+  - { id: 1, text: "€350m TLB and €60m RCF borrowed at BidCo level; guaranteed by the Guarantor Group." }
+  - { id: 2, text: "50/50 joint venture with Nova Holdings B.V.; unrestricted subsidiary." }

@@ -1,0 +1,237 @@
+/* structchart editor chrome. The CHART never takes colour from this file — every
+   mark inside #master comes from the geometry document via the reference
+   renderer, and the theme tokens arrive through /api/theme. This file styles the
+   editor around the chart only. */
+:root {
+  --ink: #1a1a1a;
+  --ink-soft: #5a5f66;
+  --line: #d8dce1;
+  --bg: #f2f3f5;
+  --panel: #ffffff;
+  --accent: #2e5c8a;
+  --error: #b3261e;
+  --warn: #b8860b;
+  --ok: #3d6b41;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column;
+  font: 13px/1.45 system-ui, sans-serif;
+  color: var(--ink); background: var(--bg);
+}
+
+/* ---- top bar ---- */
+#topbar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+#brand { font-weight: 700; letter-spacing: .02em; margin-right: 4px; }
+#topbar .sep { width: 1px; height: 20px; background: var(--line); }
+button {
+  font: inherit; padding: 4px 10px; border: 1px solid var(--line);
+  border-radius: 4px; background: #fff; color: var(--ink); cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--error); }
+select, input[type=text], input[type=number] {
+  font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px;
+  background: #fff; color: var(--ink);
+}
+#filePicker { max-width: 320px; }
+#statusChips { margin-left: auto; display: flex; gap: 6px; }
+.chip {
+  padding: 2px 8px; border-radius: 10px; background: var(--bg);
+  color: var(--ink-soft); font-size: 12px; white-space: nowrap;
+}
+.chip.err { background: #fbe9e7; color: var(--error); }
+.chip.warn { background: #fdf3d8; color: var(--warn); }
+.chip.ok { background: #e8f1e9; color: var(--ok); }
+
+/* ---- layout ---- */
+main { flex: 1; display: flex; min-height: 0; }
+#viewport {
+  flex: 1; position: relative; overflow: hidden;
+  background:
+    linear-gradient(90deg, rgba(0,0,0,.025) 1px, transparent 1px) 0 0/24px 24px,
+    linear-gradient(rgba(0,0,0,.025) 1px, transparent 1px) 0 0/24px 24px,
+    var(--bg);
+  cursor: grab;
+}
+#viewport.dragging-node { cursor: default; }
+#stage { position: absolute; transform-origin: 0 0; }
+#master { position: absolute; inset: 0; }
+#master svg { display: block; box-shadow: 0 1px 6px rgba(20,30,40,.18); }
+#overlay { position: absolute; inset: 0; overflow: visible; }
+#canvasHint {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--ink-soft); padding: 40px; text-align: center; pointer-events: none;
+}
+/* ---- pending re-layout: the surface says so instead of showing a stale green */
+#busyNote {
+  display: none; position: absolute; top: 10px; left: 12px; z-index: 4;
+  background: var(--ink); color: #fff; padding: 3px 10px; border-radius: 10px;
+  font-size: 12px; opacity: .85;
+}
+body.busy #busyNote { display: block; }
+body.busy #stage { opacity: .55; transition: opacity .15s; }
+body.busy #topbar button { pointer-events: none; opacity: .45; }
+
+#toast {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  max-width: 70%; background: var(--ink); color: #fff; padding: 8px 14px;
+  border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.3); z-index: 5;
+}
+#toast.error { background: var(--error); }
+#toast.warn { background: var(--warn); }
+
+/* ---- overlay marks (editor chrome over the chart, never chart ink) ---- */
+.hit { fill: transparent; stroke: none; cursor: pointer; }
+.hit-edge { fill: none; stroke: transparent; cursor: pointer; }
+/* a group's hit area is its PERIMETER: fill none keeps the interior
+   click-through, so a containment box never steals its members' clicks */
+.hit-ring { fill: none; stroke: transparent; cursor: pointer; }
+.sel-outline { fill: none; stroke: var(--accent); pointer-events: none; }
+.sel-edge { fill: none; stroke: var(--accent); opacity: .55; pointer-events: none; }
+.sel-group { fill: none; stroke: var(--accent); opacity: .8; pointer-events: none; }
+/* the whole bus bundle (trunk + bar + drops) behind a selected edge */
+.sel-bus line { stroke: var(--accent); opacity: .28; pointer-events: none; }
+.marquee { fill: rgba(46,92,138,.08); stroke: var(--accent); pointer-events: none; }
+.ghost { fill: rgba(46,92,138,.08); stroke: var(--accent); pointer-events: none; }
+/* live drag preview: the card's ink follows the pointer; the dashed outline
+   shows the grid-snapped position it will actually land on */
+.ghost-g { pointer-events: none; opacity: .9; }
+.ghost-g text { user-select: none; }
+.snap-outline { fill: none; stroke: var(--accent); stroke-dasharray: 4 3; pointer-events: none; }
+.drag-delta { fill: var(--accent); font-weight: 700; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 2.5; }
+.ghost-g.settling { opacity: .5; transition: opacity .3s; }
+/* ---- add-arrow mode ---- */
+#viewport.adding-edge { cursor: crosshair; }
+#btnAddEdge.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.addedge-parent { fill: none; stroke: var(--accent); pointer-events: none; }
+.rubber { fill: none; stroke: var(--accent); pointer-events: none; }
+.badge-err { fill: var(--error); pointer-events: none; }
+.badge-warn { fill: var(--warn); pointer-events: none; }
+.pin-glyph { fill: var(--accent); pointer-events: none; }
+.pin-glyph.stale { fill: var(--warn); }
+
+/* ---- sidebar ---- */
+#sidebar {
+  width: 340px; background: var(--panel); border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; min-height: 0;
+}
+#tabs { display: flex; border-bottom: 1px solid var(--line); }
+#tabs button {
+  flex: 1; border: none; border-radius: 0; padding: 8px 0; background: none;
+  color: var(--ink-soft); border-bottom: 2px solid transparent;
+}
+#tabs button.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.count { color: var(--ink-soft); font-size: 11px; }
+.count.err { color: var(--error); font-weight: 700; }
+.tab { display: none; overflow-y: auto; padding: 12px; flex: 1; }
+.tab.active { display: block; }
+
+/* ---- inspector forms ---- */
+.form-title { font-weight: 700; margin: 2px 0 10px; }
+.form-sub { color: var(--ink-soft); font-size: 12px; margin: -6px 0 10px; }
+.field { margin-bottom: 9px; }
+.field label { display: block; font-size: 11px; color: var(--ink-soft); margin-bottom: 2px; }
+.field input[type=text], .field input[type=number], .field select { width: 100%; }
+.field.inline { display: flex; align-items: center; gap: 6px; }
+.field.inline label { margin: 0; font-size: 13px; color: var(--ink); }
+.form-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.inline-row { display: flex; gap: 6px; align-items: center; }
+.inline-row select { flex: 1; min-width: 0; }
+.inline-row input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.slider-val { font-family: ui-monospace, monospace; font-size: 12px; color: var(--ink-soft); min-width: 32px; text-align: right; }
+/* an engine-reported limit or scope warning, resting inline under its control */
+.limit-note {
+  margin-top: 4px; padding: 5px 8px; border-left: 3px solid var(--warn);
+  background: #fdf3d8; color: var(--warn); font-size: 12px; border-radius: 0 4px 4px 0;
+}
+/* ---- member chips (group form) ---- */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.chip-member {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  padding: 2px 6px 2px 9px; font-size: 12px;
+}
+.chip-member button { border: none; background: none; padding: 0 2px; color: var(--ink-soft); font-size: 13px; line-height: 1; }
+.chip-member button:hover { color: var(--error); }
+.id-list {
+  font-family: ui-monospace, monospace; font-size: 12px; color: var(--ink-soft);
+  margin-bottom: 10px; word-break: break-word;
+}
+.placeholder-note {
+  margin-top: 16px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 4px;
+  color: var(--ink-soft); font-size: 12px;
+}
+
+/* ---- selection action bar (floats over the canvas when something is selected) */
+#selbar {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: center; gap: 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 10px; box-shadow: 0 2px 10px rgba(20,30,40,.15); font-size: 12px;
+}
+#selbar[hidden] { display: none; }
+#selbar .sel-count { color: var(--ink-soft); white-space: nowrap; }
+#selbar button { padding: 3px 8px; font-size: 12px; }
+
+/* ---- findings ---- */
+.finding {
+  border: 1px solid var(--line); border-left: 3px solid var(--ink-soft);
+  border-radius: 4px; padding: 7px 9px; margin-bottom: 8px; cursor: pointer;
+}
+.finding:hover { border-color: var(--accent); }
+.finding.static { cursor: default; }
+.finding.static:hover { border-color: var(--line); }
+.finding.error { border-left-color: var(--error); }
+.finding.warn { border-left-color: var(--warn); }
+.finding .code { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700; }
+.finding.error .code { color: var(--error); }
+.finding.warn .code { color: var(--warn); }
+.finding .subject { color: var(--ink-soft); font-size: 11px; margin-left: 6px; }
+.finding .msg { margin-top: 3px; font-size: 12px; }
+/* one-click resolutions under a finding; the row is not part of the focus hit */
+.fix-row { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.fix-row button { padding: 2px 8px; font-size: 11px; }
+.fix-explain {
+  margin-top: 6px; padding: 6px 8px; background: var(--bg); border-radius: 4px;
+  font-size: 12px; color: var(--ink);
+}
+.fix-explain .who { color: var(--ink-soft); font-size: 11px; display: block; margin-bottom: 3px; }
+.all-clear { color: var(--ok); padding: 8px 4px; }
+
+/* ---- alternatives (layout candidates, real engine renders) ---- */
+.alt-card {
+  display: flex; gap: 10px; border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px; margin-bottom: 10px;
+}
+.alt-card.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.alt-thumb {
+  width: 180px; flex: none; align-self: flex-start; overflow: hidden;
+  background: #fff; border: 1px solid var(--line); border-radius: 4px;
+  font-size: 11px; color: var(--ink-soft); min-height: 24px;
+}
+.alt-thumb svg { box-shadow: none; }
+.alt-thumb.alt-fail { color: var(--error); padding: 6px 8px; }
+.alt-fail-note { color: var(--error); font-size: 11px; padding: 3px 6px; border-top: 1px solid var(--line); }
+.alt-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--ink-soft); }
+.alt-meta strong { color: var(--ink); font-size: 12px; }
+.alt-meta .cfg-line { font-family: ui-monospace, monospace; font-size: 11px; }
+.chosen-chip { color: var(--accent); font-weight: 700; font-size: 11px; }
+.alt-meta .alt-use { margin-top: auto; align-self: flex-start; }
+
+/* ---- pins ---- */
+.pin-row {
+  display: flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; margin-bottom: 8px;
+}
+.pin-row .pid { font-weight: 600; }
+.pin-row .delta { font-family: ui-monospace, monospace; font-size: 12px; color: var(--ink-soft); }
+.pin-row .stale-tag { color: var(--warn); font-size: 11px; }
+.pin-row button { margin-left: auto; }
+.empty { color: var(--ink-soft); padding: 8px 4px; }

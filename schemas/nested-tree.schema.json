@@ -1,0 +1,195 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://structchart.dev/schemas/nested-tree.schema.json",
+  "title": "structchart nested-tree JSON (FR-27b)",
+  "description": "A convenience authoring form in which the structure IS the tree: every node carries its own entity fields, the % it is held at by its parent, and its children. src/import/json.mjs converts it to the canonical model (schemas/model.schema.json); nothing here reaches the layout engine directly.\n\nDESIGN RULES (the converter implements exactly these, and they are what make the conversion deterministic and hash-stable):\n\n1. IDENTITY. A node's canonical entity id is its explicit `id` if given, otherwise a slug derived from `name`: NFKD-normalise, drop combining marks, fold the undecomposable Latin letters (l-stroke, o-slash, eth, thorn, sharp-s, ae, oe, dotless-i ...), lowercase, replace every run of characters outside [a-z0-9] with '-', trim leading/trailing '-', cap at 48 characters (cutting a trailing '-'), and fall back to 'entity' if nothing survives. So \"Falcon TopCo S.à r.l.\" -> \"falcon-topco-s-a-r-l\" and \"Falcon Turkey A.Ş.\" -> \"falcon-turkey-a-s\". Explicit ids anywhere in the document are reserved before any slug is derived, and a slug that would collide with an already-taken id gets '-2', '-3', ... in document order (depth-first: node, then its co-owners, then its children). The same input therefore always produces the same ids, which is what lets a nested document hash-equal a YAML one.\n\n2. ORDER. One depth-first pre-order walk emits everything: at each node the entity is appended, then the holding from its parent, then each co-owner entity with its holding, then the children in order. Group and overlay membership collected from inline `group`/`overlay` fields is appended in that same encounter order, after any members listed explicitly on the document-level declaration. Array order is part of the model hash and is the analyst's declared intent for sibling ordering, so this ordering is a contract, not an implementation detail.\n\n3. WHAT THE TREE CANNOT SAY. A tree gives every entity exactly one parent. The single escape hatch is `other_owners`: additional owners of a node, declared inline as leaves (a JV partner, a co-investor, a management strip). Everything else multi-parent is refused at import, at error severity, naming the offending entities: an entity appearing twice in the tree (`nested-duplicate-node`), circular ownership (`nested-cycle`), two nodes sharing a name with no explicit ids to distinguish them (`nested-duplicate-name`), and a co-owner carrying its own subtree (`nested-coowner-subtree`). Use canonical JSON (schemas/model.json.schema.json) or YAML for those structures; they are graphs, not trees, and the importer says so rather than dropping an edge.\n\n3a. ONE EXCEPTION, AND WHY IT IS NOT ONE. What breaks a tree is an entity OWNED from two places, not an entity OWNING into two places. A leaf co-owner has no subtree to duplicate, so the same JV partner declared in two joint ventures, or one management strip declared over two silos, is representable: those declarations merge into a single entity holding two stakes. The merge only happens where there is nothing to guess — every occurrence of the name is a co-owner, every entity field agrees exactly (the `pct` may differ, the entity may not), and explicit ids are either all absent or all identical. One disagreeing field and the importer stops guessing and refuses with `nested-duplicate-name`.\n\n4. MEMBERSHIP DOES NOT INHERIT. `group: \"restricted\"` puts that node in that group, not its subtree. This is deliberate: the common case is a Restricted Group that stops short of an unrestricted JV sitting inside the same subtree, so inheritance would be wrong more often than right.",
+  "type": "object",
+  "additionalProperties": false,
+  "anyOf": [
+    { "required": ["tree"] },
+    { "required": ["roots"] },
+    { "required": ["name"] }
+  ],
+  "properties": {
+    "$comment": {
+      "type": "string",
+      "description": "Free text, ignored by the importer and never reaching the model. JSON has no comment syntax and a fixture that cannot explain itself is a worse fixture, so one comment channel is allowed on the document and on every node."
+    },
+    "diagram": {
+      "$ref": "model.schema.json#/properties/diagram",
+      "description": "Chart metadata, exactly as in the canonical model, sitting alongside the tree root. If omitted the importer defaults the title to the first root's name and says so at warn severity."
+    },
+
+    "tree": {
+      "description": "The root node, or an array of root nodes. Synonym of `roots`; use whichever reads better. Multiple roots are supported (several sponsor vehicles, an unrelated second silo, a register with no single apex).",
+      "anyOf": [
+        { "$ref": "#/definitions/node" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/node" } }
+      ]
+    },
+    "roots": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/node" },
+      "description": "Root nodes. Emitted in order; entity order across roots is root 1's whole subtree, then root 2's, and so on."
+    },
+
+    "groups": {
+      "type": "array",
+      "description": "DL-8a/b containment devices. Members may be listed here by id reference, or collected from inline `group` fields on nodes, or both (explicit first, then inline in walk order). A declaration with neither is an error — the canonical model requires at least one member.",
+      "items": { "$ref": "#/definitions/group_decl" }
+    },
+    "overlays": {
+      "type": "array",
+      "description": "DL-8c cross-cutting perimeters. Same two attachment paths as groups: `members` here, or inline `overlay` fields on nodes.",
+      "items": { "$ref": "#/definitions/overlay_decl" }
+    },
+
+    "footnotes": {
+      "description": "The document's footnote table. In the bare form (the document IS the root node) this key is ambiguous, because an entity cites footnotes as integers while the document defines them as objects; the importer resolves it by item type — integers are the root entity's citations, objects are the table. Use the `tree`/`roots` wrapper form to avoid the question entirely.",
+      "anyOf": [
+        { "$ref": "model.schema.json#/properties/footnotes" },
+        { "$ref": "model.schema.json#/properties/entities/items/properties/footnotes" }
+      ]
+    },
+    "collapse": { "$ref": "model.schema.json#/properties/collapse" },
+    "callouts": { "$ref": "model.schema.json#/properties/callouts" },
+    "annotations": { "$ref": "model.schema.json#/properties/annotations" },
+    "pins": { "$ref": "model.schema.json#/properties/pins" },
+
+    "id": { "$ref": "#/definitions/node/properties/id" },
+    "name": { "$ref": "#/definitions/node/properties/name" },
+    "short": { "$ref": "#/definitions/node/properties/short" },
+    "jurisdiction": { "$ref": "#/definitions/node/properties/jurisdiction" },
+    "tags": { "$ref": "#/definitions/node/properties/tags" },
+    "kind": { "$ref": "#/definitions/node/properties/kind" },
+    "external": { "$ref": "#/definitions/node/properties/external" },
+    "other_holders": { "$ref": "#/definitions/node/properties/other_holders" },
+    "wide": { "$ref": "#/definitions/node/properties/wide" },
+    "rank_hint": { "$ref": "#/definitions/node/properties/rank_hint" },
+    "group": { "$ref": "#/definitions/node/properties/group" },
+    "overlay": { "$ref": "#/definitions/node/properties/overlay" },
+    "other_owners": { "$ref": "#/definitions/node/properties/other_owners" },
+    "children": { "$ref": "#/definitions/node/properties/children" }
+  },
+
+  "definitions": {
+    "node": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "description": "One entity and, below it, everything it owns. Entity fields are the canonical model's entity fields; the holding fields (pct, voting_pct, style, label, note) describe the edge from this node's PARENT to this node, and are ignored with a warning on a root.",
+      "properties": {
+        "$comment": { "$ref": "#/properties/$comment" },
+        "id": {
+          "$ref": "model.schema.json#/properties/entities/items/properties/id",
+          "description": "Optional. Omit to have the id derived from `name` (see rule 1). Give one when you need a specific id — for example to hash-equal a YAML model authored with short hand ids."
+        },
+        "name": { "$ref": "model.schema.json#/properties/entities/items/properties/name" },
+        "short": { "$ref": "model.schema.json#/properties/entities/items/properties/short" },
+        "jurisdiction": { "$ref": "model.schema.json#/properties/entities/items/properties/jurisdiction" },
+        "tags": { "$ref": "model.schema.json#/properties/entities/items/properties/tags" },
+        "kind": { "$ref": "model.schema.json#/properties/entities/items/properties/kind" },
+        "external": { "$ref": "model.schema.json#/properties/entities/items/properties/external" },
+        "footnotes": { "$ref": "model.schema.json#/properties/entities/items/properties/footnotes" },
+        "other_holders": { "$ref": "model.schema.json#/properties/entities/items/properties/other_holders" },
+        "wide": { "$ref": "model.schema.json#/properties/entities/items/properties/wide" },
+        "rank_hint": { "$ref": "model.schema.json#/properties/entities/items/properties/rank_hint" },
+
+        "pct": { "$ref": "model.schema.json#/properties/holdings/items/properties/pct" },
+        "voting_pct": { "$ref": "model.schema.json#/properties/holdings/items/properties/voting_pct" },
+        "style": { "$ref": "model.schema.json#/properties/holdings/items/properties/style" },
+        "label": {
+          "$ref": "model.schema.json#/properties/holdings/items/properties/label",
+          "description": "Overrides the % text on the edge from the parent. This is an edge label, not the box label — the box shows `name`/`short`."
+        },
+        "note": { "$ref": "model.schema.json#/properties/holdings/items/properties/note" },
+
+        "group": {
+          "description": "Group id(s) this node belongs to. Does not inherit to children (rule 4). The referenced group must be declared in the document-level `groups` array, which carries its label and device.",
+          "anyOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          ]
+        },
+        "overlay": {
+          "description": "Overlay id(s) this node belongs to. Declared at document level in `overlays`.",
+          "anyOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          ]
+        },
+
+        "other_owners": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/co_owner" },
+          "description": "The other holders of THIS node, drawn as boxes: a JV partner, a co-investor, a management strip. Each is a leaf declaration — it may not carry `children` or `other_owners` of its own, because a co-owner with a subtree is a second tree and the nested form has no way to say where it hangs. Declaring the same co-owner on two nodes is allowed and merges into one entity with two holdings (rule 3a). Ownership that should not be drawn at all belongs in `other_holders` instead."
+        },
+
+        "children": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/node" },
+          "description": "What this node owns. Sibling order is the analyst's declared intent and is preserved into the model."
+        }
+      }
+    },
+
+    "co_owner": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "description": "An additional owner of the node it is declared on. Same fields as a node minus `children` and `other_owners` (see rule 3).",
+      "properties": {
+        "$comment": { "$ref": "#/properties/$comment" },
+        "id": { "$ref": "#/definitions/node/properties/id" },
+        "name": { "$ref": "#/definitions/node/properties/name" },
+        "short": { "$ref": "#/definitions/node/properties/short" },
+        "jurisdiction": { "$ref": "#/definitions/node/properties/jurisdiction" },
+        "tags": { "$ref": "#/definitions/node/properties/tags" },
+        "kind": { "$ref": "#/definitions/node/properties/kind" },
+        "external": { "$ref": "#/definitions/node/properties/external" },
+        "footnotes": { "$ref": "#/definitions/node/properties/footnotes" },
+        "other_holders": { "$ref": "#/definitions/node/properties/other_holders" },
+        "wide": { "$ref": "#/definitions/node/properties/wide" },
+        "rank_hint": { "$ref": "#/definitions/node/properties/rank_hint" },
+        "pct": { "$ref": "#/definitions/node/properties/pct" },
+        "voting_pct": { "$ref": "#/definitions/node/properties/voting_pct" },
+        "style": { "$ref": "#/definitions/node/properties/style" },
+        "label": { "$ref": "#/definitions/node/properties/label" },
+        "note": { "$ref": "#/definitions/node/properties/note" },
+        "group": { "$ref": "#/definitions/node/properties/group" },
+        "overlay": { "$ref": "#/definitions/node/properties/overlay" }
+      }
+    },
+
+    "group_decl": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "description": "Group metadata. Identical to the canonical model's group object except that `members` is optional here, because inline `group` fields on nodes are the other way to fill it.",
+      "properties": {
+        "id": { "$ref": "model.schema.json#/properties/groups/items/properties/id" },
+        "label": { "$ref": "model.schema.json#/properties/groups/items/properties/label" },
+        "members": { "$ref": "model.schema.json#/properties/groups/items/properties/members" },
+        "parent": { "$ref": "model.schema.json#/properties/groups/items/properties/parent" },
+        "device": { "$ref": "model.schema.json#/properties/groups/items/properties/device" },
+        "side": { "$ref": "model.schema.json#/properties/groups/items/properties/side" }
+      }
+    },
+
+    "overlay_decl": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "description": "Overlay metadata. `members` is optional for the same reason as on a group.",
+      "properties": {
+        "id": { "$ref": "model.schema.json#/properties/overlays/items/properties/id" },
+        "label": { "$ref": "model.schema.json#/properties/overlays/items/properties/label" },
+        "members": { "$ref": "model.schema.json#/properties/overlays/items/properties/members" },
+        "style": { "$ref": "model.schema.json#/properties/overlays/items/properties/style" }
+      }
+    }
+  }
+}

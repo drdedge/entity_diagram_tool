@@ -1,0 +1,55 @@
+# Comb fixture — THREE rows on one centre spine (DL-5).
+#
+# Golden 2 wraps into two rows, so it only ever exercises one spine traversal. This
+# fixture wraps into three ([4, 4, 5] under comb_max 6), which is the case the centre
+# spine has to get right and the old outside riser hid:
+#   - the spine passes through the central gutter of TWO rows, not one, so a parity
+#     failure in wrapRows() shows up as R1.3 (spine through a box) rather than as
+#     something subtle;
+#   - the last row is ODD, so its middle child's drop is collinear with the spine and
+#     the edge polyline has a zero-length step in it unless it is de-duplicated;
+#   - every bar has to stay inside its own drops (R1.9a) with the riser inside the row
+#     extent (R1.9b) on all three rows.
+# It is not one of the four rubric goldens; it is a layout fixture, and it lints clean
+# so R8.2's silence bar applies to it too.
+diagram:
+  title: Project Falcon — Operating Subsidiaries (three rows)
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  label_policy: show
+  comb_max: 6
+  target:
+    template: templates/house-deck.potx
+    layout: Structure Chart
+    region: content
+
+entities:
+  - { id: bidco,  name: Falcon BidCo Limited, jurisdiction: GB, tags: [Borrower] }
+  - { id: op-uk,  name: Falcon Operations (UK) Limited, short: Falcon UK, jurisdiction: GB, tags: [Guarantor] }
+  - { id: op-ie,  name: Falcon Ireland Limited, jurisdiction: IE, tags: [Guarantor] }
+  - { id: op-de,  name: Falcon Deutschland GmbH, jurisdiction: DE, tags: [Guarantor] }
+  - { id: op-nl,  name: Falcon Nederland B.V., jurisdiction: NL, tags: [Guarantor] }
+  - { id: op-fr,  name: Falcon France SAS, jurisdiction: FR, tags: [Guarantor] }
+  - { id: op-es,  name: Falcon España S.L.U., jurisdiction: ES, tags: [Non-Guarantor] }
+  - { id: op-it,  name: Falcon Italia S.r.l., jurisdiction: IT, tags: [Non-Guarantor], other_holders: "5.1% held by local minority shareholders" }
+  - { id: op-pl,  name: Falcon Polska sp. z o.o., jurisdiction: PL, tags: [Non-Guarantor] }
+  - { id: op-se,  name: Falcon Sverige AB, jurisdiction: SE, tags: [Non-Guarantor] }
+  - { id: op-no,  name: Falcon Norge AS, jurisdiction: NO, tags: [Non-Guarantor] }
+  - { id: op-fi,  name: Falcon Suomi Oy, jurisdiction: FI, tags: [Non-Guarantor] }
+  - { id: op-dk,  name: Falcon Danmark ApS, jurisdiction: DK, tags: [Non-Guarantor] }
+  - { id: op-at,  name: Falcon Austria GmbH, jurisdiction: AT, tags: [Non-Guarantor] }
+
+holdings:
+  - { parent: bidco, child: op-uk, pct: 100 }
+  - { parent: bidco, child: op-ie, pct: 100 }
+  - { parent: bidco, child: op-de, pct: 100 }
+  - { parent: bidco, child: op-nl, pct: 100 }
+  - { parent: bidco, child: op-fr, pct: 100 }
+  - { parent: bidco, child: op-es, pct: 100 }
+  - { parent: bidco, child: op-it, pct: 94.9 }
+  - { parent: bidco, child: op-pl, pct: 100 }
+  - { parent: bidco, child: op-se, pct: 100 }
+  - { parent: bidco, child: op-no, pct: 100 }
+  - { parent: bidco, child: op-fi, pct: 100 }
+  - { parent: bidco, child: op-dk, pct: 100 }
+  - { parent: bidco, child: op-at, pct: 100 }

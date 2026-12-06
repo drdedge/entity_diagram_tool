@@ -1,0 +1,1093 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://structchart.dev/schemas/geometry.schema.json",
+  "title": "structchart geometry JSON",
+  "description": "FROZEN internal contract (spec \u00a77). Emitted by the layout service; consumed by the SVG renderer, the React Flow canvas and the PPTX exporter. All coordinates are in POINTS (1pt = 12700 EMU), origin top-left, y increasing downward. No consumer may infer geometry not stated here.",
+  "type": "object",
+  "required": [
+    "manifest",
+    "canvas",
+    "nodes",
+    "buses",
+    "edges",
+    "labels",
+    "groups",
+    "overlays",
+    "furniture"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "manifest": {
+      "type": "object",
+      "description": "FR-22/NFR-5 provenance. Embedded verbatim in every export.",
+      "required": [
+        "engine",
+        "model_hash",
+        "theme",
+        "geometry_version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "string",
+          "description": "e.g. structchart@1.0.0"
+        },
+        "geometry_version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "model_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "theme": {
+          "type": "string"
+        },
+        "label_policy": {
+          "enum": [
+            "show",
+            "grey-100",
+            "suppress-100"
+          ]
+        },
+        "as_at": {
+          "type": "string"
+        }
+      }
+    },
+    "canvas": {
+      "type": "object",
+      "required": [
+        "w",
+        "h",
+        "grid"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        },
+        "grid": {
+          "type": "number",
+          "description": "Snap unit in pt (DL-6)."
+        },
+        "region": {
+          "type": "object",
+          "description": "Target placeholder region the chart was compacted to fill (DL-7).",
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            }
+          }
+        },
+        "fill_ratio": {
+          "type": "number",
+          "description": "Chart bbox area / region area. Compactness metric."
+        },
+        "transform": {
+          "type": "object",
+          "description": "v1.1 (Ruling 9). Chart-space -> canvas-space affine the renderers and py/export.py apply: canvas = value * scale + d. Full precision; consumers must not round it (a 3dp rounding displaced every element by up to 0.19pt).",
+          "required": [
+            "scale",
+            "dx",
+            "dy"
+          ],
+          "properties": {
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "dx": {
+              "type": "number"
+            },
+            "dy": {
+              "type": "number"
+            }
+          }
+        },
+        "aspect": {
+          "type": "number",
+          "description": "v1.1 (Ruling 9). Chart bbox aspect w/h, measured after compaction (R3.3).",
+          "exclusiveMinimum": 0
+        },
+        "region_aspect": {
+          "type": "number",
+          "description": "v1.1 (Ruling 9). Target region aspect w/h. R3.3 compares aspect against this.",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "ranks": {
+      "type": "array",
+      "description": "DL-1. rank[i].top is the exact shared top edge of every node on that rank.",
+      "items": {
+        "type": "object",
+        "required": [
+          "index",
+          "top",
+          "height"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "top": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "row": {
+            "type": "integer",
+            "description": "Comb row within the rank (DL-5), 0-based."
+          },
+          "level": {
+            "type": "integer",
+            "description": "v1.1 (Ruling 9). Depth of the rank in the holding graph, independent of the comb-row wrapping that `index` counts."
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "x",
+          "y",
+          "w",
+          "h",
+          "rank",
+          "style",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "rank": {
+            "type": "integer"
+          },
+          "row": {
+            "type": "integer",
+            "default": 0
+          },
+          "order": {
+            "type": "integer",
+            "description": "Deterministic sibling order within rank/row."
+          },
+          "block": {
+            "type": "object",
+            "description": "v1.1 (Ruling 9). Extent of the subtree block this node heads, in chart space. Ruling 2 measures sibling gutters (R2.4) and comb-row centring (R2.7) on these, not on the individual boxes. Open for extension: the layout may add further extents.",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            }
+          },
+          "side_anchored": {
+            "type": "boolean",
+            "description": "v1.1 (Ruling 9). True when this node's incoming route enters a flank rather than the top edge. Advisory: the exporter derives the actual connection site from the polyline, because a node can carry the flag and still be entered from the bottom-centre."
+          },
+          "roles": {
+            "type": "array",
+            "description": "v1.1 (Ruling 9). DL-15 roles the entity carries (tag names), in model order. Drives the badge/dash pairing R5.4 requires alongside the fill.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "type": "string"
+          },
+          "external": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "pin_stale": {
+            "type": "boolean"
+          },
+          "collapsed": {
+            "type": "object",
+            "description": "DL-11 stacked-box glyph.",
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "appendix_page": {
+                "type": "integer"
+              }
+            }
+          },
+          "style": {
+            "type": "object",
+            "required": [
+              "fill",
+              "stroke",
+              "stroke_width",
+              "dash",
+              "radius"
+            ],
+            "properties": {
+              "fill": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "stroke": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "stroke_width": {
+                "type": "number"
+              },
+              "dash": {
+                "type": "string",
+                "description": "SVG dasharray or 'none'."
+              },
+              "radius": {
+                "type": "number"
+              },
+              "role": {
+                "type": "string",
+                "description": "DL-15 semantic role driving the fill."
+              }
+            }
+          },
+          "text": {
+            "type": "object",
+            "description": "Resolved by the text engine (FR-9/10). Renderers must not re-wrap.",
+            "required": [
+              "lines",
+              "font_size",
+              "font",
+              "colour"
+            ],
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "font_size": {
+                "type": "number"
+              },
+              "font": {
+                "type": "string"
+              },
+              "colour": {
+                "type": "string"
+              },
+              "line_height": {
+                "type": "number"
+              },
+              "used_short": {
+                "type": "boolean"
+              },
+              "full_name": {
+                "type": "string",
+                "description": "Always present so no truncation is silent."
+              },
+              "jurisdiction": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "font_size": {
+                    "type": "number"
+                  },
+                  "colour": {
+                    "type": "string"
+                  }
+                }
+              },
+              "footnote_marker": {
+                "type": "string"
+              }
+            }
+          },
+          "badges": {
+            "type": "array",
+            "description": "DL-12 role-tag chips / DL-15 non-colour-only pairing.",
+            "items": {
+              "type": "object",
+              "required": [
+                "text",
+                "x",
+                "y",
+                "w",
+                "h"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "w": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                },
+                "fill": {
+                  "type": "string"
+                },
+                "colour": {
+                  "type": "string"
+                },
+                "font_size": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "buses": {
+      "type": "array",
+      "description": "DL-2. One bus per parent with >=1 child. trunk -> bar -> drops. Renderers draw exactly these segments; they never route.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "parent",
+          "children",
+          "trunk",
+          "bar",
+          "drops"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "row": {
+            "type": "integer",
+            "description": "Comb row this bus serves (DL-5)."
+          },
+          "trunk": {
+            "type": "object",
+            "description": "Vertical from parent bottom-centre to the bar. x is the parent's centre-x.",
+            "required": [
+              "x",
+              "y0",
+              "y1"
+            ],
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y0": {
+                "type": "number"
+              },
+              "y1": {
+                "type": "number"
+              }
+            }
+          },
+          "bar": {
+            "type": "object",
+            "description": "Horizontal bus. Degenerate (x0 === x1) for a single child.",
+            "required": [
+              "y",
+              "x0",
+              "x1"
+            ],
+            "properties": {
+              "y": {
+                "type": "number"
+              },
+              "x0": {
+                "type": "number"
+              },
+              "x1": {
+                "type": "number"
+              }
+            }
+          },
+          "drops": {
+            "type": "array",
+            "description": "Perfectly vertical; x MUST equal the child's centre-x (DL-3).",
+            "items": {
+              "type": "object",
+              "required": [
+                "child",
+                "x",
+                "y0",
+                "y1"
+              ],
+              "properties": {
+                "child": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "y1": {
+                  "type": "number"
+                },
+                "style": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "stroke": {
+                "type": "string"
+              },
+              "stroke_width": {
+                "type": "number"
+              },
+              "dash": {
+                "type": "string"
+              }
+            }
+          },
+          "kind": {
+            "enum": [
+              "comb",
+              "merge",
+              "side",
+              "secondary"
+            ],
+            "description": "comb = a sibling run; merge = co-parents feeding one child; side = leaves the parent's flank; secondary = an extra parent dropping into the child's top edge."
+          },
+          "outside": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Children on this bus that are side-anchored, so excluded from gutter and centring measurement."
+          },
+          "exits_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Declared group borders this bus legitimately crosses (R1.5)."
+          },
+          "routed": {
+            "type": "boolean",
+            "description": "A routes[] hint moved this bus (bar_shift). Contract amendment recorded in CHECKPOINT-6 alongside Ruling 9's nine keys: the hint is a manual nudge like a pin, excluded from the model hash, and any breach it causes is an error naming route:<parent>."
+          },
+          "route_stale": {
+            "type": "boolean",
+            "description": "The applied route hint's model_hash is not this model's revision (stale-route, warned, still applied — the pin_stale pattern)."
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "description": "Logical holdings, each mapped onto bus segments. Orthogonal polyline for exporters that need explicit points; empty segments means 'use the bus'.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "parent",
+          "child",
+          "bus",
+          "points"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "child": {
+            "type": "string"
+          },
+          "bus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "voting_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "description": "Orthogonal path parent-bottom-centre -> ... -> child-top-centre. Consecutive points share x or y.",
+            "items": {
+              "type": "object",
+              "required": [
+                "x",
+                "y"
+              ],
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              }
+            },
+            "minItems": 2
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "stroke": {
+                "type": "string"
+              },
+              "stroke_width": {
+                "type": "number"
+              },
+              "dash": {
+                "type": "string"
+              }
+            }
+          },
+          "side_anchored": {
+            "type": "boolean",
+            "description": "DL-10 external party routed to the side."
+          }
+        }
+      }
+    },
+    "labels": {
+      "type": "array",
+      "description": "DL-4. Anchored on the child's drop, upper third, right-of-line, knockout box.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "edge",
+          "text",
+          "x",
+          "y",
+          "w",
+          "h",
+          "font_size"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edge": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "anchor": {
+            "type": "object",
+            "description": "The point on the drop this label is measured against (DL-4 within-2px rule).",
+            "required": [
+              "x",
+              "y"
+            ],
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            }
+          },
+          "font_size": {
+            "type": "number"
+          },
+          "colour": {
+            "type": "string"
+          },
+          "knockout": {
+            "type": "string",
+            "description": "Knockout fill, or 'none'."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "grey-100 policy applied."
+          }
+        }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "description": "DL-8a/b containment boxes, auto-sized with token padding.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "x",
+          "y",
+          "w",
+          "h",
+          "depth",
+          "members",
+          "style"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "depth": {
+            "type": "integer",
+            "description": "Nesting depth; drives the shading ladder."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "label_box": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              },
+              "font_size": {
+                "type": "number"
+              }
+            }
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "fill": {
+                "type": "string"
+              },
+              "stroke": {
+                "type": "string"
+              },
+              "stroke_width": {
+                "type": "number"
+              },
+              "dash": {
+                "type": "string"
+              },
+              "radius": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "overlays": {
+      "type": "array",
+      "description": "DL-8c perimeters as closed orthogonal polygons routed around member geometry.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "points",
+          "members",
+          "style"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "x",
+                "y"
+              ],
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              }
+            },
+            "minItems": 4
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "label_box": {
+            "type": "object"
+          },
+          "style": {
+            "type": "object",
+            "properties": {
+              "stroke": {
+                "type": "string"
+              },
+              "stroke_width": {
+                "type": "number"
+              },
+              "dash": {
+                "type": "string"
+              },
+              "fill": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "braces": {
+      "type": "array",
+      "description": "DL-8d labelled brackets spanning a run of siblings.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "x",
+          "y0",
+          "y1",
+          "side"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y0": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "depth": {
+            "type": "number",
+            "description": "Bracket arm length in pt."
+          },
+          "side": {
+            "enum": [
+              "left",
+              "right"
+            ]
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "label_box": {
+            "type": "object"
+          },
+          "style": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "description": "DL-9 full-width dashed boundary rules with right-aligned labels.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "y",
+          "x0",
+          "x1"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "y": {
+            "type": "number"
+          },
+          "x0": {
+            "type": "number"
+          },
+          "x1": {
+            "type": "number"
+          },
+          "label_box": {
+            "type": "object"
+          },
+          "style": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "callouts": {
+      "type": "array",
+      "description": "DL-13 side annotations with thin leader lines.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "target",
+          "box",
+          "leader"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "box": {
+            "type": "object"
+          },
+          "leader": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "font_size": {
+            "type": "number"
+          },
+          "style": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "furniture": {
+      "type": "object",
+      "description": "DL-14. Positions are canvas-absolute; the PPTX exporter maps title/as-at/footnote/source into template placeholders instead when bound (FR-21).",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "object"
+        },
+        "as_at": {
+          "type": "object"
+        },
+        "source": {
+          "type": "object"
+        },
+        "footnotes": {
+          "type": "object"
+        },
+        "legend": {
+          "type": "object",
+          "description": "Emitted only when >=2 styles are in use (DL-14).",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "swatch": {
+                    "type": "object"
+                  },
+                  "dash": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "appendix": {
+      "type": "array",
+      "description": "FR-14 auto-generated expansion pages for collapsed sets; each item is a full geometry document.",
+      "items": {
+        "type": "object"
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "description": "Non-normative: assertion results and timings, for the harness.",
+      "properties": {
+        "assertions": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "compaction": {
+          "type": "object"
+        },
+        "candidates_evaluated": {
+          "type": "object"
+        },
+        "search": {
+          "type": "object"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "bbox": {
+          "type": "object"
+        },
+        "collapsed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

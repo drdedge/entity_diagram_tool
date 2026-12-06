@@ -1,0 +1,21 @@
+{
+  "name": "structchart",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Model-first entity/holding-structure charts to deck standard",
+  "bin": {
+    "structchart": "./src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node editor/server.mjs",
+    "mcp": "python3 py/mcp_server.py"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "elkjs": "^0.9.3",
+    "yaml": "^2.5.0"
+  }
+}

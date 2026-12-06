@@ -1,0 +1,12 @@
+{
+  "name": "structchart-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Canvas editor for structchart — a view of geometry, an editor of the model, never a second layout engine (spec §9 v1.1, FR-1 path 2, FR-8)",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {}
+}

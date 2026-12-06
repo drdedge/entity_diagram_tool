@@ -1,0 +1,54 @@
+{
+  "$comment": "REPRESENTABLE, and the boundary of what other_owners can do: one entity owning INTO two places. The management strip holds 10% of both silos and the same JV partner sits in both joint ventures, so each is declared as a co-owner twice. Because a leaf co-owner has no subtree to duplicate and every entity field of the repeated declarations agrees exactly, the importer merges each into a single entity with two holdings instead of refusing — the % may differ per holding, the entity may not. Change one entity field between the two declarations (add a jurisdiction to one Management) and the importer stops guessing and refuses with nested-duplicate-name.",
+
+  "diagram": {
+    "title": "Project Kestrel — Two Silos, One Strip, One Partner",
+    "theme": "house-default@1.0",
+    "label_policy": "grey-100"
+  },
+
+  "tree": {
+    "name": "Kestrel TopCo S.à r.l.",
+    "jurisdiction": "LU",
+    "children": [
+      {
+        "name": "Kestrel Silo A Limited",
+        "jurisdiction": "GB",
+        "pct": 90,
+        "other_owners": [
+          { "name": "Management", "kind": "management", "tags": ["Management"], "pct": 10 }
+        ],
+        "children": [
+          {
+            "name": "Kestrel Alpha JV B.V.",
+            "jurisdiction": "NL",
+            "kind": "jv",
+            "pct": 50,
+            "other_owners": [
+              { "name": "Nova Holdings B.V.", "jurisdiction": "NL", "tags": ["JV Partner"], "external": true, "pct": 50, "style": "dashed" }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Kestrel Silo B Limited",
+        "jurisdiction": "GB",
+        "pct": 90,
+        "other_owners": [
+          { "name": "Management", "kind": "management", "tags": ["Management"], "pct": 10 }
+        ],
+        "children": [
+          {
+            "name": "Kestrel Beta JV B.V.",
+            "jurisdiction": "NL",
+            "kind": "jv",
+            "pct": 60,
+            "other_owners": [
+              { "name": "Nova Holdings B.V.", "jurisdiction": "NL", "tags": ["JV Partner"], "external": true, "pct": 40, "style": "dashed" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

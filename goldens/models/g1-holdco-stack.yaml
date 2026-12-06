@@ -1,0 +1,42 @@
+# Golden 1 — Holdco stack (spec §8.1)
+# Fund -> TopCo -> BidCo -> 5 OpCos, management strip, restricted group box.
+# Pass bar: buses and drops per DL-2/3, zero nudges, one slide.
+diagram:
+  title: Project Falcon — Group Structure
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  label_policy: grey-100
+  source: "Company information; structure as at 30 June 2026."
+  target:
+    template: templates/house-deck.potx
+    layout: Structure Chart
+    region: content
+
+entities:
+  - { id: fund,    name: Example Credit Fund IV SCSp, short: Fund IV, jurisdiction: LU, tags: [Sponsor], kind: sponsor }
+  - { id: mgmt,    name: Management, kind: management, tags: [Management] }
+  - { id: topco,   name: Falcon TopCo S.à r.l., jurisdiction: LU }
+  - { id: bidco,   name: Falcon BidCo Limited, jurisdiction: GB, tags: [Borrower], footnotes: [1] }
+  - { id: opco-uk, name: Falcon Operations (UK) Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: opco-ie, name: Falcon Ireland Limited, jurisdiction: IE, tags: [Guarantor] }
+  - { id: opco-de, name: Falcon Deutschland GmbH, jurisdiction: DE, tags: [Guarantor] }
+  - { id: opco-nl, name: Falcon Nederland B.V., jurisdiction: NL, tags: [Non-Guarantor] }
+  - { id: opco-fr, name: Falcon France SAS, jurisdiction: FR, tags: [Non-Guarantor] }
+
+holdings:
+  - { parent: fund,  child: topco,   pct: 90 }
+  - { parent: mgmt,  child: topco,   pct: 10 }
+  - { parent: topco, child: bidco,   pct: 100 }
+  - { parent: bidco, child: opco-uk, pct: 100 }
+  - { parent: bidco, child: opco-ie, pct: 100 }
+  - { parent: bidco, child: opco-de, pct: 100 }
+  - { parent: bidco, child: opco-nl, pct: 100 }
+  - { parent: bidco, child: opco-fr, pct: 100 }
+
+groups:
+  - id: restricted
+    label: Restricted Group
+    members: [topco, bidco, opco-uk, opco-ie, opco-de, opco-nl, opco-fr]
+
+footnotes:
+  - { id: 1, text: "€350m TLB and €60m RCF borrowed at BidCo level." }

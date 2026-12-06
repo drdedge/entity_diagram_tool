@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- structchart editor — spec §9 v1.1. Self-hosted, no CDN, no external origin
+     of any kind (NFR-1): every script and style below is same-origin, and the
+     canvas renderer is the engine's own src/render/svg.mjs served unmodified. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>structchart editor</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='4' y='1' width='8' height='5' rx='1' fill='none' stroke='%232e5c8a' stroke-width='1.4'/%3E%3Cpath d='M8 6v3M3.5 9h9M3.5 9v2M12.5 9v2' stroke='%232e5c8a' stroke-width='1.2' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/public/style.css">
+</head>
+<body>
+  <header id="topbar">
+    <span id="brand">structchart</span>
+    <select id="filePicker" title="Open a model"></select>
+    <button id="btnOpen" title="Open the selected model">Open</button>
+    <button id="btnNew" title="Create a new model from scratch in out/editor/">New</button>
+    <span class="sep"></span>
+    <button id="btnUndo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+    <button id="btnRedo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
+    <span class="sep"></span>
+    <button id="btnAddEntity" title="Add an entity (n): with one card selected, adds a child of it; otherwise adds a new root" disabled>+ Entity</button>
+    <button id="btnAddEdge" title="Add arrow (a): click the parent node, then the child" disabled>Add arrow</button>
+    <span class="sep"></span>
+    <button id="btnExport" title="Export the slide via structchart export" disabled>Export .pptx</button>
+    <span id="statusChips">
+      <span id="chipHash" class="chip" title="model_hash (excludes pins and annotations)"></span>
+      <span id="chipFill" class="chip" title="fill_ratio (R3.2 bar 0.55)"></span>
+      <span id="chipErrors" class="chip"></span>
+    </span>
+  </header>
+  <main>
+    <div id="viewport">
+      <div id="stage">
+        <div id="master"></div>
+        <svg id="overlay"></svg>
+      </div>
+      <div id="canvasHint">Open a model to begin (or click New). Drag a card to pin it — the engine re-lays out; the pin lands where the engine puts it. Ctrl-click or shift-click selects several; shift-drag on empty canvas draws a marquee.</div>
+      <div id="selbar" hidden></div>
+      <div id="busyNote">re-laying out…</div>
+      <div id="toast" hidden></div>
+    </div>
+    <aside id="sidebar">
+      <nav id="tabs">
+        <button data-tab="inspector" class="active">Inspector</button>
+        <button data-tab="alts">Alternatives</button>
+        <button data-tab="findings">Findings <span id="findingsCount" class="count"></span></button>
+        <button data-tab="pins">Pins &amp; Routes <span id="pinsCount" class="count"></span></button>
+      </nav>
+      <section id="tab-inspector" class="tab active"></section>
+      <section id="tab-alts" class="tab"></section>
+      <section id="tab-findings" class="tab"></section>
+      <section id="tab-pins" class="tab"></section>
+    </aside>
+  </main>
+  <script type="module" src="/public/app.mjs"></script>
+</body>
+</html>

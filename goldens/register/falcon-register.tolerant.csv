@@ -1,0 +1,25 @@
+﻿Draft register — do not circulate;;;;;;;;;
+# structchart entity register — the flat form an analyst actually keeps.
+# Imports (FR-1c) to a model hash-equal to goldens/models/g1-holdco-stack.yaml — bar R18.1.
+# Lines beginning with # above the header carry the metadata a table has nowhere to put.
+# title: Project Falcon — Group Structure
+# as_at: 2026-06-30
+# theme: house-default@1.0
+# label_policy: grey-100
+"# source: Company information; structure as at 30 June 2026."
+# target.template: templates/house-deck.potx
+# target.layout: Structure Chart
+# target.region: content
+# group restricted: Restricted Group
+footnote;%;entity;id;parent;jurisdiction;tags;kind;short;group
+;;Example Credit Fund IV SCSp;fund;;LU;Sponsor;sponsor;Fund IV;
+;;Management;mgmt;;;Management;management;;
+;;;;;;;;;
+;90;Falcon TopCo S.à r.l.;topco;fund;LU;;;;Restricted Group
+;10;Falcon TopCo S.à r.l.;topco;mgmt;LU;;;;Restricted Group
+€350m TLB and €60m RCF borrowed at BidCo level.;100%;Falcon BidCo Limited;bidco;topco;GB;Borrower;;;Restricted Group
+;100%;Falcon Operations (UK) Limited;opco-uk;bidco;GB;Guarantor;;;Restricted Group
+;100%;Falcon Ireland Limited;opco-ie;bidco;IE;Guarantor;;;Restricted Group
+;100%;Falcon Deutschland GmbH;opco-de;bidco;DE;Guarantor;;;Restricted Group
+;100%;Falcon Nederland B.V.;opco-nl;bidco;NL;Non-Guarantor;;;Restricted Group
+;100%;Falcon France SAS;opco-fr;bidco;FR;Non-Guarantor;;;Restricted Group
