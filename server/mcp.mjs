@@ -112,7 +112,7 @@ async (a) => {
 tool('update', 'Change a chart', 'Apply a change to a model and check the result. `patch` may hold diagram, entities, holdings, groups, overlays, footnotes, callouts, '
   + 'pins, routes and layout_hint; list entries are added, or merged into the one with the same id (holdings: the same parent and child). A field set to null is removed. '
   + 'remove_entities, remove_holdings and so on take ids to delete; removing a company also removes everything that referred to it. rename_entities takes [{from, to}] and '
-  + 'changes an id everywhere. Nothing is written unless `out` or in_place is given, and in_place is refused if the change adds errors. '
+  + 'changes an id everywhere. Siblings are drawn in the order companies are listed; move_entities takes [{id, before}] or [{id, after}] to change it. Nothing is written unless `out` or in_place is given, and in_place is refused if the change adds errors. '
   + 'Returns what was applied, a summary of the change and the new findings.',
 { path: PATH, patch: { type: 'object', description: 'For example {"entities": [{"id": "opco-fr", "jurisdiction": "FR"}]}' }, out: text('File to write the changed model to, .yaml or .json'),
   in_place: flag('Write the change back to the same file'), include_yaml: flag('Return the YAML text as well', true) }, ['path', 'patch'], WRITES,

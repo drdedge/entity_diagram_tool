@@ -23,6 +23,7 @@ test('the page and the engine agree on every kind of change the page makes', asy
     { entities: [{ id: 'new', name: 'New company' }], holdings: [{ parent: 'europe', child: 'new', pct: 100 }], groups: [{ id: 'restricted', members: ['bidco', 'new'] }] },
     { holdings: [{ parent: 'parent', child: 'es', pct: 75 }], remove_holdings: [{ parent: 'europe', child: 'es' }], remove_pins: ['es'] },
     { remove_entities: ['es', 'uk'] },
+    { move_entities: [{ id: 'es', before: 'uk' }, { id: 'uk', after: 'es' }], remove_pins: ['es'] }, { entities: [{ id: 'new', name: 'N' }], move_entities: [{ id: 'new', after: 'bidco' }] },
     { diagram: { title: 'Other', source: null, target: { template: null } } },
     { layout_hint: { box_width: 120, model_hash: null } }, { layout_hint: null },
     { pins: [{ id: 'es', dx: 8, dy: 0, model_hash: null }, { id: 'uk', dx: 4, dy: 4 }] },

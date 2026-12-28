@@ -1,6 +1,6 @@
-// A deterministic structural patch over a model: rename, upsert by identity, remove by
-// identity, then tidy up whatever referred to something removed. Order is preserved,
-// and the same model with the same patch gives the same bytes.
+// A deterministic structural patch over a model: rename, upsert by identity, move, remove
+// by identity, then tidy up whatever referred to something removed. Order is otherwise
+// preserved, and the same model with the same patch gives the same bytes.
 import { routeKey } from './model.mjs';
 
 const holdingKey = (h) => `${h.parent}->${h.child}`;
@@ -11,7 +11,7 @@ const IDENTITY = {
 };
 const LISTS = Object.keys(IDENTITY);
 const REQUIRED = ['entities', 'holdings'];
-const KNOWN = new Set(['diagram', 'layout_hint', 'rename_entities', ...LISTS, ...LISTS.map((k) => `remove_${k}`)]);
+const KNOWN = new Set(['diagram', 'layout_hint', 'rename_entities', 'move_entities', ...LISTS, ...LISTS.map((k) => `remove_${k}`)]);
 
 export class PatchError extends Error {}
 const bad = (reason) => { throw new PatchError(reason); };
@@ -64,6 +64,22 @@ function rename(model, renames) {
   each('routes', (r) => ({ ...r, parent: id(r.parent) }));
   for (const key of ['callouts', 'annotations']) each(key, (c) => ({ ...c, target: id(c.target) }));
   return [...to].map(([a, b]) => `entities: renamed ${a} to ${b}`);
+}
+
+/** Take companies to a new place in the list, which is the order the layout reads siblings
+ * in. Each move is { id, before } or { id, after }; they happen one after another. */
+function moveEntities(entities, moves) {
+  const list = entities.slice(), notes = [];
+  for (const m of moves) {
+    const side = m.before !== undefined ? 'before' : 'after', to = m[side];
+    if (typeof m.id !== 'string' || typeof to !== 'string' || (m.before !== undefined && m.after !== undefined)) bad('each entry in "move_entities" needs "id" and either "before" or "after"');
+    for (const x of [m.id, to]) if (!list.some((e) => e.id === x)) bad(`cannot move "${m.id}" ${side} "${to}": no company has the id "${x}"`);
+    if (m.id === to) bad(`cannot move "${m.id}" ${side} itself`);
+    const [item] = list.splice(list.findIndex((e) => e.id === m.id), 1);
+    list.splice(list.findIndex((e) => e.id === to) + (side === 'after' ? 1 : 0), 0, item);
+    notes.push(`entities: moved ${m.id} ${side} ${to}`);
+  }
+  return { entities: list, notes };
 }
 
 /** Drop everything that only made sense while the removed companies were there. */
@@ -126,6 +142,12 @@ export function applyPatch(model, patch = {}) {
       notes.push(`${key}: ${at >= 0 ? 'updated' : 'added'} ${keyOf(item)}`);
     }
     next[key] = items;
+  }
+
+  if (patch.move_entities?.length) {
+    const moved = moveEntities(next.entities, patch.move_entities);
+    next.entities = moved.entities;
+    notes.push(...moved.notes);
   }
 
   const citedBefore = new Set(next.entities.flatMap((e) => e.footnotes ?? []));
