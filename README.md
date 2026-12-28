@@ -16,7 +16,8 @@ readable, it says so in plain English.
 
 ### On a Windows computer
 
-Unzip `structchart-windows.zip` (1.4 MB), then in PowerShell, in that folder:
+Download `structchart-windows.zip` (1.4 MB) from the [latest release](https://github.com/drdedge/entity_diagram_tool/releases/latest)
+and unzip it. Then in PowerShell, in that folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
