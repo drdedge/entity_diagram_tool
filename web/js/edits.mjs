@@ -95,7 +95,7 @@ function joined(a, b) {
   const out = { ...a };
   for (const [k, v] of Object.entries(b)) {
     if (k === 'diagram') out.diagram = { ...a.diagram, ...v, ...((a.diagram?.target || v.target) && { target: { ...a.diagram?.target, ...v.target } }) };
-    else out[k] = [...(a[k] ?? []), ...v];
+    else out[k] = v === null ? null : [...(a[k] ?? []), ...v];
   }
   return out;
 }
@@ -205,7 +205,9 @@ let told;
 async function lookForChanges() {
   if (!S.doc || ops.length || S.status !== 'saved' || document.hidden) return;
   const { doc } = S, { rev } = doc, r = await get(`/api/rev?path=${encodeURIComponent(doc.path)}`);
-  if (!r.ok || r.rev === rev || r.rev === told || S.doc !== doc || doc.rev !== rev || ops.length) return;
+  if (S.doc !== doc || doc.rev !== rev || ops.length) return;
+  if (r.status === 404 && told !== doc.path) { told = doc.path; emit('conflict', r); }
+  if (!r.ok || r.rev === rev || r.rev === told) return;
   told = r.rev;
   emit('elsewhere', { path: doc.path, rev: r.rev });
 }

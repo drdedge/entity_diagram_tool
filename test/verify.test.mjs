@@ -75,5 +75,6 @@ test('ownership is followed through every route, and never guessed', () => {
   const through = (m, id) => facts(m).find((c) => c.id === id).through;
   assert.deepEqual(through(model([['a', 'b', 60], ['a', 'c', 40], ['b', 'd', 50], ['c', 'd', 50], ['x', 'b', 40], ['x', 'c', 60]]), 'd'), [{ name: 'a', pct: 50 }, { name: 'x', pct: 50 }]);
   assert.equal(through(model([['a', 'b', 60], ['b', 'c'], ['c', 'd', 100]]), 'd'), null);
-  assert.equal(through(model([['a', 'b', 60], ['c', 'b', 40], ['b', 'c', 10]]), 'b'), null);
+  assert.deepEqual(through(model([['a', 'b', 60], ['c', 'b', 40], ['b', 'c', 10]]), 'b'), [{ name: 'a', pct: 62.5 }]);
+  assert.equal(through(model([['a', 'b', 100], ['b', 'a', 100]]), 'b'), null);
 });

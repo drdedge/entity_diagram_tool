@@ -6,8 +6,14 @@ import YAML from 'yaml';
 import { computeLayout } from '../src/core/layout.mjs';
 import { runAssertions } from '../src/core/assertions.mjs';
 import { loadTheme } from '../src/core/theme.mjs';
-import { inventory, clashes, extent } from '../src/core/layout/clearance.mjs';
+import { inventory, clashes } from '../src/core/layout/clearance.mjs';
 import { structure } from './corpus.mjs';
+
+/** The box round everything drawn. */
+function extent(items) {
+  const x0 = Math.min(...items.map((i) => i.box.x)), y0 = Math.min(...items.map((i) => i.box.y));
+  return { x: x0, y: y0, w: Math.max(...items.map((i) => i.box.x + i.box.w)) - x0, h: Math.max(...items.map((i) => i.box.y + i.box.h)) - y0 };
+}
 
 const theme = loadTheme('house-default@1.0');
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));

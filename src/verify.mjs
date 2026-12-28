@@ -3,9 +3,12 @@
 // the saved deck shows up here. So does anything changed by hand in PowerPoint afterwards.
 import { readPackage, readRels, related } from './export/package.mjs';
 import { parseXml } from './export/xml.mjs';
-import { labelTextFor, smallPrint, fmtPct } from './core/layout.mjs';
+import { labelTextFor, smallPrint } from './core/layout.mjs';
+import { otherShare } from './core/layout/percent.mjs';
 import { linkStyle } from './core/layout/links.mjs';
-import { asDrawn } from './engine.mjs';
+import { buildGraph } from './core/model.mjs';
+import { effectiveFrom } from './core/tree.mjs';
+import { asDrawn, everyCompany } from './engine.mjs';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -62,7 +65,11 @@ function readDeck(bytes) {
  * `only` limits it to one slide, for a chart kept in a deck beside others.
  */
 export function verifyDeck(raw, bytes, { slide: only } = {}) {
-  const slides = readDeck(bytes).slides.filter((s) => !only || s.slide === only), model = asDrawn(raw), print = smallPrint(model);
+  const slides = readDeck(bytes).slides.filter((s) => !only || s.slide === only);
+  // The pages of a split deck show companies that one page has grouped.
+  const whole = everyCompany(raw), folded = asDrawn(raw), kept = new Set(folded.entities.map((e) => e.id));
+  const hidden = whole.entities.filter((e) => !kept.has(e.id)), isSplit = hidden.length > 0 && slides.some((s) => hidden.some((e) => s.companies.has(e.id)));
+  const model = isSplit ? whole : folded, print = smallPrint(model);
   const differences = [], add = (code, subject, message, more) => differences.push({ code, subject, message, ...more });
   const entities = model.entities ?? [], holdings = model.holdings ?? [];
   const names = new Map(entities.map((e) => [e.id, e.name]));
@@ -92,7 +99,7 @@ export function verifyDeck(raw, bytes, { slide: only } = {}) {
       if (!s.companies.has(h.child) || summary.has(h.child)) { if (summary.has(h.child)) stated.add(key); continue; }
       const card = cards.get(h.child), owner = tight(names.get(h.parent)), mark = card.indexOf(owner, 1) > 0 && !s.lines.has(key) ? /\+([^+]*)$/.exec(card.slice(0, card.indexOf(owner, tight(names.get(h.child)).length)))?.[1] : undefined;
       if (mark !== undefined) {
-        const want = h.label ?? (typeof h.pct === 'number' ? fmtPct(h.pct) : 'part');
+        const want = otherShare(h, !!model.diagram?.dual_pct);
         stated.add(key); shown.add(h.parent); told.set(h.child, (told.get(h.child) ?? 0) + 1);
         if (mark !== tight(want)) add('percentage-differs', key, `Slide ${s.slide} says ${mark} for ${names.get(h.parent)} → ${names.get(h.child)}; the data says ${want}.`, where);
         continue;
@@ -125,38 +132,25 @@ export function verifyDeck(raw, bytes, { slide: only } = {}) {
     }
   }
   return { slides: slides.map((s) => ({ slide: s.slide, title: s.title, draft: s.draft, companies: s.companies.size })), differences,
-    checked: { companies: entities.length, holdings: holdings.length, links: model.links?.length ?? 0 } };
+    checked: { companies: entities.length, holdings: holdings.length, links: model.links?.length ?? 0 },
+    // Grouped companies are not on the slide, so nothing there can be compared with them.
+    ...(!isSplit && hidden.length && { not_shown: hidden.length }) };
 }
 
 const round = (x) => Math.round(x * 1e6) / 1e6;
 /**
  * The data as statements that can be read against its source: each company, who holds it
  * directly, and what each owner at the top of the chart holds through every route.
- * `through` is null where a percentage on the way up is missing or ownership runs in a circle.
+ * `through` is null where a percentage on the way up is missing, or where companies own each
+ * other and nobody owns them.
  */
 export function facts(model) {
-  const names = new Map((model.entities ?? []).map((e) => [e.id, e.name])), up = new Map([...names.keys()].map((id) => [id, []]));
-  for (const h of model.holdings ?? []) up.get(h.child)?.push(h);
-  const done = new Map(), open = new Set(), branches = new Set((model.entities ?? []).filter((e) => e.kind === 'branch').map((e) => e.id));
-  const tops = (id) => {
-    if (done.has(id)) return done.get(id);
-    if (open.has(id)) return null;
-    open.add(id);
-    let sum = new Map();
-    for (const h of up.get(id)) {
-      const pct = h.pct ?? (branches.has(id) ? 100 : undefined); // a branch is part of its company
-      const above = typeof pct === 'number' ? (up.get(h.parent)?.length ? tops(h.parent) : new Map([[h.parent, 100]])) : null;
-      if (!above) { sum = null; break; }
-      for (const [top, share] of above) sum.set(top, (sum.get(top) ?? 0) + (share * pct) / 100);
-    }
-    open.delete(id);
-    done.set(id, sum);
-    return sum;
-  };
-  return (model.entities ?? []).map((e) => {
-    const direct = up.get(e.id), all = direct.length ? tops(e.id) : new Map();
+  const g = buildGraph(model), names = new Map([...g.byId.values()].map((e) => [e.id, e.name])), through = new Map([...names.keys()].map((id) => [id, []]));
+  for (const top of names.keys()) if (!g.parents.get(top).length) for (const [id, pct] of effectiveFrom(top, g)) through.get(id).push({ name: names.get(top), pct: pct && round(pct) });
+  return [...g.byId.values()].map((e) => {
+    const direct = g.parents.get(e.id), all = through.get(e.id);
     return { id: e.id, name: e.name, jurisdiction: e.jurisdiction, roles: e.tags?.length ? e.tags : undefined,
-      owners: direct.map((h) => ({ name: names.get(h.parent) ?? h.parent, pct: h.pct ?? null, voting_pct: h.voting_pct })),
-      through: all && [...all].map(([id, pct]) => ({ name: names.get(id) ?? id, pct: round(pct) })) };
+      owners: direct.map((h) => ({ name: names.get(h.parent), pct: h.pct ?? null, voting_pct: h.voting_pct })),
+      through: all.some((x) => x.pct === null) || (direct.length && !all.length) ? null : all };
   });
 }

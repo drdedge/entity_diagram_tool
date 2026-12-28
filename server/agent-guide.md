@@ -18,7 +18,9 @@ PowerPoint. You never place boxes: to change the picture, change the data.
 
 A chart too full for its page is refused, with `too-dense`. Call **advise**: it tries larger
 paper, grouping and splitting, and gives the `patch` for each option that worked. Tell the user
-what each would mean and let them choose. Grouping hides nothing from facts, diff or verify.
+what each would mean and let them choose. Grouping hides nothing
+from facts, diff or a split; verify can only compare what is on the slide, and gives the number
+of companies that are not as `not_shown`.
 
 **render** writes a PDF when `out` ends in `.pdf`; `page` picks the paper (slide, a4 to a0).
 **export** always makes slides. `split: true` spreads a large group over several, in either.

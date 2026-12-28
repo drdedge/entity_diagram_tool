@@ -2,8 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fold, suggestFolds } from '../src/core/fold.mjs';
-import { advise, render, update } from '../src/engine.mjs';
+import { advise, exportDeck, render, split, update } from '../src/engine.mjs';
+import { verifyDeck } from '../src/verify.mjs';
 import { group as big } from './corpus.mjs';
+import { createAssets } from '../server/assets.mjs';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url)), { template } = createAssets({ root, dataDir: root });
 
 const E = (id, more) => ({ id, name: `${id.toUpperCase()} Limited`, jurisdiction: 'GB', ...more });
 const H = (parent, child, pct = 100) => ({ parent, child, pct });
@@ -67,4 +72,50 @@ test('advice is a list of options that have been tried, each with the change tha
       assert.ok(drawn.ok, `${n} ${o.id}: ${drawn.reason}`);
     }
   }
+});
+
+test('a box never misstates its number, its votes or what it leaves out', () => {
+  const box = (more, ents = {}, hold = {}) => fold({ ...model(['top', ...['a', 'b', 'c'].map((id) => E(id, ents[id]))], ['a', 'b', 'c'].map((id) => ({ ...H('top', id, 50), ...hold[id] })), more), collapse: [{ label: '4 companies', members: ['a', 'b', 'c'] }] });
+  assert.equal(box().model.entities[1].name, '3 companies');
+  assert.deepEqual(box().findings, []);
+  const votes = { diagram: { title: 'T', dual_pct: true } };
+  assert.equal(box(votes, {}, { a: { voting_pct: 100 }, b: { voting_pct: 10 } }).model.holdings[0].label, 'various');
+  assert.equal(box(votes, {}, Object.fromEntries(['a', 'b', 'c'].map((id) => [id, { voting_pct: 10 }]))).model.holdings[0].voting_pct, 10);
+  const { findings } = box({}, { a: { tags: ['Borrower'], status: 'dissolved' }, b: { other_holders: 'Staff hold 50%' } });
+  assert.equal(findings[0].code, 'details-hidden');
+  assert.match(findings[0].message, /the role of 1 company, the status of 1 company, the other holders of 1 company/);
+});
+
+test('an outside owner hidden with a branch is counted', () => {
+  const m = model(['top', 'h', 'x', E('fund', { external: true })], [H('top', 'h'), H('h', 'x', 51), H('fund', 'x', 49)]);
+  const hidden = fold({ ...m, collapse: [{ below: 'h' }] }).model.entities.find((e) => e.id === 'h');
+  assert.deepEqual([hidden.hides, hidden.hides_owners], [1, 1]);
+});
+
+test('a split shows every company, grouped or not, and a deck says how many it could not be checked for', async () => {
+  const m = big(91), { collapse } = suggestFolds(m, 12), grouped = { ...m, collapse };
+  const { pages } = await split(src(grouped)), shown = new Set(pages.flatMap((p) => p.model.entities.map((e) => e.id)));
+  assert.ok(m.entities.every((e) => shown.has(e.id)));
+  const [one, many] = [await exportDeck(src(grouped), { draft: true, template }), await exportDeck(src(grouped), { split: true, draft: true, template })];
+  const a = verifyDeck(grouped, one.bytes), b = verifyDeck(grouped, many.bytes);
+  assert.deepEqual([a.differences, b.differences], [[], []]);
+  assert.ok(a.not_shown > 0);
+  assert.deepEqual([b.not_shown, b.checked.companies], [undefined, 91]);
+});
+
+test('advice always recommends one of its options', async () => {
+  const ids = Array.from({ length: 22 }, (_, i) => `g${i}`);
+  const m = model(ids.map((id) => E(id, { tags: ['Guarantor'] })), ids.slice(1).map((id, i) => H(ids[i], id)), { overlays: [{ id: 'o', label: 'Guarantors', members: ids, style: 'dashed-green' }] });
+  const { payload } = await advise(src(m));
+  assert.ok(payload.fits || payload.options.some((o) => o.id === payload.recommend), payload.recommend);
+});
+
+test('columns say how a further owner votes, and own up to what they leave out', async () => {
+  const m = big(78);
+  m.diagram.dual_pct = true;
+  m.entities.push(E('t'), E('fund', { external: true, tags: ['Sponsor'], status: 'in-liquidation' }));
+  m.holdings.push({ ...H(m.entities[0].id, 't', 60), voting_pct: 40 }, { ...H('fund', 't', 40), voting_pct: 60 });
+  const { geometry: g, payload } = await render(src(m), { draft: true });
+  assert.match(g.nodes.find((n) => n.id === 't').text.small.map((s) => s.text).join(' '), /\+ 40% \(60% voting\) FUND Limited/);
+  assert.match(payload.findings.find((f) => f.code === 'columns-leave-out').message, /FUND Limited/);
 });

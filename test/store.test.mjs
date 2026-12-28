@@ -108,6 +108,10 @@ test('charts from an earlier version are moved in by the date they were last cha
   mkdirSync(at); writeFileSync(join(at, 'whatever.yaml'), text('Group structure')); utimesSync(join(at, 'whatever.yaml'), when, when);
   assert.equal(await moveIn(at, { chartsDir, filing: 'date' }, parseModel), 1);
   assert.ok(existsSync(join(chartsDir, '2026-05-06', 'Acme Holdings - Group structure.yaml')));
+  // Two of one name, and a damaged one: nothing is left behind.
+  for (const [f, t] of [['a.yaml', text('Twice')], ['b.yaml', text('Twice')], ['bad.yaml', 'entities: "']]) { writeFileSync(join(at, f), t); utimesSync(join(at, f), when, when); }
+  assert.equal(await moveIn(at, { chartsDir, filing: 'date' }, parseModel), 3);
+  assert.deepEqual(readdirSync(join(chartsDir, '2026-05-06')).sort(), ['Acme Holdings - Group structure.yaml', 'Twice 2.yaml', 'Twice.yaml', 'bad.yaml']);
   assert.deepEqual([readdirSync(at), await moveIn(join(root, 'none'), { chartsDir, filing: 'date' }, parseModel)], [[], 0]);
 });
 
@@ -122,10 +126,44 @@ test('each person has their own charts, and there is a shared folder', async () 
   assert.deepEqual([(await bo.charts()).map((c) => c.path), (await bo.read(all)).text], [[all], text('Mine')]);
   (await open('bo')).setFiling('company');
   assert.deepEqual([(await open('bo')).filing, (await open('Ann@x.example')).filing], ['company', 'none']);
+  assert.equal(await open('ANN@x.example'), await open('Ann@x.example'));
   assert.notEqual(folderFor('a.b'), folderFor('a-b'));
   assert.equal(folderFor('Ann'), folderFor('ann'));
   const users = createUsers({ dataDir: at });
   assert.equal(users.any(), false);
   writeFileSync(join(at, 'users.json'), '{}');
   assert.deepEqual([users.any(), users.whoHas('x'), users.whoHas('')], [true, undefined, undefined]);
+});
+
+test('a chart never gets the earlier versions of another that had its name', async () => {
+  const { store, chartsDir } = await make();
+  const first = await store.create(model('Deal'), text('first'));
+  await store.save(first.path, first.rev, text('second'));
+  assert.equal((await store.versions(first.path)).length, 1);
+  await store.remove(first.path);
+  const next = await store.create(model('Deal'), text('another'));
+  assert.deepEqual([next.path, await store.versions(next.path)], [first.path, []]);
+  const [{ id }] = await store.bin(), back = await store.restore('charts', id);
+  assert.notEqual(back.path, next.path);
+  assert.equal((await store.version(back.path, (await store.versions(back.path))[0].id)).text, text('first'));
+  // Deleted in the file manager: what is known of it goes to the bin.
+  rmSync(join(chartsDir, back.path.slice(7)));
+  writeFileSync(join(chartsDir, back.path.slice(7)), text('x')); rmSync(join(chartsDir, back.path.slice(7)));
+  await store.create(model('Deal'), text('third'));
+  assert.equal((await store.bin()).length, 1);
+});
+
+test('a renamed chart is found by its old name from another process, and moving loses nothing', async () => {
+  const { store, chartsDir, keepDir } = await make(), other = await createStore({ chartsDir, keepDir, samplesDir, filing: 'date' });
+  const { path } = await store.create(model('Old name'), text('Old name'));
+  assert.equal((await other.read(path)).path, path);
+  const now = await store.follow(path, model('Old name'), model('New name'));
+  assert.notEqual(now, path);
+  assert.equal((await other.read(path)).path, now);
+  assert.equal((await store.follow(now, model('New name'), model('NEW name'))).endsWith('NEW name.yaml'), true);
+  assert.equal((await store.moveTo('charts', now, model('New name'))).path, now);
+  await assert.rejects(store.moveTo('constructor', now, model('New name')), { code: 'bad-path' });
+  await assert.rejects(store.moveTo('charts', 'samples/holdco-stack.yaml', model('x')), { code: 'read-only' });
+  await assert.rejects(store.read('constructor/x.yaml'), { code: 'bad-path' });
+  assert.equal((await store.charts()).length, 1);
 });

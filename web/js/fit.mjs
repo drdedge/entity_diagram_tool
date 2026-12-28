@@ -13,7 +13,7 @@ export async function makeItFit() {
   if (!r.ok) { toast(r.reason, { kind: 'error' }); return; }
   if (r.fits) { toast(r.text); return; }
   if (!r.options.length) { toast('Nothing was found that would make it readable on one page.', { kind: 'warn' }); return; }
-  const best = r.options.find((o) => o.id === r.recommend), list = [best, ...r.options.filter((o) => o !== best)];
+  const best = r.options.find((o) => o.id === r.recommend) ?? r.options[0], list = [best, ...r.options.filter((o) => o !== best)];
   const o = await dialog('Make it fit', (close) => [h('ul.choices', list.map((x) => h('li', h('button', { type: 'button', autofocus: x === best, onclick: () => close(x) }, h('span', x.text), x === best ? h('small', 'Suggested') : null)))),
     h('p.hint', 'Grouping only changes the drawing. Every company stays in the chart, and you can show them again at any time.')]);
   if (!o) return;

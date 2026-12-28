@@ -38,7 +38,9 @@ for, and ask for advice on the chart itself.
 
 **Grouping** draws everything below a company as one line in its box ("+ 42 companies below"),
 or several alike companies as one box ("8 companies"). Nothing leaves the chart: checks,
-comparisons and the split pages still cover every company. The smallest branches go first, and
+comparisons and a split still cover every company. Checking a finished deck can only cover what
+is on its slides, so it says how many companies were grouped. If a hidden company has a role, a
+status, a footnote or other holders, the chart says so under its checks. The smallest branches go first, and
 what is kept visible is the top of the group. A company that also has an owner or a holding
 elsewhere on the chart is never hidden, because that would hide the link.
 

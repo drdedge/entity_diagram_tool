@@ -4,13 +4,27 @@
 import { ownershipTree } from './tree.mjs';
 
 const count = (n, what = 'companies') => `${n} ${n === 1 ? 'company' : what}`;
+/** A name that is only a number of companies, which has to go on being right when some are added or deleted. */
+const COUNTED = /^\d+ (dormant )?compan(?:y|ies)$/;
 const memberOf = (raw, id) => ['groups', 'overlays'].map((k) => (raw[k] ?? []).filter((x) => x.members.includes(id)).map((x) => x.id).join()).join('|');
 
-/** The share of an owner in several companies, as one label. */
-function commonShare(holdings) {
-  const pcts = holdings.map((h) => h.pct);
-  if (pcts.some((p) => p === undefined)) return { label: 'various' };
-  return new Set(pcts).size === 1 ? { pct: pcts[0] } : { label: `${Math.min(...pcts)}% to ${Math.max(...pcts)}%` };
+/** The share of an owner in several companies: theirs if it is the same in all, or a label for the range. */
+function commonShare(holdings, dual) {
+  const same = (key) => holdings.every((h) => h[key] === holdings[0][key]), pcts = holdings.map((h) => h.pct);
+  const style = same('style') && holdings[0].style ? { style: holdings[0].style } : {};
+  if (['pct', 'label', 'voting_pct'].every(same) && (holdings[0].label ?? holdings[0].pct) !== undefined) {
+    const { pct, label, voting_pct } = holdings[0];
+    return Object.fromEntries(Object.entries({ pct, label, voting_pct, ...style }).filter(([, v]) => v !== undefined));
+  }
+  if (!same('label') || holdings[0].label || pcts.some((p) => p === undefined) || (dual && !same('voting_pct'))) return { label: 'various', ...style };
+  return same('pct') ? { pct: pcts[0], ...style } : { label: `${Math.min(...pcts)}% to ${Math.max(...pcts)}%`, ...style };
+}
+
+/** What a chart would say about these companies, and does not once they are out of sight. */
+function unsaid(entities) {
+  const some = (n, what) => (n ? [`${what} of ${count(n)}`] : []), having = (fn) => entities.filter(fn).length;
+  return [...some(having((e) => e.tags?.length), 'the role'), ...some(having((e) => e.status && e.status !== 'dormant'), 'the status'),
+    ...some(having((e) => e.footnotes?.length), 'the footnotes'), ...some(having((e) => e.other_holders), 'the other holders')];
 }
 
 function countries(entities) {
@@ -50,7 +64,7 @@ export function fold(raw) {
     if (!g.byId.has(c.below)) { wrong(c.below, `The chart hides what is below "${c.below}", but no company has that id. Remove the setting.`); continue; }
     const { companies, investors } = hiddenBelow(c.below, tree);
     for (const id of [...companies, ...investors]) hidden.add(id);
-    if (companies.size) below.set(c.below, companies.size);
+    if (companies.size) below.set(c.below, { hides: companies.size, ...(investors.size && { hides_owners: investors.size }) });
     else findings.push({ code: 'nothing-to-group', severity: 'warn', subject: c.below, message: `Nothing below ${nm(c.below)} can be hidden${tree.kids.get(c.below).length ? ', because the companies there also have owners or holdings elsewhere on the chart' : ''}.` });
   }
   for (const c of raw.collapse) {
@@ -69,15 +83,17 @@ export function fold(raw) {
     while (g.byId.has(id)) id += '-x';
     const members = ids.map((x) => g.byId.get(x));
     for (const x of ids) hidden.add(x);
-    boxes.push({ at: ids[0], ids, entity: { id, name: c.label, jurisdiction: countries(members), stands_for: ids },
-      holding: owner && { parent: owner, child: id, ...commonShare(ids.map((x) => owners.get(x)[0])) } });
+    boxes.push({ at: ids[0], ids, entity: { id, name: COUNTED.test(c.label) ? count(ids.length, c.label.includes('dormant') ? 'dormant companies' : 'companies') : c.label, jurisdiction: countries(members), stands_for: ids },
+      holding: owner && { parent: owner, child: id, ...commonShare(ids.map((x) => owners.get(x)[0]), raw.diagram?.dual_pct) } });
   }
   if (!hidden.size) return { model: raw, findings };
 
   const first = new Map(boxes.map((b) => [b.at, b])), boxOf = new Map(boxes.flatMap((b) => b.ids.map((x) => [x, b.entity.id])));
-  const entities = raw.entities.flatMap((e) => (first.has(e.id) ? [first.get(e.id).entity] : hidden.has(e.id) ? [] : [below.has(e.id) ? { ...e, hides: below.get(e.id) } : e]));
+  const entities = raw.entities.flatMap((e) => (first.has(e.id) ? [first.get(e.id).entity] : hidden.has(e.id) ? [] : [below.has(e.id) ? { ...e, ...below.get(e.id) } : e]));
   const here = new Set(entities.map((e) => e.id)), at = (id) => boxOf.get(id) ?? id;
   const holdings = [...raw.holdings.filter((h) => here.has(h.parent) && here.has(h.child)), ...boxes.flatMap((b) => b.holding ?? [])].filter((h) => here.has(h.parent));
+  const missed = unsaid(raw.entities.filter((e) => hidden.has(e.id)));
+  if (missed.length) findings.push({ code: 'details-hidden', severity: 'warn', subject: 'collapse', message: `Companies that are grouped do not show everything the chart knows: ${missed.join(', ')}. Show those companies if it matters here.` });
   const { collapse, ...model } = { ...raw, entities, holdings };
   for (const key of ['groups', 'overlays']) if (raw[key]) model[key] = raw[key].map((x) => ({ ...x, members: [...new Set(x.members.map(at))].filter((id) => here.has(id)) })).filter((x) => x.members.length);
   for (const c of raw.callouts ?? []) if (!here.has(c.target)) findings.push({ code: 'note-hidden', severity: 'warn', subject: c.target, message: `The note on ${nm(c.target)} is not shown, because that company is inside a box that stands for several.` });
@@ -95,13 +111,13 @@ export function fold(raw) {
 /**
  * What to hide, for a branch size: branches of up to `size` companies are drawn as their
  * head alone, and three or more companies with the same owner and nothing beneath them as
- * one box. Companies that carry a role, a note or a third party stay in sight. Size 0 only
+ * one box. Companies that carry a role, a status, a note or a third party stay in sight. Size 0 only
  * does the second. Returns { collapse, boxes } with the number of boxes left.
  */
 export function suggestFolds(raw, size) {
   const tree = ownershipTree(raw), { g, owners, kids, roots } = tree;
   const special = new Set([...(raw.callouts ?? []).map((c) => c.target), ...(raw.links ?? []).flatMap((l) => [l.from, l.to]), ...(raw.diagram.effective ? [raw.diagram.effective] : [])]);
-  const plain = (e) => !special.has(e.id) && !e.external && !e.tags?.length && !e.footnotes?.length && (e.kind ?? 'entity') === 'entity';
+  const plain = (e) => !special.has(e.id) && !e.external && !e.tags?.length && !e.footnotes?.length && (!e.status || e.status === 'dormant') && (e.kind ?? 'entity') === 'entity';
   const hides = new Map();
   const within = (id) => { let n = 0; for (const k of kids.get(id)) n += 1 + within(k); hides.set(id, n); return n; };
   roots.forEach(within);
@@ -109,26 +125,24 @@ export function suggestFolds(raw, size) {
   const look = (id) => { let any = false; for (const k of kids.get(id)) { const x = look(k); any ||= x || !plain(g.byId.get(k)); } notable.set(id, any); return any; };
   roots.forEach(look);
   const collapse = [];
-  let gone = 0;
   const visit = (id) => {
     if (hides.get(id) > 1 && hides.get(id) <= size && !notable.get(id)) {
-      const { companies, investors } = hiddenBelow(id, tree);
-      if (companies.size > 1) { collapse.push({ below: id }); gone += companies.size + investors.size; if (companies.size === hides.get(id)) return; }
+      const { companies } = hiddenBelow(id, tree);
+      if (companies.size > 1) { collapse.push({ below: id }); if (companies.size === hides.get(id)) return; }
     }
     const alike = new Map();
     for (const k of kids.get(id)) {
       const e = g.byId.get(k), h = owners.get(k);
       if (g.children.get(k).length || h.length !== 1 || !plain(e) || e.other_holders) { visit(k); continue; }
-      const key = [size > 3 || h[0].pct, h[0].label, h[0].style, e.status, memberOf(raw, k)].join('|');
+      const key = [size > 3 || h[0].pct, h[0].label, raw.diagram?.dual_pct && h[0].voting_pct, h[0].style, e.status, memberOf(raw, k)].join('|');
       alike.set(key, [...(alike.get(key) ?? []), k]);
     }
     for (const ids of alike.values()) {
       if (ids.length < 3) continue;
       const { status } = g.byId.get(ids[0]);
       collapse.push({ label: count(ids.length, status === 'dormant' ? 'dormant companies' : 'companies'), members: ids });
-      gone += ids.length - 1;
     }
   };
   roots.forEach(visit);
-  return { collapse, boxes: raw.entities.length - gone };
+  return { collapse, boxes: fold({ ...raw, collapse }).model.entities.length };
 }

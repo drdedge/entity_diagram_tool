@@ -150,7 +150,7 @@ on('moved', () => history.replaceState(null, '', `#/${encodeURI(S.doc.path)}`));
 on('elsewhere', () => banner('This chart was just changed somewhere else.'));
 on('conflict', async (r) => {
   const gone = r.status === 404;
-  const text = gone ? 'This chart has been deleted, so your last change was not saved.' : 'This chart was changed in another tab or by someone else, so your last change was not saved.';
+  const text = gone ? 'This chart has been deleted somewhere else. You can keep what is on this screen as a chart of its own.' : 'This chart was changed in another tab or by someone else, so your last change was not saved.';
   $('banner').hidden = true;
   const pick = await dialog(gone ? 'This chart was deleted' : 'This chart changed somewhere else', (close) => [h('p', text),
     h('div.dialog-actions', gone ? null : h('button', { type: 'button', onclick: () => close('latest') }, 'Load latest'), h('button.primary', { type: 'button', autofocus: true, onclick: () => close('mine') }, 'Keep mine as a copy'))]);

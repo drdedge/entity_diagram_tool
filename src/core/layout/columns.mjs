@@ -7,7 +7,7 @@
 // "+ 25% Falcon BV", so that every holding is on the chart without a line across the page.
 import { ownershipTree } from '../tree.mjs';
 import { buildCards } from './cards.mjs';
-import { labelTextFor, fmtPct } from './percent.mjs';
+import { labelTextFor, otherShare } from './percent.mjs';
 import { measure } from '../metrics.mjs';
 
 const BIN = 4, SPINE = 7, ROW_GAP = 8, SIB = 14, RANK = 28, BAR = 12, LEAST = 26;
@@ -38,9 +38,11 @@ export function layColumns(raw, theme, { region, legible, notes }) {
     }
   }
   for (const id of g.byId.keys()) {
-    for (const h of owners.get(id)) if (h !== held.get(id)) say(id, `+ ${h.label ?? (typeof h.pct === 'number' ? `${fmtPct(h.pct)}` : 'part')} ${g.byId.get(h.parent).name}`);
+    for (const h of owners.get(id)) if (h !== held.get(id)) say(id, `+ ${otherShare(h, dual)} ${g.byId.get(h.parent).name}`);
   }
   stub = up4(stub);
+  // An owner named in a box has no box of its own to say anything else about it.
+  const aside = [...investors].map((id) => g.byId.get(id)).filter((e) => e.tags?.length || e.status || e.footnotes?.length || (raw.diagram?.show_numbers && e.number)).map((e) => e.name);
   const shown = [...g.byId.values()].filter((e) => !investors.has(e.id));
 
   /** Every position for one card width and one longest column. */
@@ -209,7 +211,7 @@ export function layColumns(raw, theme, { region, legible, notes }) {
   for (const [id, d] of level) (ids[d] ??= []).push(id);
   const tops = ids.map((l) => Math.min(...l.map((id) => box(id).y)));
   return {
-    score: best.score, scale: best.scale, main: best.main, second: best.second, tried, d: best.d, tight: true, tops, heights: ids.map((l) => Math.max(...l.map((id) => box(id).h))),
+    aside, score: best.score, scale: best.scale, main: best.main, second: best.second, tried, d: best.d, tight: true, tops, heights: ids.map((l) => Math.max(...l.map((id) => box(id).h))),
     arr: { level, row: new Map(), levels: ids.length, info: { ids } }, nodes, buses: buses.sort(byId), edges: edges.sort(byId), labels: labels.sort(byId),
     cfg: { boxWidth: best.width, longestColumn: Math.round(best.longest) }, bb: { x: 0, y: 0, w: best.w, h: best.h },
     unresolved: 0, groups: [], overlays: [], braces: [], rules: [], callouts: [], calloutFindings: [], turned: [], chips: new Map(), chipsMoved: [],

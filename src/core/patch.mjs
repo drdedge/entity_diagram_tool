@@ -212,6 +212,6 @@ export function applyPatch(model, patch = {}) {
 
 /** Do two patches only set values on the same things, like one % typed twice? */
 export function sameThings(a, b) {
-  const about = (p) => Object.entries(p).map(([k, v]) => `${k}:${IDENTITY[k] ? v.map(IDENTITY[k]).sort() : k === 'diagram' ? Object.keys(v).sort() : JSON.stringify(v)}`).sort().join('|');
+  const about = (p) => Object.entries(p).map(([k, v]) => `${k}:${IDENTITY[k] && Array.isArray(v) ? v.map(IDENTITY[k]).sort() : k === 'diagram' ? Object.keys(v).sort() : JSON.stringify(v)}`).sort().join('|');
   return about(a) === about(b);
 }

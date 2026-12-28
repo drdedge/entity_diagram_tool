@@ -27,30 +27,46 @@ export function ownershipTree(model) {
 /**
  * The share of every company that `top` holds through all the chains between them, in per
  * cent: 60% of a company that owns 50% of another is 30%, and two chains add up. A chain
- * with a holding of unknown size has no answer, so those companies map to null. Circles of
- * cross-holdings are followed until what they add is too small to matter.
+ * with a holding of unknown size has no answer, so those companies map to null, and so do
+ * companies that own each other outright.
+ *
+ * Each share is the sum of the owners' shares times what they hold. Companies are taken out
+ * of those equations one at a time, from the bottom up, which also solves circles exactly.
  */
 export function effectiveFrom(top, g) {
-  const share = new Map([[top, 100]]), unknown = new Set();
-  let step = new Map([[top, 100]]);
-  for (let round = 0; step.size && round < 400; round++) {
-    const next = new Map();
-    for (const [id, pct] of step) {
-      for (const h of g.children.get(id) ?? []) {
-        if (h.child === id || h.child === top) continue;
-        const held = h.pct ?? (g.byId.get(h.child).kind === 'branch' ? 100 : null); // a branch is part of its company
-        if (typeof held !== 'number') { unknown.add(h.child); continue; }
-        const add = (pct * held) / 100;
-        if (add > 1e-7) next.set(h.child, (next.get(h.child) ?? 0) + add);
-      }
+  const order = [], seen = new Set([top]), unknown = new Set(), up = new Map([[top, new Map()]]), down = new Map();
+  const add = (parent, child, part) => {
+    down.get(parent).add(child);
+    up.get(child).set(parent, (up.get(child).get(parent) ?? 0) + part);
+  };
+  const visit = (id) => {
+    down.set(id, new Set());
+    for (const h of g.children.get(id) ?? []) {
+      if (h.child === top) continue;
+      if (!seen.has(h.child)) { seen.add(h.child); up.set(h.child, new Map()); visit(h.child); }
+      const held = h.pct ?? (g.byId.get(h.child).kind === 'branch' ? 100 : null); // a branch is part of its company
+      if (typeof held === 'number') add(id, h.child, held / 100); else unknown.add(h.child);
     }
-    for (const [id, add] of next) share.set(id, (share.get(id) ?? 0) + add);
-    step = next;
+    order.push(id);
+  };
+  visit(top);
+  for (const id of order) {
+    if (id === top) continue;
+    // What a company holds in itself, directly or by way of those already taken out.
+    const rest = 1 - (up.get(id).get(id) ?? 0);
+    up.get(id).delete(id); down.get(id).delete(id);
+    if (rest < 1e-9) { unknown.add(id); continue; }
+    for (const [parent, part] of up.get(id)) {
+      up.get(id).set(parent, part / rest);
+      down.get(parent).delete(id);
+      for (const child of down.get(id)) add(parent, child, (part / rest) * up.get(child).get(id));
+    }
+    for (const child of down.get(id)) up.get(child).delete(id);
   }
-  const lost = [...unknown];
-  for (const id of unknown) for (const h of g.children.get(id) ?? []) if (!unknown.has(h.child) && h.child !== top) { unknown.add(h.child); lost.push(h.child); }
+  for (const id of unknown) for (const h of g.children.get(id) ?? []) if (h.child !== top) unknown.add(h.child);
+  const share = new Map([[top, 100]]);
+  for (const id of order.reverse()) if (id !== top) share.set(id, unknown.has(id) ? null : [...up.get(id)].reduce((sum, [parent, part]) => sum + part * (share.get(parent) ?? 0), 0));
   share.delete(top);
-  for (const id of lost) share.set(id, null);
   return share;
 }
 

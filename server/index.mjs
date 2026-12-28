@@ -219,6 +219,7 @@ async function exportFile({ path, rev, format = 'pptx', draft = false, split = f
   const made = r.bytes ?? r.svg ?? r.yaml;
   if (!made) return { ...r.payload, ok: false };
   const file = Buffer.from(made), name = `${doc.readOnly ? clean(r.title) || 'Chart' : doc.file.replace(/\.\w+$/, '')}.${format}`;
+  if (keep && config.desktop && !doc.readOnly && format === 'yaml' && /\.ya?ml$/i.test(doc.path)) return { ok: true, saved: doc.path }; // the chart is that file
   if (keep && config.desktop && !doc.readOnly) return { ok: true, saved: await store.saveBeside(doc.path, name, file) };
   return { file, type: TYPE[format], name };
 }

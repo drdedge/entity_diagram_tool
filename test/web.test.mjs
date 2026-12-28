@@ -18,6 +18,7 @@ test('only changes to the same thing share an undo step', () => {
   const h = (child, pct) => ({ holdings: [{ parent: 'a', child, pct }] });
   assert.ok(sameThings(h('b', 1), h('b', 2)));
   assert.ok(!sameThings(h('b', 1), h('c', 1)));
+  assert.ok(sameThings({ collapse: null }, { collapse: null }) && !sameThings({ collapse: null }, { diagram: {} }));
   assert.ok(!sameThings({ entities: [{ id: 'x' }], ...h('x', 1) }, { entities: [{ id: 'y' }], ...h('y', 1) }));
   assert.ok(!sameThings({ diagram: { title: 'A' } }, { diagram: { source: 'A' } }));
   assert.ok(!sameThings({ move_entities: [{ id: 'a', before: 'b' }] }, { move_entities: [{ id: 'a', before: 'c' }] }));

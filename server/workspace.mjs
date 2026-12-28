@@ -23,7 +23,8 @@ export function createWorkspaces({ chartsDir, dataDir, samplesDir, filing: byDef
     setFiling(filing) { mkdirSync(keepDir, { recursive: true }); writeFileSync(join(keepDir, 'settings.json'), JSON.stringify({ ...settingsIn(keepDir), filing })); store.setFiling(filing); } });
 
   return (user = '') => {
-    if (!open.has(user)) open.set(user, make(user).catch((e) => { open.delete(user); throw e; }));
-    return open.get(user);
+    const key = user && folderFor(user); // names that differ only in capitals are one person
+    if (!open.has(key)) open.set(key, make(user).catch((e) => { open.delete(key); throw e; }));
+    return open.get(key);
   };
 }

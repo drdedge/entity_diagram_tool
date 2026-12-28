@@ -224,8 +224,11 @@ export function toggleMember(type, id, member) {
 const boundsOf = (id) => [...groups(), ...perimeters()].filter((g) => g.members.includes(id)).map((g) => g.id).join();
 export const canGroup = (ids) => ids.length > 1 && ids.every((id) => boundsOf(id) === boundsOf(ids[0])) && ids.every((id) => { const own = ownersOf(id); return !ownedBy(id).length && own.length === ownersOf(ids[0]).length && own.length < 2 && own[0]?.parent === ownersOf(ids[0])[0]?.parent; });
 export function groupAsOne(ids) {
+  // Any box that some of them are in already becomes part of the new one.
+  const old = (S.model.collapse ?? []).filter((c) => c.members?.some((m) => ids.includes(m))), all = [...new Set([...ids, ...old.flatMap((c) => c.members)])];
+  const made = { label: plural(all.length, 'company', 'companies'), members: all }, gone = old.map(groupingKey).filter((k) => k !== groupingKey(made));
   select([]);
-  commit({ collapse: [{ label: plural(ids.length, 'company', 'companies'), members: ids }] }).then((ok) => { if (ok && cardOf(`box-${ids[0]}`)) select({ type: 'box', id: `box-${ids[0]}` }); });
+  commit({ collapse: [made], ...(gone.length && { remove_collapse: gone }) }).then((ok) => { if (ok && cardOf(`box-${all[0]}`)) select({ type: 'box', id: `box-${all[0]}` }); });
 }
 export const hideBelow = (id) => commit({ collapse: [{ below: id }] });
 export const showAll = (id) => commit({ remove_collapse: [groupingKey(groupingOf(id))] });

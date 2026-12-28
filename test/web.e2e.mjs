@@ -50,7 +50,7 @@ async function fresh(size = { width: 1440, height: 900 }, more = {}, at = base) 
 }
 function watch(p) {
   p.on('pageerror', (e) => troubles.push(`error on the page: ${e.stack}`));
-  p.on('console', (m) => { if (m.type() === 'error' && !/409 \(|422 \(|400 \(/.test(m.text())) troubles.push(`console: ${m.text()}`); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/40[09] \(|422 \(/.test(m.text()) && !(/404 \(/.test(m.text()) && /\/api\/rev/.test(m.location().url))) troubles.push(`console: ${m.text()}`); });
 }
 const shot = async (name) => { if (shots) { await page.waitForTimeout(250); await page.screenshot({ path: join(shots, `${name}.png`) }); } };
 const card = (name, p = page) => p.locator(`#overlay .card[aria-label^="${name}"]`);
@@ -246,6 +246,8 @@ const tests = {
     const row = async () => (await model()).entities.map((e) => e.name).filter((n) => /Services|Logistik|Polska|Ibérica|Terminals/.test(n)).map((n) => n.split(' ')[1]).join(' ');
     const across = async () => (await Promise.all(['Heron Services', 'Heron Logistik', 'Heron Polska', 'Heron Ibérica'].map(async (n) => [(await middle(card(n)))[0], n.split(' ')[1]]))).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join(' ');
     const settle = async () => { await saved(); await page.waitForTimeout(350); };
+    // Several steps are taken one after another, with a pause between two saves.
+    const comes = async (want) => { for (let i = 0; i < 40 && await across().catch(() => null) !== want; i++) await page.waitForTimeout(100); assert.equal(await across(), want); };
     const edge = async (name, side) => { const b = await card(name).boundingBox(); return [side < 0 ? b.x - 7 : b.x + b.width + 7, b.y + b.height / 2]; };
     assert.equal(await across(), 'Services Logistik Polska Ibérica');
     // Dropped between two cards.
@@ -268,7 +270,12 @@ const tests = {
     assert.equal(await across(), 'Ibérica Services Logistik Polska');
     // By keyboard, stepping over the outline in one go.
     await card('Heron Polska').click(); await press('Shift+ArrowLeft', 'Shift+ArrowLeft'); await settle();
-    assert.equal(await across(), 'Polska Ibérica Services Logistik');
+    await comes('Polska Ibérica Services Logistik');
+    // The same while saving is slow: the second press counts from the first.
+    await page.route('**/api/edit', async (r) => { await page.waitForTimeout(400); await r.continue(); });
+    await press('Shift+ArrowRight', 'Shift+ArrowRight'); await settle();
+    await comes('Ibérica Services Logistik Polska'); await page.unroute('**/api/edit');
+    await press('Shift+ArrowLeft', 'Shift+ArrowLeft'); await comes('Polska Ibérica Services Logistik');
     await page.locator('#selbar').getByRole('button', { name: 'Move right' }).click(); await settle();
     assert.equal(await across(), 'Ibérica Polska Services Logistik');
     // A company with a second owner is drawn beside it: the page says which.
@@ -608,6 +615,19 @@ const tests = {
     await one.click(); await saved(); await page.waitForFunction((n) => document.querySelectorAll('#overlay .card').length === n - 1, all); await shot('one-box');
     await page.locator('#selbar').getByRole('button', { name: 'Show each company' }).click();
     await page.waitForFunction((n) => document.querySelectorAll('#overlay .card').length === n, all);
+  },
+  async 'changes made while another is being saved, and a chart deleted somewhere else'() {
+    await fresh(); await template('Heron');
+    await card('Heron Europe').click(); await page.locator('#pane-details').getByText('Type, status, number and position').click();
+    await page.locator('#pane-details').getByRole('button', { name: 'Hide the companies below it' }).click(); await saved();
+    await page.route('**/api/edit', async (r) => { await page.waitForTimeout(500); await r.continue(); });
+    await tab('Design'); await page.getByRole('button', { name: 'Show every company' }).click();
+    await page.getByLabel('Arrangement').selectOption('columns'); await saved(); await page.unroute('**/api/edit');
+    const m = await model(); assert.deepEqual([m.collapse, m.diagram.arrangement], [undefined, 'columns']);
+    await page.evaluate((path) => fetch('/api/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) }), decodeURIComponent(new URL(page.url()).hash.slice(2)));
+    await page.getByRole('dialog').getByText('This chart was deleted').waitFor({ timeout: 9000 });
+    await page.getByRole('button', { name: 'Keep mine as a copy' }).click(); await page.locator('#overlay .card').first().waitFor(); await saved();
+    assert.match((await model()).diagram.title, /my copy/);
   },
   async 'a larger page, and a PDF'() {
     await fresh(); await template('Heron'); await tab('Design');

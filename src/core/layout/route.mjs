@@ -70,7 +70,8 @@ function channel(cards, spines, from, to, wantsA, wantB, taken, boxes) {
       if (!best || c < best.c - 1e-6 || (Math.abs(c - best.c) < 1e-6 && x > best.x)) best = { x, c };
     }
   }
-  return best.x;
+  // Every channel is taken: go round the outside of everything, past the lines already there.
+  return best?.x ?? even(Math.max(...blocks.map((b) => b[1] + 12), ...taken.map((u) => u.x + LANE), wantB));
 }
 
 /** Everything that does not depend on heights: channels, ports and the order of lanes. */

@@ -5,7 +5,7 @@
 //
 // Everything is deterministic: candidates are enumerated in a fixed order, ties go to
 // the first, and nothing depends on the clock or on object identity.
-import { resolveDensity, buildGraph } from './model.mjs';
+import { resolveDensity, buildGraph, some } from './model.mjs';
 import { measure } from './metrics.mjs';
 import { resolveNodeStyle } from './theme.mjs';
 import { routeLinks, linkStyle } from './layout/links.mjs';
@@ -36,7 +36,10 @@ export function smallPrint(raw) {
   const g = buildGraph(raw);
   const notes = new Map(), d = raw.diagram ?? {};
   const say = (id, text) => notes.set(id, [...(notes.get(id) ?? []), text]);
-  for (const e of g.byId.values()) if (e.hides) say(e.id, `+ ${e.hides} ${e.hides === 1 ? 'company' : 'companies'} below`);
+  for (const e of g.byId.values()) if (e.hides) {
+    say(e.id, `+ ${e.hides} ${e.hides === 1 ? 'company' : 'companies'} below`);
+    if (e.hides_owners) say(e.id, `and ${e.hides_owners} outside owner${e.hides_owners === 1 ? '' : 's'}`);
+  }
   if (d.show_numbers) for (const e of g.byId.values()) if (e.number) say(e.id, `No. ${e.number}`);
   for (const { id, effective: pct } of g.byId.values()) if (pct !== undefined) say(id, pct === null ? 'Effective: not known' : `Effective ${fmtPct(Math.round(pct * 100) / 100)}`);
   return notes;
@@ -314,6 +317,8 @@ export async function computeLayout(raw, theme, opts = {}) {
       const WHAT = { groups: 'boxes round companies', overlays: 'perimeters', callouts: 'notes', links: 'loans and security' };
       findings.push({ code: 'columns-leave-out', severity: 'warn', subject: 'diagram.arrangement', message: `A chart in columns does not show ${drawnOnTree.map((k) => WHAT[k]).join(', ')}. Choose the tree arrangement if they matter here.` });
     }
+    const { aside } = best;
+    if (aside.length) findings.push({ code: 'columns-leave-out', severity: 'warn', subject: 'diagram.arrangement', message: `A chart in columns names a further owner in the box of the company it owns, so it does not show the role, status, number or footnotes of ${some(aside, 3)}. Choose the tree arrangement if they matter here.` });
     return finish();
   }
 

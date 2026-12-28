@@ -38,7 +38,11 @@ export const folderFor = (name) => `${name.normalize('NFC').toLowerCase().replac
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...words] = process.argv.slice(2), name = words.join(' ').trim();
   const dataDir = resolve(process.env.DATA_DIR ?? fileURLToPath(new URL('../data', import.meta.url))), users = load(dataDir);
-  if (cmd === 'add' && name) {
+  const like = Object.keys(users).find((u) => u !== name && folderFor(u) === folderFor(name));
+  if (cmd === 'add' && name && like) {
+    console.log(`${like} is on the list already, and capitals make no difference. Use that name for a new link, or choose another.`);
+    process.exitCode = 1;
+  } else if (cmd === 'add' && name) {
     const key = randomBytes(24).toString('base64url');
     const again = Object.hasOwn(users, name);
     store(dataDir, { ...users, [name]: digest(key) });

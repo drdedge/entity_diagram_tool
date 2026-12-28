@@ -5,7 +5,7 @@
 //
 // Earlier versions and deleted charts are kept apart, in `keepDir`, under the same names.
 import { lstat, mkdir, open, readFile, writeFile, rename, readdir, realpath, rm, rmdir, stat, unlink, link, utimes } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { appendFileSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { clean, fileUnder, nameOf } from './naming.mjs';
@@ -45,8 +45,30 @@ const titleOf = (text, file) => {
 
 /** One folder of charts, addressed as `<kind>/...`. */
 function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
-  const pattern = readOnly ? SAMPLE : CHART, moved = new Map();
+  const pattern = readOnly ? SAMPLE : CHART;
   const history = keep && join(keep, 'history'), bin = keep && join(keep, 'bin');
+
+  // Charts that were renamed in the last day, for pages that still know the old name. Kept in
+  // a file, one line for each, because an AI agent renames charts from a process of its own.
+  const movedFile = keep && join(keep, `moved-${kind}.txt`), renames = new Map();
+  let size = 0;
+  const moved = () => {
+    let now = 0;
+    try { now = movedFile ? statSync(movedFile).size : 0; } catch { /* nothing has been renamed */ }
+    if (now !== size) {
+      size = now;
+      renames.clear();
+      for (const line of now ? readFileSync(movedFile, 'utf8').split('\n') : []) {
+        const [at, from, to] = line.split('\t');
+        if (!to || Date.now() - Number(at) > DAY) continue;
+        renames.delete(to);
+        renames.set(from, to);
+      }
+      if (size > 100_000) writeFileSync(movedFile, [...renames].map(([from, to]) => `${Date.now()}\t${from}\t${to}\n`).join(''));
+    }
+    return renames;
+  };
+  const noteMove = (from, to) => { mkdirSync(keep, { recursive: true }); appendFileSync(movedFile, `${Date.now()}\t${from}\t${to}\n`); };
 
   function locate(path, allowed = pattern) {
     const parts = String(path ?? '').split('/').slice(1);
@@ -54,7 +76,7 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
     return { path: `${kind}/${parts.join('/')}`, file: parts.at(-1), inner: parts.join('/'), abs: join(root, ...parts) };
   }
   /** Where a chart is now, if it has been renamed since the page asking for it was opened. */
-  const now = (path) => { let p = path; for (let i = 0; moved.has(p) && i < 50; i++) p = moved.get(p); return p; };
+  const now = (path) => { const to = moved(); let p = path; for (let i = 0; to.has(p) && i < 50; i++) p = to.get(p); return p; };
 
   async function readAt(at) {
     let handle;
@@ -97,8 +119,8 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
   async function putNew(folder, name, ext, data) {
     for (let i = 1; i < 1000; i++) {
       const inner = [folder, `${name}${i > 1 ? ` ${i}` : ''}${ext}`].filter(Boolean).join('/');
-      if (moved.has(`${kind}/${inner}`)) continue; // a page somewhere may still know another chart by this name
-      try { await put(join(root, inner), data, { create: true }); return `${kind}/${inner}`; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      if (moved().has(`${kind}/${inner}`)) continue; // a page somewhere may still know another chart by this name
+      try { await put(join(root, inner), data, { create: true }); await setAside(inner); return `${kind}/${inner}`; } catch (e) { if (e.code !== 'EEXIST') throw e; }
     }
     throw new StoreError(409, 'name-taken', 'choose a different name');
   }
@@ -117,6 +139,16 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
     await put(join(dir, `${at}.txt`), cur.bytes);
     const wanted = new Set(thin([...times, at], today));
     await Promise.all(times.filter((t) => !wanted.has(t)).map((t) => unlink(join(dir, `${t}.txt`)).catch(() => {})));
+  }
+
+  /** Versions of a chart that was deleted or moved outside the app are not those of the next
+   * chart of that name. They go to the bin, the latest as the chart itself. */
+  async function setAside(inner) {
+    const dir = keep && shelfOf(inner), times = dir ? await timesIn(dir) : [];
+    if (!times.length) return;
+    const time = await binTime();
+    await put(join(bin, time, inner), await readFile(join(dir, `${Math.max(...times)}.txt`)));
+    await rename(dir, join(bin, `${time}.versions`));
   }
 
   /** Save, provided nobody else has saved since `rev` was read. */
@@ -145,12 +177,14 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
     const folder = at.inner.split('/').slice(0, -1).join('/');
     for (let i = 1; i < 1000; i++) {
       const inner = [folder, `${is}${m[1] ?? ''}${i > 1 ? ` ${i}` : ''}${ext}`].filter(Boolean).join('/'), abs = join(root, inner);
-      if (await lstat(abs).catch(() => null) || (moved.has(`${kind}/${inner}`) && now(`${kind}/${inner}`) !== at.path)) continue;
+      // Where capitals make no difference, a change of capitals alone finds the chart itself.
+      const taken = inner.toLowerCase() !== at.inner.toLowerCase() && await lstat(abs).catch(() => null);
+      if (taken || (moved().has(`${kind}/${inner}`) && now(`${kind}/${inner}`) !== at.path)) continue;
+      if (inner.toLowerCase() !== at.inner.toLowerCase()) await setAside(inner);
       await rename(at.abs, abs);
       await mkdir(dirname(shelfOf(inner)), { recursive: true });
       await rename(shelfOf(at.inner), shelfOf(inner)).catch(() => {}); // it may have none
-      moved.delete(`${kind}/${inner}`);
-      moved.set(at.path, `${kind}/${inner}`);
+      noteMove(at.path, `${kind}/${inner}`);
       return `${kind}/${inner}`;
     }
     return at.path;
@@ -177,16 +211,23 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
     return { ...at, name: at.file, bytes, text: bytes.toString('utf8'), rev: revOf(bytes), readOnly: true };
   }
 
-  /* ---- the bin: bin/<time deleted>/<chart's path> ---- */
-  const remove = (path) => exclusive(async () => {
-    const cur = await read(path), id = String(Date.now());
-    writable(cur, 'deleted');
+  /* ---- the bin: bin/<time deleted>/<chart's path>, and its versions in bin/<time deleted>.versions ---- */
+  async function binTime() {
+    await mkdir(bin, { recursive: true });
+    for (let t = Date.now(); ; t++) { try { await mkdir(join(bin, String(t))); return String(t); } catch (e) { if (e.code !== 'EEXIST') throw e; } }
+  }
+  /** `first` is given the chart, and is done before anything is removed: moving is a copy and then this. */
+  const remove = (path, first) => exclusive(async () => {
+    const cur = await read(path);
+    writable(cur, first ? 'moved' : 'deleted');
+    const made = await first?.(cur), id = await binTime();
     await put(join(bin, id, cur.inner), cur.bytes, { create: true });
+    await rename(shelfOf(cur.inner), join(bin, `${id}.versions`)).catch(() => {}); // it may have none
     await unlink(cur.abs);
     await rmdir(dirname(cur.abs)).catch(() => {}); // a dated folder with nothing left in it
     await mkdir(root, { recursive: true });
     await emptyBin(Date.now() - BIN_DAYS * DAY);
-    return { id: `${id}/${cur.inner}` };
+    return made ?? { id: `${id}/${cur.inner}` };
   });
   const binned = (id) => { const [time, ...rest] = String(id).split('/'); if (!/^\d{10,16}$/.test(time)) throw noSuch(); return { time, ...locate([kind, ...rest].join('/')) }; };
   async function inBin() {
@@ -198,14 +239,15 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
     const at = binned(id), abs = join(bin, at.time, at.inner);
     const bytes = await readFile(abs).catch(() => { throw new StoreError(404, 'not-found', 'that chart is no longer in the bin'); });
     const ext = /\.\w+$/.exec(at.file)[0], path = await putNew(at.inner.split('/').slice(0, -1).join('/'), at.file.slice(0, -ext.length), ext, bytes);
+    const back = locate(path).inner;
+    await mkdir(dirname(shelfOf(back)), { recursive: true });
+    await rename(join(bin, `${at.time}.versions`), shelfOf(back)).catch(() => {});
     await rm(join(bin, at.time), { recursive: true, force: true });
     return { path };
   }
   async function discard(id) {
     const at = binned(id);
-    await rm(join(bin, at.time), { recursive: true, force: true });
-    // Its earlier versions go too, unless there is a chart of that name again.
-    if (!await lstat(at.abs).catch(() => null)) await rm(shelfOf(at.inner), { recursive: true, force: true });
+    for (const dir of [at.time, `${at.time}.versions`]) await rm(join(bin, dir), { recursive: true, force: true });
   }
   async function emptyBin(before = Infinity) { for (const c of await inBin()) if (new Date(c.deleted) < before) await discard(c.id); }
 
@@ -225,7 +267,7 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
   }
   const list = async () => (await walk(root)).map(({ inner, ...c }) => ({ path: `${kind}/${inner}`, ...c }));
 
-  return { read, save, create, follow, saveBeside, remove, restore, discard, emptyBin, inBin, versions, version, list,
+  return { read, save, create, follow, saveBeside, remove, restore, discard, emptyBin, inBin, versions, version, list, add: putNew,
     find: (path) => locate(now(path), EXPORT).abs, setFiling: (by) => { filing = by; } };
 }
 
@@ -236,7 +278,7 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
 export async function createStore({ chartsDir, keepDir, samplesDir, filing, shared }) {
   await mkdir(chartsDir, { recursive: true });
   const shelves = { charts: shelf({ kind: 'charts', root: chartsDir, keep: keepDir, filing }), samples: shelf({ kind: 'samples', root: samplesDir, readOnly: true }), ...(shared && { shared }) };
-  const on = (path) => { const s = shelves[/^(\w+)\//.exec(String(path ?? ''))?.[1]]; if (!s) throw noSuch(); return s; };
+  const on = (path) => { const kind = /^(\w+)\//.exec(String(path ?? ''))?.[1]; if (!Object.hasOwn(shelves, kind ?? '')) throw noSuch(); return shelves[kind]; };
   const via = (fn) => async (path, ...rest) => on(path)[fn](path, ...rest);
   const own = (kind) => { if (kind === 'samples') throw noSuch(); return on(`${kind}/`); };
   const mine = shelves.charts, newest = (l) => l.sort((a, b) => b.modified.localeCompare(a.modified));
@@ -245,11 +287,10 @@ export async function createStore({ chartsDir, keepDir, samplesDir, filing, shar
     create: mine.create, setFiling: mine.setFiling,
     /** Put a copy of a chart where everyone can use it, or back among one's own. */
     async moveTo(kind, path, model) {
-      const cur = await on(path).read(path);
-      if (!shelves[kind] || kind === 'samples') throw noSuch();
-      const made = await shelves[kind].create(model, cur.text);
-      await on(path).remove(path);
-      return made;
+      if (!Object.hasOwn(shelves, kind) || kind === 'samples') throw noSuch();
+      const from = on(path);
+      if (from === shelves[kind]) return { path };
+      return from.remove(path, (cur) => shelves[kind].create(model, cur.text));
     },
     charts: async () => newest([...await mine.list(), ...await shared?.list() ?? []]),
     samples: async () => (await shelves.samples.list()).sort((a, b) => (a.path < b.path ? -1 : 1)),
@@ -262,19 +303,20 @@ export const sharedShelf = async ({ chartsDir, keepDir, filing }) => { await mkd
 
 /** Bring charts kept by an earlier version into the folders of this one. */
 export async function moveIn(from, { chartsDir, filing }, read) {
-  const old = shelf({ kind: 'charts', root: from, readOnly: true });
+  const old = shelf({ kind: 'charts', root: from, readOnly: true }), into = shelf({ kind: 'charts', root: chartsDir });
   let n = 0;
   for (const c of await old.list().catch(() => [])) {
     if (!CHART.test(c.path)) continue;
-    const doc = await old.read(c.path), when = new Date(c.modified);
-    const { folder, name } = fileUnder(read(doc.text), filing, when);
-    const abs = join(chartsDir, folder, `${name}.yaml`);
-    if (await lstat(abs).catch(() => null)) continue;
-    await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, doc.bytes, { flag: 'wx' });
-    await utimes(abs, when, when);
-    await unlink(doc.abs);
-    n++;
+    try {
+      const doc = await old.read(c.path), when = new Date(c.modified), stem = doc.file.replace(/\.\w+$/, '');
+      let model;
+      try { model = read(doc.text); } catch { /* a damaged file keeps its own name */ }
+      const { folder, name } = model ? fileUnder(model, filing, when) : { folder: fileUnder({ diagram: { title: stem } }, filing, when).folder, name: stem };
+      const abs = into.find(await into.add(folder, name, '.yaml', doc.bytes));
+      await utimes(abs, when, when);
+      await unlink(doc.abs);
+      n++;
+    } catch (e) { console.error(`"${c.path}" could not be moved to ${chartsDir}: ${e.message}`); }
   }
   return n;
 }

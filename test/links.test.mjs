@@ -50,6 +50,10 @@ test('effective ownership multiplies down each chain and adds the chains up', ()
   // a owns 60% of b, which owns 10% of c, which owns 20% of b
   const ring = share({ entities: ['a', 'b', 'c'].map((id) => E(id)), holdings: [H('a', 'b', 60), H('b', 'c', 10), H('c', 'b', 20)] }, 'a');
   assert.ok(Math.abs(ring.b - 60 / 0.98) < 1e-6);
+  // Nearly everything goes round, so adding up the rounds would take thousands of them.
+  const near = share({ entities: ['t', 'a', 'b'].map((id) => E(id)), holdings: [H('t', 'a', 1), H('b', 'a', 99), H('a', 'b', 100)] }, 't');
+  assert.ok(Math.abs(near.a - 100) < 1e-6 && Math.abs(near.b - 100) < 1e-6);
+  assert.deepEqual(share({ entities: ['t', 'a', 'b'].map((id) => E(id)), holdings: [H('t', 'a', 10), H('b', 'a', 100), H('a', 'b', 100)] }, 't'), { a: null, b: null });
 });
 
 test('numbers, status and effective ownership are written on the cards', async () => {

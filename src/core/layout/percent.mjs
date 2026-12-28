@@ -24,6 +24,9 @@ export function labelTextFor(hold, policy, dual) {
   return { text: (own ?? fmtPct(pct)) + votes, muted: policy === 'grey-100' && pct === 100 };
 }
 
+/** What a further owner holds, where it is named in the company's box and not by a line. */
+export const otherShare = (hold, dual) => labelTextFor(hold, '', dual)?.text ?? 'part';
+
 /**
  * With `pct_position: box` the percentage is a chip on the owned company's card. A
  * company with several owners keeps labels on its lines, because one card cannot say

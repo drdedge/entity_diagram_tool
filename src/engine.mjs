@@ -139,6 +139,8 @@ async function load(stage, src, opts = {}) {
 const problemsIn = (raw, hash) => [...lintModel(raw, buildGraph(raw), { hash }), ...fold(drawable(raw)).findings];
 /** What is drawn for a model: groups that stand for several companies as one box each. */
 export const asDrawn = (raw) => fold(withEffective(drawable(raw))).model;
+/** The same with nothing grouped, as a split chart shows it. */
+export const everyCompany = (raw) => { const { collapse, ...open } = raw; return asDrawn(open); };
 
 function checkHint(hint) {
   if (hint === undefined || hint === null) return undefined;
@@ -202,6 +204,7 @@ async function layOut(stage, src, opts = {}) {
 /** Lay out as an overview and a page per sub-group. Findings carry the page they are on. */
 async function layOutPages(stage, src, opts = {}) {
   const loaded = await load(stage, src, opts);
+  loaded.findings = loaded.findings.filter((f) => !/^(note-hidden|link-hidden|details-hidden|nothing-to-group)$/.test(f.code)); // nothing is grouped here
   const page = async (p, i) => {
     const drawn = await draw(p.model, loaded.theme, modelHash(p.model), { page: opts.page });
     const findings = [...p.notes, ...drawn.findings, ...drawn.assertions].map((f) => ({ ...f, page: i + 1 }));
@@ -218,7 +221,7 @@ async function layOutPages(stage, src, opts = {}) {
       if (all.some((f) => f.code === 'too-dense' || TOO_SMALL.test(f.code))) return false;
       return !errorsOf(all).length || model.entities.length <= SPLIT_FROM;
     };
-    for (const p of await paginate(asDrawn(loaded.raw), fits)) pages.push(await page(p, pages.length));
+    for (const p of await paginate(everyCompany(loaded.raw), fits)) pages.push(await page(p, pages.length));
   } catch (e) {
     refuse({ stage, code: 'layout-failed', reason: `"${src.name}" could not be split into pages: ${e.message}`,
       detail: String(e.stack || '').split('\n').slice(0, 3) });
@@ -393,10 +396,10 @@ export const advise = (src, opts = {}) => guard('advise', async () => {
       break;
     }
   }
-  const pages = companies >= SPLIT_FROM ? (await paginate(asDrawn(raw), async (m) => m.entities.length <= 30)).length : 1;
+  const pages = companies >= SPLIT_FROM ? (await paginate(everyCompany(raw), async (m) => m.entities.length <= 30)).length : 1;
   if (pages > 1) options.push({ id: 'split', pages, text: `Split it over about ${pages} slides: an overview and a slide for each part` });
   // A3 is the largest sheet most offices can print, and a deck of more than twenty is not read.
-  const recommend = ['page-slide', 'page-a4', 'page-a3', ...(pages <= 20 ? ['split'] : []), 'group-a3', 'group-slide', 'split'].find((id) => options.some((o) => o.id === id));
+  const recommend = ['page-slide', 'page-a4', 'page-a3', ...(pages <= 20 ? ['split'] : []), 'group-a3', 'group-slide', 'split', 'page-a2', 'page-a1', 'page-a0'].find((id) => options.some((o) => o.id === id));
   return { payload: { ok: true, stage: 'advise', format, model_hash: hash, companies, sheet, fits: false, smallest_sheet: fitting, options, recommend } };
 });
 

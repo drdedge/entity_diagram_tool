@@ -202,7 +202,7 @@ tool('advise', 'How to show a large group', 'For a chart too full for its page: 
 async (a) => (await engine.advise(await source(a.path), a.base)).payload);
 
 tool('facts', 'Read a chart back as statements', 'What the data says, to compare with its source line by line: every company with its direct owners and percentages, and what each owner at the top holds in it through every '
-  + 'route (`through`, worked out by multiplying down the chain; null where a percentage is missing or ownership is circular). A picture can look right and still be wrong: use this to check the figures.',
+  + 'route (`through`, worked out by multiplying down the chain; null where a percentage is missing, or companies own each other and nobody owns them). A picture can look right and still be wrong: use this to check the figures.',
 { path: PATH, sheet: SHEET }, ['path'], READS,
 async (a) => {
   const r = await engine.create(await source(a.path), a.base);

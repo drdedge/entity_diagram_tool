@@ -222,9 +222,3 @@ export function clashes(geo, items = inventory(geo)) {
   }
   return out;
 }
-
-/** The box round everything drawn. */
-export function extent(items) {
-  const x0 = Math.min(...items.map((i) => i.box.x)), y0 = Math.min(...items.map((i) => i.box.y));
-  return { x: x0, y: y0, w: Math.max(...items.map((i) => i.box.x + i.box.w)) - x0, h: Math.max(...items.map((i) => i.box.y + i.box.h)) - y0 };
-}

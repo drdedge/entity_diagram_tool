@@ -10,7 +10,7 @@ const OFFLINE = { ok: false, offline: true, reason: 'The server cannot be reache
 
 export async function get(path) {
   const res = await request(path);
-  return res ? res.json().catch(() => OFFLINE) : OFFLINE;
+  return res ? { status: res.status, ...await res.json().catch(() => OFFLINE) } : OFFLINE;
 }
 export async function post(path, body) {
   const res = await request(path, body);
