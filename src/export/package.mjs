@@ -79,7 +79,7 @@ export function readPackage(bytes, limits = {}) {
     if (e.method !== 0 && e.method !== 8) throw corrupt(`"${e.name}" uses an unsupported compression method`);
     if (e.name.includes('\\') || e.name.split('/').includes('..')) throw corrupt(`unsafe entry name "${e.name}"`);
     total += e.size;
-    if (total > maxBytes) throw new PackageError('zip-too-large', `the archive unpacks to more than ${Math.floor(maxBytes / 1048576)} MB`);
+    if (total > maxBytes) throw new PackageError('zip-too-large', `the archive unpacks to more than ${Math.floor(maxBytes / 1048576)} MB. If it is a small table, its formatting may run down the whole sheet: copy just the table into a new workbook`);
     // Deflate cannot do better than about 1032:1, so a larger claim is false.
     if (e.size > e.packed * 1040 + 64) throw corrupt(`"${e.name}" declares an impossible size`);
     entries.push(e);

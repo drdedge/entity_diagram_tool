@@ -200,3 +200,51 @@ test('samples read cleanly', async () => {
     assert.doesNotMatch(readFileSync(new URL(f, dir), 'utf8'), /^\s*#/m, f);
   }
 });
+
+test('of several percentage columns the current, direct one is drawn, or none', () => {
+  const pick = (a, b) => read([`Company,Shareholder,${a},${b}`, 'T,Vendor,100,0', 'T,Buyer,0,100']);
+  for (const heads of [['Prior ownership %', 'Current ownership %'], ['Group %', 'Direct %'], ['LTV %', 'Shareholding %'], ['Previous %', '%']]) {
+    assert.deepEqual(pick(...heads).held, { 'Vendor > T': 0, 'Buyer > T': 100 }, heads.join());
+  }
+  assert.equal(pick('Prior ownership %', 'Current ownership %').has('register-chosen-percentage').length, 1);
+  assert.equal(pick('Fund stake %', 'Deal stake %').errors[0].code, 'register-which-percentage');
+  assert.deepEqual(pick('Deal stake %', 'Ownership %').held, { 'Vendor > T': 0, 'Buyer > T': 100 });
+});
+
+test('headings over two rows, and headings repeated further down', () => {
+  const r = read(['Company,Shareholder,Ownership,Ownership', 'Company,Shareholder,Voting,Economic', 'T,Fund,90,60', 'Company,Shareholder,Voting,Economic', 'T,Mgmt,10,40']);
+  assert.deepEqual(r.held, { 'Fund > T': 60, 'Mgmt > T': 40 });
+  assert.deepEqual(r.model.holdings.map((h) => h.voting_pct), [90, 10]);
+  assert.deepEqual(r.model.entities.map((e) => e.name), ['T', 'Fund', 'Mgmt']);
+  assert.deepEqual(read(['Company,Owner,Ownership', ',,%', 'B,A,75']).held, { 'A > B': 75 });
+});
+
+test('percentages without an owner are reported, except for the one at the top', () => {
+  assert.equal(read(['Company,Owner,%', 'A,,100', 'B,A,100']).has('register-percentage-without-parent').length, 0);
+  const [f] = read(['Company,Owner,%', 'B,A,100', 'C,,100', 'D,,100']).has('register-percentage-without-parent');
+  assert.match(f.message, /C \(row 3, 100\) and D \(row 4, 100\)/);
+});
+
+test('companies of one name with different registration numbers stay apart', () => {
+  const r = read(['Company,Company number,Owner,%', 'Acme,01234567,X,60', 'Acme,1234567,Z,40', 'Acme,09876543,Y,100']);
+  assert.equal(r.model.entities.filter((e) => e.name === 'Acme').length, 2);
+  assert.equal(r.has('register-same-name').length, 1);
+  assert.equal(read(['No,Company,Owner,%', '1,Acme,X,60', '2,Acme,Y,40']).model.entities.length, 3, 'a row number is not a registration number');
+});
+
+test('words and small fractions stay with a percentage', () => {
+  assert.deepEqual(read(['Company,Owner,%', 'B,A,30% (indirect)', 'B,C,70 (60)', 'D,A,99.9999', 'D,C,0.0001']).held, { 'A > B': '30% (indirect)', 'C > B': 70, 'A > D': 99.9999, 'C > D': 0.0001 });
+});
+
+test('a date above the table dates the chart, unless it can be read two ways', () => {
+  const at = (line) => read([line, 'Company,Owner,%', 'B,A,100']).model.diagram.as_at;
+  assert.equal(at('Falcon group as at 30 June 2026,,'), '2026-06-30');
+  assert.equal(at('As at: 31/12/2025,,'), '2025-12-31');
+  assert.equal(at('As at 03/04/2026,,'), undefined);
+  assert.equal(at('As of June 31 2026,,'), undefined);
+});
+
+test('a second owner column, and a name without its legal form, are pointed out', () => {
+  assert.equal(read(['Company,Shareholder,%,Shareholder,%', 'B,A,70,C,30']).has('register-more-owners').length, 1);
+  assert.match(read(['Company,Owner,%', 'Falcon Bidco Limited,A,100', 'Opco,Falcon Bidco,100']).has('register-implied-parent')[0].message, /Did you mean "Falcon Bidco Limited"/);
+});

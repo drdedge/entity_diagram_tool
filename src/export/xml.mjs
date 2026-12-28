@@ -157,7 +157,7 @@ export function decodeXml(bytes) {
  * `onClose(element)` is called as each element ends; returning false discards the
  * element, so a long list can be read without holding all of it.
  */
-export function parseXml(input, { onClose } = {}) {
+export function parseXml(input, { onClose, maxChildren = Infinity } = {}) {
   const src = typeof input === 'string' ? input : decodeXml(input);
   const fail = (msg, at) => {
     throw new XmlError(`${msg} (line ${src.slice(0, at).split('\n').length})`);
@@ -170,7 +170,11 @@ export function parseXml(input, { onClose } = {}) {
   let depth = 0;
   const first = src.charCodeAt(0) === 0xFEFF ? 1 : 0;
   let i = first;
-  const add = (n) => { (cur ? cur.children : nodes).push(n); };
+  const add = (n) => {
+    // A small file can unpack to millions of empty elements, each costing hundreds of bytes.
+    if (cur && cur.children.length >= maxChildren) throw new XmlError('one part of the file has too many pieces', 'xml-too-large');
+    (cur ? cur.children : nodes).push(n);
+  };
   const until = (token, from) => {
     const j = src.indexOf(token, from);
     if (j < 0) fail(`missing "${token}"`, from);

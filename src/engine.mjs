@@ -74,10 +74,16 @@ async function read(stage, src, opts = {}) {
   if (SPREADSHEET.test(name) || DELIMITED.test(name)) {
     let res;
     try {
-      res = SPREADSHEET.test(name)
-        // Loaded on first use, as is the exporter: most commands need neither.
-        ? importRows((await import('./import/xlsx.mjs')).xlsxRows(src.bytes, { sheet: opts.sheet }).rows, table)
-        : importRegister(textOf(src), table);
+      // Loaded on first use, as is the exporter: most commands need neither.
+      if (SPREADSHEET.test(name)) {
+        const readable = ({ rows }) => !importRows(rows, table).findings.some((f) => /^register-(empty|no-header|no-parent-column)$/.test(f.code));
+        const found = (await import('./import/xlsx.mjs')).xlsxRows(src.bytes, { sheet: opts.sheet, suits: readable });
+        res = importRows(found.rows, { ...table, hiddenRows: found.hidden });
+        if (res.model && found.others.length) {
+          res.findings.unshift({ code: 'register-other-sheets', severity: 'warn', subject: '(file)',
+            message: `This is the sheet "${found.sheet}". Nothing was read from ${found.others.map((s) => `"${s}"`).join(', ')}.` });
+        }
+      } else res = importRegister(textOf(src), table);
     } catch (e) {
       refuse({ stage, code: 'register-unreadable', path: name, reason: `"${name}" could not be read: ${e.message}` });
     }
@@ -226,6 +232,12 @@ export const lint = (src, opts) => guard('lint', async () => {
 export const create = (src, opts) => guard('create', async () => {
   const { raw, hash, findings, format } = await load('create', src, opts);
   const bad = errorsOf(findings);
+  // What the import had to decide or leave out stays with the chart until someone has read it.
+  if (opts?.keepNotes) {
+    const ids = new Set((raw.entities || []).map((e) => e.id));
+    const notes = findings.filter((f) => /^register-/.test(f.code) && !f.minor).map((f) => ({ target: ids.has(f.subject) ? f.subject : '(file)', author: 'import', text: f.message }));
+    if (notes.length) raw.annotations = [...raw.annotations ?? [], ...notes];
+  }
   const yaml = toYAML(raw);
   return { model: raw, yaml, payload: { ok: !bad.length, stage: 'create', code: bad.length ? 'lint-errors' : undefined,
     reason: bad.length ? headline(bad) : undefined,
@@ -314,7 +326,7 @@ export const exportDeck = (src, opts = {}) => guard('export', async () => {
   let deck;
   try {
     const { exportPptx } = await import('./export/pptx.mjs');
-    deck = exportPptx({ ...(r.pages ? { pages: r.pages.map((p) => p.geometry) } : { geometry: r.geometry }), theme: r.theme, draft, into: opts.into,
+    deck = exportPptx({ replace: opts.replace, ...(r.pages ? { pages: r.pages.map((p) => p.geometry) } : { geometry: r.geometry }), theme: r.theme, draft, into: opts.into,
       template: opts.into ? undefined : await opts.template?.(target.template),
       layout: target.layout, slide: opts.slide ?? target.slide });
   } catch (e) {

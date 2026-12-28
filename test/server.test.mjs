@@ -195,3 +195,37 @@ test('the version of a chart can be asked for on its own', async () => {
   const edited = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { diagram: { title: 'Newer' } } })).body;
   assert.equal(await rev(), edited.rev);
 });
+
+test('import notes stay with the chart until they are read', async () => {
+  const csv = 'Company,Owner,%,Status\nB,A,100,Dissolved\n';
+  const made = (await post('/api/import', { name: 'group.csv', data: Buffer.from(csv).toString('base64') })).body;
+  const [note] = (await post('/api/open', { path: made.path })).body.model.annotations;
+  assert.equal(note.author, 'import');
+  assert.match(note.text, /Dissolved/);
+  const read = (await post('/api/edit', { path: made.path, rev: made.rev, patch: { remove_annotations: [note] } })).body;
+  assert.equal(read.model.annotations, undefined);
+});
+
+test('a download is of the version on the screen', async () => {
+  const doc = await copy('Stale');
+  const r = await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { diagram: { title: 'Newer' } } });
+  assert.equal((await post('/api/export', { path: doc.path, rev: doc.rev })).status, 409);
+  assert.equal((await post('/api/export', { path: doc.path, rev: r.body.rev })).status, 200);
+});
+
+test('a deck is not taken as a template with its slides, nor another chart replaced unasked', async () => {
+  const one = await copy('One'), deck = (await post('/api/export', { path: one.path })).body.toString('base64');
+  const taken = await post('/api/template', { name: 'IC paper.pptx', data: deck });
+  assert.match(taken.body.reason, /a slide in it/);
+  const two = (await post('/api/create', { title: 'Two', text: 'diagram: {title: Two}\nentities: [{id: x, name: Heron Limited}, {id: y, name: Wren Limited}]\nholdings: [{parent: x, child: y, pct: 100}]\n' })).body;
+  const no = (await post('/api/export', { path: two.path, into: deck })).body;
+  assert.equal(no.code, 'different-chart');
+  assert.match(no.reason, /"One"/);
+  assert.equal((await post('/api/export', { path: two.path, into: deck, replace: true })).body.length > 5000, true);
+  assert.equal((await post('/api/export', { path: one.path, into: deck })).body.length > 5000, true, 'its own chart needs no question');
+});
+
+test('pasted headings are described as they will be read', async () => {
+  const r = (await post('/api/columns', { text: 'Company,Ultimate parent,Immediate parent,Indirect interest %,Direct %\nB,Top,Mid,36,60' })).body;
+  assert.deepEqual([r.from, r.columns.name, r.columns.parent, r.columns.pct], [1, 0, 2, 4]);
+});

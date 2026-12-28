@@ -56,7 +56,8 @@ export async function createStore({ dataDir, samplesDir }) {
     await writeFile(tmp, text, { mode: 0o640 });
     try {
       if (!create) { await rename(tmp, abs); return; }
-      await link(tmp, abs); // fails if the name is taken, unlike rename
+      // Fails if the name is taken, unlike rename. Some network drives have no links.
+      await link(tmp, abs).catch((e) => { if (e.code === 'EEXIST' || e.code === 'ENOSPC') throw e; return writeFile(abs, text, { mode: 0o640, flag: 'wx' }); });
       await unlink(tmp);
     } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
   }

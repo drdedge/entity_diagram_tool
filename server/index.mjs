@@ -3,7 +3,7 @@
 // handful of handlers, and static files held in memory.
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, extname, relative, sep } from 'node:path';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync, gzip } from 'node:zlib';
@@ -105,7 +105,7 @@ async function preview({ path, layout_hint: hint, patch }) {
 
 /** Turn any accepted text or file into a stored chart. */
 async function adopt(source, title) {
-  const made = await pool.run('create', source);
+  const made = await pool.run('create', source, { keepNotes: true });
   // Lint errors are kept with the chart and shown on it; an unreadable file is refused.
   if (!made.yaml) return { ...made.payload, ok: false };
   let text = made.yaml;
@@ -137,6 +137,12 @@ function uploaded({ name, data }) {
 }
 const importFile = ({ title, ...file }) => adopt(uploaded(file), title);
 
+/** How pasted headings will be read, by the same code that will read them. */
+async function columns({ text }) {
+  if (typeof text !== 'string') deny(400, 'bad-body', 'text must be a string');
+  return { ok: true, ...(await import('../src/import/register.mjs')).columnsOf(text.slice(0, 200_000)) };
+}
+
 const createChart = ({ title, text }) => {
   if (typeof text !== 'string') deny(400, 'bad-body', 'text must be a string');
   return adopt({ name: 'new.yaml', text }, title);
@@ -166,8 +172,10 @@ const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.prese
 const fileName = (title, ext) => `${String(title || 'chart').normalize('NFC').replace(/[^\p{L}\p{N} ()&+.-]+/gu, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'chart'}.${ext}`;
 
 /** A file to download, or a JSON refusal. */
-async function exportFile({ path, format = 'pptx', draft = false, split = false, into, slide }) {
+async function exportFile({ path, rev, format = 'pptx', draft = false, split = false, into, slide, replace = false }) {
   const doc = await store.read(path);
+  // What is downloaded has to be what was on the screen.
+  if (rev && rev !== doc.rev) deny(409, 'conflict', 'this chart was changed somewhere else since you opened it');
   const src = sourceOf(doc);
   if (format === 'yaml') {
     const r = await pool.run('create', src);
@@ -180,7 +188,7 @@ async function exportFile({ path, format = 'pptx', draft = false, split = false,
     return { file: Buffer.from(r.svg), type: 'image/svg+xml', name: fileName(r.title, 'svg') };
   }
   if (format !== 'pptx') deny(400, 'bad-format', 'format must be pptx, svg or yaml');
-  const r = await pool.run('export', src, { draft: !!draft, split: !!split, slide: Number.isInteger(slide) ? slide : undefined,
+  const r = await pool.run('export', src, { draft: !!draft, split: !!split, replace: !!replace, slide: Number.isInteger(slide) ? slide : undefined,
     into: typeof into === 'string' ? Buffer.from(into, 'base64') : undefined });
   if (!r.bytes) return r.payload;
   return { file: r.bytes, type: PPTX, name: fileName(r.title, 'pptx') };
@@ -191,9 +199,12 @@ async function exportFile({ path, format = 'pptx', draft = false, split = false,
 /** Add a firm's own PowerPoint template: colours and fonts are read from it into a
  * theme, and exports are drawn into it. */
 async function addTemplate({ name, data }) {
-  const id = String(name ?? '').replace(/\.(potx|pptx)$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  let id = String(name ?? '').replace(/\.(potx|pptx)$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
   if (!id || !/\.(potx|pptx)$/i.test(name) || typeof data !== 'string') deny(400, 'bad-template', 'choose a PowerPoint template (.potx) or deck (.pptx)');
   const bytes = Buffer.from(data, 'base64');
+  // A template of that name may be in use by other charts, so a different one gets a number.
+  const stem = id, taken = async (x) => readFile(join(config.dataDir, 'templates', `${x}.potx`)).then((b) => !b.equals(bytes), () => false);
+  for (let i = 2; await taken(id); i++) id = `${stem}-${i}`;
   const file = `${id}.potx`;
   const { yaml, theme } = await pool.run('extractTheme', bytes, { id, version: '1.0', source: file });
   await Promise.all(['themes', 'templates'].map((d) => mkdir(join(config.dataDir, d), { recursive: true })));
@@ -222,7 +233,7 @@ const GET = {
 };
 const POST = {
   '/api/open': open, '/api/edit': edit, '/api/save': save, '/api/preview': preview,
-  '/api/create': createChart, '/api/import': importFile, '/api/duplicate': duplicate, '/api/delete': remove,
+  '/api/create': createChart, '/api/import': importFile, '/api/columns': columns, '/api/duplicate': duplicate, '/api/delete': remove,
   '/api/compare': compare, '/api/compare/deck': compareDeck,
   '/api/export': exportFile, '/api/template': addTemplate, '/api/assist': ask,
 };
@@ -396,11 +407,17 @@ const server = createServer((req, res) => {
     const known = e instanceof StoreError;
     if (!known) console.error(JSON.stringify({ level: 'error', path: req.url, message: String(e?.message || e) }));
     if (known && e.status === 413) res.setHeader('connection', 'close');
-    return sendJson(req, res, known ? e.status : 500, { ok: false, code: known ? e.code : (e.code === 'busy' ? 'busy' : 'server-error'), reason: e.message });
+    const reason = e.code === 'ENOSPC' ? 'the disk is full, so nothing was saved. Free some space and try again'
+      : e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS' ? 'the charts folder cannot be written to, so nothing was saved' : e.message;
+    return sendJson(req, res, known ? e.status : 500, { ok: false, code: known ? e.code : (e.code === 'busy' ? 'busy' : 'server-error'), reason });
   });
 });
 server.requestTimeout = 60_000;
 
+server.on('error', (e) => {
+  console.error(e.code === 'EADDRINUSE' ? `Port ${config.port} is already in use, perhaps by structchart itself: look at http://localhost:${config.port}/, or choose another with --port.` : `The server cannot start: ${e.message}`);
+  process.exit(1);
+});
 server.listen(config.port, config.host, () => {
   const { port } = server.address();
   const host = config.host === '0.0.0.0' || config.host === '::' ? 'localhost' : config.host;

@@ -28,7 +28,7 @@ async function versions(from, to) {
 
 const jobs = {
   open: drawing,
-  create: async (src) => { const { model, yaml, payload } = await engine.create(src, opts()); return { model, yaml, payload }; },
+  create: async (src, o) => { const { model, yaml, payload } = await engine.create(src, opts(o)); return { model, yaml, payload }; },
   render: async (src, o) => file(await engine.render(src, opts(o))),
   export: async (src, o) => file(await engine.exportDeck(src, opts(o))),
   theme: (pin) => assets.theme(pin),
@@ -51,7 +51,13 @@ const jobs = {
     const deck = exportPptx({ geometry: v.geometry, theme: assets.theme(theme), draft: v.payload.draft, template: assets.template(target.template), layout: target.layout });
     return { title, payload: v.payload, bytes: deck.bytes };
   },
-  extractTheme: async (bytes, o) => (await import('../src/export/theme-extract.mjs')).extractTheme(bytes, o),
+  async extractTheme(bytes, o) {
+    const { readPackage } = await import('../src/export/package.mjs');
+    const slides = [...readPackage(bytes).keys()].filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n)).length;
+    // They would be in every deck made from it, notes and all, for everyone using this server.
+    if (slides) throw new Error(`It has ${slides === 1 ? 'a slide' : `${slides} slides`} in it, which would be added to every chart. Delete ${slides === 1 ? 'it' : 'them'} in PowerPoint, save, and choose the file again. The colours, fonts and layouts stay.`);
+    return (await import('../src/export/theme-extract.mjs')).extractTheme(bytes, o);
+  },
   /** Patch and lay out in one hop: one edit is one round trip. */
   async edit(src, patch) {
     const { model, yaml, payload } = await engine.update(src, patch, opts());

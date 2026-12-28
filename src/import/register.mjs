@@ -85,7 +85,8 @@ const ALIASES = {
   id: ['id', 'entity id', 'entityid', 'company id', 'code', 'entity code', 'company code', 'ref', 'reference', 'key', 'short id'],
   number: ['no', 'number', 'row', 'line', 'company number', 'company no', 'registration number', 'registration no', 'registered number', 'reg no', 'crn', 'lei'],
   voting_pct: ['voting', 'voting %', 'votes %', 'voting rights', 'voting rights %', 'voting interest', 'voting interest %'],
-  pct: ['%', 'ownership', 'holding', 'stake', 'shareholding', 'interest', 'equity', 'share', 'equity interest', 'ownership interest'],
+  pct: ['%', 'ownership', 'ownership %', 'holding', 'stake', 'shareholding', 'interest', 'equity', 'share', 'equity interest', 'ownership interest',
+    'economic', 'economic %', 'economic interest', 'economic interest %'],
   jurisdiction: ['jurisdiction', 'juris', 'jur', 'country', 'country of incorporation', 'incorporation', 'place of incorporation', 'domicile', 'coi', 'location'],
   tags: ['tags', 'tag', 'role', 'roles', 'classification', 'credit role'],
   kind: ['kind', 'type', 'entity type', 'company type', 'legal form', 'category'],
@@ -110,7 +111,7 @@ const EXACT = new Map(Object.entries(ALIASES).flatMap(([field, names]) => names.
 // chart does not use", so that "Date of incorporation" is not read as a country.
 const PARENTISH = /\b(parent|owner|shareholder|holder|investor)s?\b|\b(held|owned) by\b/;
 const RULES = [
-  [/\b(ultimate|effective|indirect|look through|tax|vat|rate|margin|ebitda|assets|revenue|turnover|coverage|growth)\b/, null],
+  [/\b(ultimate|effective|indirect|look through|tax|vat|rate|margin|ebitda|assets|revenue|turnover|coverage|growth|ltv|loan to value|coupon|yield|irr|discount|occupancy)\b/, null],
   [/\bvot(es?|ing)\b/, 'voting_pct'],
   [/%/, 'pct'],
   [/\b(date|address|currency|directors?|secretary|description|comments?|email|auditor|year|level|tier|shares|capital|value|amount)\b/, null],
@@ -136,13 +137,18 @@ function fieldOf(header) {
   return { field: hit?.[1] ?? undefined };
 }
 
+/** Of several columns that say the same kind of thing, the direct and current one is wanted. */
+const PAST = /\b(prior|previous|previously|former|old|opening|before|historic(al)?|last|original|pre)\b/;
+const WHOLE = /\b(group|total|overall|consolidated|aggregate|combined)\b/;
+const PRESENT = /\b(current|direct|immediate|now|new|closing|latest|after|post)\b/;
+const standing = (x) => { const k = headerKey(x.title); return (PAST.test(k) || WHOLE.test(k) ? -1 : 0) + (PRESENT.test(k) ? 1 : 0); };
+
 /** What each column of a would-be header row holds. */
 function mapHeader(row) {
   const columns = row.map((raw, c) => ({ c, title: norm(raw), ...fieldOf(raw) })).filter((x) => x.title);
   const at = {}, repeated = [];
   for (const exact of [true, false]) {
-    for (const x of columns) {
-      if (!x.field || !!x.exact !== exact) continue;
+    for (const x of columns.filter((c) => c.field && !!c.exact === exact).sort((a, b) => standing(b) - standing(a))) {
       if (at[x.field] === undefined) at[x.field] = x; else repeated.push(x);
     }
   }
@@ -161,6 +167,26 @@ const EXCEL_ERROR = /^#(n\/a|ref!|value!|name\?|div\/0!|null!|num!)/i;
 /** "# title: …" is a comment; "#1", "#N/A" or a column headed "#" is not. */
 const isComment = (row) => { const s = norm(row[0]); return /^#+(\s|[a-z]|$)/i.test(s) && !EXCEL_ERROR.test(s) && (s !== '#' || row.slice(1).every((c) => norm(c) === '')); };
 
+/**
+ * Headings over two rows, such as "Ownership" across "Voting" and "Economic", as one row.
+ * Null unless the second row is plainly more of the heading: empty or repeated above the
+ * names, and nothing but words used in headings elsewhere.
+ */
+const SUBHEAD = /^(%|voting|votes|economic|legal|beneficial|direct|indirect|effective|current|prior|previous|new|old|name|no|number|code|type|country|before|after)( %)?$/;
+function twoRows(row, next) {
+  if (!next || isBlankRow(next) || isComment(next)) return null;
+  const { at } = mapHeader(row);
+  const names = [at.name, at.id, at.parent, at.parent_id].filter(Boolean).map((x) => x.c);
+  let more = 0;
+  const both = Array.from({ length: Math.max(row.length, next.length) }, (_, c) => {
+    const above = norm(row[c]), below = norm(next[c]);
+    if (!below || below === above) return above;
+    more = names.includes(c) || !(fieldOf(below).field || SUBHEAD.test(headerKey(below))) ? NaN : more + 1;
+    return `${above} ${below}`.trim();
+  });
+  return more > 0 ? both : null;
+}
+
 /** The header is the row that reads most like one, near the top; title rows may precede it. */
 function findHeader(rows) {
   let best = null, looked = 0;
@@ -168,7 +194,9 @@ function findHeader(rows) {
     if (isBlankRow(rows[r]) || isComment(rows[r])) continue;
     looked++;
     const m = mapHeader(rows[r]);
-    if (m.score >= 1 && (!best || m.score > best.score)) best = { ...m, r };
+    if (m.score < 1 || (best && m.score <= best.score)) continue;
+    const both = twoRows(rows[r], rows[r + 1]);
+    best = both ? { ...mapHeader(both), r, end: r + 1 } : { ...m, r, end: r };
   }
   return best;
 }
@@ -200,6 +228,9 @@ const nameKey = (s) => norm(s).normalize('NFKC').toLowerCase().replace(/[‘’`
 const looseKey = (s) => fold(s).replace(/&/g, 'and').replace(/\blimited\b/g, 'ltd').replace(/\bincorporated\b/g, 'inc')
   .replace(/\bcorporation\b/g, 'corp').replace(/\bcompany\b/g, 'co').replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** The name without its legal form: "Falcon Bidco" may well be "Falcon Bidco Limited". */
+const bareKey = (s) => looseKey(fold(s).replace(/[.,]/g, '').replace(/\s+(limited|ltd|plc|llp|lp|llc|inc|corp|gmbh|ag|sa|sas|sarl|scsp|bv|nv|srl|spa|ab|as|oy)$/, ''));
+
 /** Number written with either decimal mark. */
 function readNumber(text) {
   let s = text.replace(/\s/g, '');
@@ -212,7 +243,7 @@ function readNumber(text) {
 
 const LIMIT = String.raw`>=|<=|>|<|≥|≤|at least|more than|over|up to|less than|under|min\.?|max\.?`;
 const ABOUT = String.raw`~|≈|c\.?|ca\.?|circa|approx\.?|approximately|about|around`;
-const PCT_RE = new RegExp(String.raw`^(?:(${LIMIT})|(${ABOUT}))?\s*(\d[\d.,\s]*|[.,]\d+)\s*(%|percent|per cent|pct)?\s*(\+)?\s*(?:\([^)]*\))?$`, 'i');
+const PCT_RE = new RegExp(String.raw`^(?:(${LIMIT})|(${ABOUT}))?\s*(\d[\d.,\s]*|[.,]\d+)\s*(%|percent|per cent|pct)?\s*(\+)?\s*(\([^)]*\))?$`, 'i');
 
 /** One percentage cell: { num, signed, fuzzy: 'limit' | 'about', text } or { text } when it is words. */
 function readPct(raw) {
@@ -220,7 +251,7 @@ function readPct(raw) {
   const num = m ? readNumber(m[3]) : NaN;
   if (!Number.isFinite(num)) return { text: raw };
   return { num, digits: m[3].trim(), signed: !!m[4], fuzzy: m[1] || m[5] ? 'limit' : m[2] ? 'about' : undefined,
-    text: raw.replace(/\s*\([^)]*\)$/, '').replace(/(\d)(\+?)$/, '$1%$2') };
+    words: /\p{L}/u.test(m[6] ?? '') ? m[6] : '', text: raw.replace(/\s*\([^)]*\)$/, '').replace(/(\d)(\+?)$/, '$1%$2') };
 }
 
 const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
@@ -228,10 +259,22 @@ const ROLE_OF = new Map([...ROLES.map((r) => [looseKey(r), r]), ['mgmt', 'Manage
 const KIND_OF = [[/\bjv\b|joint venture/i, 'jv'], [/\b(individual|natural person|person)\b/i, 'person'], [/^management( team)?$/i, 'management'],
   [/^sponsor$/i, 'sponsor'], [/\bbranch\b/i, 'branch'], [/\btrust\b(?! (co|ltd|limited))/i, 'trust'], [/^entity$/i, 'entity']];
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** The date in a line such as "As at 30 June 2026", or null. "03/04/2026" is a day either way, so it is left. */
+function dateIn(line) {
+  const m = /\bas (?:at|of|on)\b[\s:]*(?:(\d{4})-(\d\d)-(\d\d)|(\d{1,2})(?:st|nd|rd|th)?[\s-]+([a-z]{3})[a-z]*\.?,?[\s-]+(\d{4})|([a-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})|(\d{1,2})[/.](\d{1,2})[/.](\d{4}))/i.exec(line);
+  if (!m) return null;
+  const month = (w) => MONTHS.indexOf(w.toLowerCase()) + 1;
+  let [y, mo, d] = m[1] ? [m[1], m[2], m[3]] : m[4] ? [m[6], month(m[5]), m[4]] : m[7] ? [m[9], month(m[7]), m[8]] : [m[12], m[11], m[10]];
+  if (m[10] && Number(mo) > 12) [mo, d] = [d, mo]; else if (m[10] && Number(d) <= 12 && d !== mo) return null;
+  const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, t = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
 const quote = (s) => `"${String(s).length > 60 ? `${String(s).slice(0, 60)}…` : s}"`;
 const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
-const round = (n) => Math.round(n * 1000) / 1000;
+const round = (n) => Math.round(n * 1e8) / 1e8; // clears what binary arithmetic adds, and nothing else
 
 /** Whether two names are a slip of one or two letters apart. Different numbers never are. */
 function closeTo(a, b) {
@@ -288,7 +331,7 @@ const MAX_ROWS = 10_000;
 /** Returns { model, findings }; model is null when the table cannot be read at all. */
 export function importRows(rows, opts = {}) {
   const findings = [];
-  const add = (code, severity, subject, message) => findings.push({ code, severity, subject, message });
+  const add = (code, severity, subject, message, more) => findings.push({ code, severity, subject, message, ...more });
   const stop = (code, message) => { add(code, 'error', '(file)', message); return { model: null, findings }; };
 
   /* header */
@@ -304,13 +347,35 @@ export function importRows(rows, opts = {}) {
   const { at } = header;
   const directives = readDirectives(rows.slice(0, header.r), opts.delimiter ?? ',', add);
   const above = rows.slice(0, header.r).filter((r) => !isBlankRow(r) && !isComment(r));
+  const dated = directives.diagram.as_at ? null : above.map((r) => ({ line: r.map(norm).filter(Boolean).join(' ') })).map((x) => ({ ...x, date: dateIn(x.line) })).find((x) => x.date);
+  if (dated) {
+    directives.diagram.as_at = dated.date;
+    add('register-dated', 'warn', '(file)', `The chart is dated ${dated.date}, from the line ${quote(dated.line)}.`, { minor: true });
+  }
   if (above.length) {
-    add('register-preamble-row', 'warn', '(file)', `${above.length === 1 ? 'A line' : `${above.length} lines`} above the column headings ${above.length === 1 ? 'was' : 'were'} skipped: ${some(above.map((r) => quote(r.map(norm).filter(Boolean).join(' '))), 3)}.`);
+    add('register-preamble-row', 'warn', '(file)', `${above.length === 1 ? 'A line' : `${above.length} lines`} above the column headings ${above.length === 1 ? 'was' : 'were'} skipped: ${some(above.map((r) => quote(r.map(norm).filter(Boolean).join(' '))), 3)}.`, { minor: true });
   }
   if (!at.parent && !at.parent_id) {
     return stop('register-no-parent-column', `No column says who owns each company, so there is nothing to draw. The columns are ${some(header.columns.map((x) => quote(x.title)), 10)}. Rename the one that names the owner to "Parent", or add it.`);
   }
-  const unused = [...header.unused, ...header.repeated].sort((a, b) => a.c - b.c);
+  // Several columns can each look like the ownership. Reading the wrong one would draw a
+  // chart that adds up and is wrong, so either the headings settle it or nothing is drawn.
+  const others = header.repeated.filter((x) => x.field === 'pct');
+  const body = rows.slice(header.end + 1).filter((r) => !isBlankRow(r) && !isComment(r));
+  const differs = (x) => body.some((r) => cell(r[x.c]) && cell(r[x.c]) !== cell(r[at.pct.c]));
+  const rivals = at.pct?.exact ? [] : others.filter((x) => standing(x) === standing(at.pct) && differs(x));
+  if (rivals.length) {
+    return stop('register-which-percentage', `${list([at.pct, ...rivals].map((x) => quote(x.title)))} could each be the ownership percentage, and they differ. Rename the right one to "Ownership %", or remove the others.`);
+  }
+  if (others.length) {
+    add('register-chosen-percentage', 'warn', at.pct.title, `The percentages on the chart are from the column ${quote(at.pct.title)}, not ${some(others.map((x) => quote(x.title)))}.`);
+  }
+  const owners2 = header.repeated.filter((x) => x.field === 'parent' && !PAST.test(headerKey(x.title)) && !WHOLE.test(headerKey(x.title)));
+  const missed = owners2.filter((x) => body.some((r) => { const o = cell(r[x.c]); return o && at.parent && nameKey(o) !== nameKey(r[at.parent.c]); }));
+  if (missed.length) {
+    add('register-more-owners', 'warn', missed[0].title, `The owners in ${some(missed.map((x) => `${quote(x.title)} (column ${x.c + 1})`))} are not on the chart: only one owner is read from each row. Give each owner a row of its own.`);
+  }
+  const unused = [...header.unused, ...header.repeated.filter((x) => !others.includes(x) && !missed.includes(x))].sort((a, b) => a.c - b.c);
   if (unused.length) {
     add('register-unknown-column', 'warn', unused[0].title, `${unused.length === 1 ? 'The column' : 'The columns'} ${some(unused.map((x) => quote(x.title)), 12)} ${unused.length === 1 ? 'was' : 'were'} not used.`);
   }
@@ -320,11 +385,18 @@ export function importRows(rows, opts = {}) {
   /* records: one per usable row, with merged-cell gaps filled from the row above */
   const records = [];
   let above1 = null;
-  for (let r = header.r + 1; r < rows.length; r++) {
+  const unseen = [];
+  // Only a real registration number tells two companies apart: a plain "No." counts rows.
+  const registered = at.number && /\b(company|registration|registered|reg|crn|lei)\b/.test(headerKey(at.number.title));
+  for (let r = header.end + 1; r < rows.length; r++) {
     const row = rows[r], n = r + 1;
     if (isBlankRow(row) || isComment(row)) continue;
     let name = get(row, 'name'), id = get(row, 'id');
     const owner = get(row, 'parent') || get(row, 'parent_id');
+    if (at.name && at.parent && nameKey(name) === nameKey(at.name.title) && nameKey(owner) === nameKey(at.parent.title)) {
+      add('register-repeated-heading', 'warn', `row ${n}`, `Row ${n} repeats the column headings and was skipped.`, { minor: true });
+      continue;
+    }
     if (!name && !id) {
       if (owner && above1) {
         ({ name, id } = above1);
@@ -339,7 +411,11 @@ export function importRows(rows, opts = {}) {
       continue;
     }
     above1 = { name, id };
+    if (opts.hiddenRows?.has(n)) unseen.push(`${name || id} (row ${n})`);
     records.push({ row, n, name, id });
+  }
+  if (unseen.length) {
+    add('register-hidden-row', 'warn', '(file)', `${unseen.length === 1 ? 'A row is' : `${unseen.length} rows are`} hidden or filtered out in the spreadsheet, but ${unseen.length === 1 ? 'is' : 'are'} on the chart: ${some(unseen)}. Delete what does not belong.`);
   }
   if (!records.length) return stop('register-empty', 'There are column headings but no companies below them.');
 
@@ -389,15 +465,27 @@ export function importRows(rows, opts = {}) {
     }
   };
 
+  /** The company of that name, unless its registration number says it is another one. */
+  const numbers = new Map(); // model id -> registration number
+  const known = (name, n, number) => {
+    const all = number ? byName.get(nameKey(name)) ?? [] : [];
+    const same = all.find((id) => numbers.get(id) === number) ?? all.find((id) => !numbers.has(id));
+    if (same) return same;
+    if (!all.length) return sameName(name, n, 'company');
+    add('register-same-name', 'warn', all[0], `Row ${n}: ${quote(name)} has the number ${number}, but an earlier company of that name has ${numbers.get(all[0])}, so they are shown as two companies.`);
+    return null;
+  };
   for (const rec of records) {
     const { row, n, name } = rec;
-    let id = rec.id ? byRawId.get(rec.id.toLowerCase()) : sameName(name, n, 'company');
+    const number = registered ? get(row, 'number').toLowerCase().replace(/^0+(?=.)/, '') : '';
+    let id = rec.id ? byRawId.get(rec.id.toLowerCase()) : known(name, n, number);
     if (!id) {
       const legal = taken.has(rec.id) && !ents.has(rec.id) ? rec.id : freshId(rec.id && /[a-z0-9]/i.test(rec.id) ? deriveId(rec.id) : deriveId(name || rec.id));
       id = create(legal, name || rec.id);
       if (rec.id) byRawId.set(rec.id.toLowerCase(), id);
     } else if (rec.id && name) { set(ents.get(id), 'name', name, n); learnName(name, id); }
     rec.eid = id;
+    if (number && !numbers.has(id)) numbers.set(id, number);
     note(byNumber, get(row, 'number').toLowerCase(), id);
 
     const e = ents.get(id);
@@ -470,8 +558,10 @@ export function importRows(rows, opts = {}) {
     if (v.num === undefined) { wordy.set(text, n); return field === 'pct' ? { label: text } : {}; }
     const pct = round(v.num * scale.by);
     if (pct > 100) { add('register-bad-percentage', 'error', who, `Row ${n}: ${quote(text)} is more than 100%.`); return {}; }
-    if (v.fuzzy === 'limit') return { label: v.text };
-    return v.fuzzy === 'about' ? { pct, label: v.text } : { pct };
+    const words = v.words ? ` ${v.words}` : '';
+    if (v.fuzzy === 'limit') return { label: v.text + words };
+    // "30% (indirect)" is not the same fact as 30%, so the words stay with the figure.
+    return v.fuzzy === 'about' ? { pct, label: v.text + words } : words ? { pct, label: `${pct}%${words}` } : { pct };
   };
 
   /* owners */
@@ -523,6 +613,17 @@ export function importRows(rows, opts = {}) {
   /** A yes/no column names the group itself, as in "Guarantor group: Y". */
   const labelsIn = (row, field) => get(row, field).split(OWNER_SPLIT).filter((v) => v && !no(v)).map((v) => (yes(v) ? at[field].title : v));
 
+  // One company at the top with "100%" and no owner is normal. Several mean that owners
+  // were left out, often because the sheet names each owner only once.
+  const hasOwner = (row) => !!(get(row, 'parent') || get(row, 'parent_id'));
+  const owned = new Set(records.filter((x) => hasOwner(x.row)).map((x) => x.eid));
+  const lost = records.filter((x) => !hasOwner(x.row) && get(x.row, 'pct'));
+  const tops = new Set(lost.map((x) => x.eid));
+  if (lost.length && (tops.size > 1 || owned.has(lost[0].eid) || readPct(get(lost[0].row, 'pct')).num !== 100)) {
+    const each = lost.map((x) => `${ents.get(x.eid).name} (row ${x.n}, ${get(x.row, 'pct')})`);
+    add('register-percentage-without-parent', 'warn', lost[0].eid, `${lost.length === 1 ? 'A row has' : `${lost.length} rows have`} a percentage but no owner, so ${lost.length === 1 ? 'that holding is' : 'those holdings are'} missing: ${some(each)}. If the owner is the one named further up, write it on every row.`);
+  }
+
   for (const { row, n, eid } of records) {
     const e = ents.get(eid);
     const parentCell = get(row, 'parent'), parentIds = get(row, 'parent_id').split(OWNER_SPLIT).filter(Boolean);
@@ -535,9 +636,6 @@ export function importRows(rows, opts = {}) {
       if (owners.length > 1 && text[field] && !parts[field].length) {
         add('register-shared-percentage', 'warn', eid, `Row ${n} lists ${owners.length} owners of ${e.name} but the percentage is ${quote(text[field])}, so no percentage was given to any of them. Write one for each, for example "60%; 40%".`);
       }
-    }
-    if (!owners.length && text.pct && readPct(text.pct).num !== 100) {
-      add('register-percentage-without-parent', 'warn', eid, `Row ${n} gives ${text.pct} for ${e.name} but no owner, so the percentage was not used.`);
     }
     owners.forEach((o, i) => {
       const pid = ownerOf(o.ref, o.refId, n);
@@ -583,12 +681,12 @@ export function importRows(rows, opts = {}) {
   const listed = [...ents.keys()].filter((id) => !implied.some((x) => x.id === id));
   const plain = implied.filter(({ id, n }) => {
     const { name } = ents.get(id);
-    const twin = listed.find((other) => closeTo(looseKey(name), looseKey(ents.get(other).name)));
+    const twin = listed.find((other) => closeTo(looseKey(name), looseKey(ents.get(other).name)) || bareKey(name) === bareKey(ents.get(other).name));
     if (twin) add('register-implied-parent', 'warn', id, `Row ${n}: the owner ${quote(name)} is not in the list of companies, so it was added. Did you mean ${quote(ents.get(twin).name)}?`);
     return !twin;
   });
   if (plain.length) {
-    add('register-implied-parent', 'warn', plain[0].id, `${some(plain.map(({ id }) => ents.get(id).name))} ${plain.length === 1 ? 'is named as an owner but has' : 'are named as owners but have'} no row of ${plain.length === 1 ? 'its' : 'their'} own, so ${plain.length === 1 ? 'it was' : 'they were'} added.`);
+    add('register-implied-parent', 'warn', plain[0].id, `${some(plain.map(({ id }) => ents.get(id).name))} ${plain.length === 1 ? 'is named as an owner but has' : 'are named as owners but have'} no row of ${plain.length === 1 ? 'its' : 'their'} own, so ${plain.length === 1 ? 'it was' : 'they were'} added.`, { minor: true });
   }
 
   /* holdings: rows repeating the same owner and company are one holding */
@@ -631,6 +729,13 @@ export function importRows(rows, opts = {}) {
   }
   if (footnotes.size) model.footnotes = [...footnotes].sort((a, b) => a[0] - b[0]).map(([id, text]) => ({ id, text }));
   return { model, findings };
+}
+
+/** Which column of a pasted table each part of the chart is read from, and where its rows start. */
+export function columnsOf(source) {
+  const rows = parseDelimited(String(source), ','), found = findHeader(rows);
+  if (!found?.names) return null;
+  return { from: found.end + 1, columns: Object.fromEntries(Object.entries(found.at).map(([field, x]) => [field, x.c])) };
 }
 
 /** Import delimited text: CSV, semicolon-separated, or cells pasted from a spreadsheet. */

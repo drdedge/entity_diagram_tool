@@ -21,7 +21,7 @@ export async function download(options) {
   const btn = $('btnExport');
   btn.classList.add('working'); btn.disabled = true;
   try {
-    const r = await postForFile('/api/export', { path: S.doc.path, ...options });
+    const r = await postForFile('/api/export', { path: S.doc.path, rev: S.doc.rev, ...options });
     if (r.ok && r.blob) {
       saveBlob(r.blob, r.name);
       toast(options.format === 'pptx' ? 'PowerPoint downloaded.' : 'Downloaded.');
@@ -31,6 +31,13 @@ export async function download(options) {
 const splitOffer = () => S.payload?.split?.available === true;
 
 async function refused(r, options) {
+  if (r.code === 'conflict') { emit('elsewhere', { path: S.doc.path }); toast('Nothing was downloaded, because this chart was just changed somewhere else.', { kind: 'warn' }); return; }
+  if (r.code === 'different-chart') {
+    const go = await dialog('That slide holds another chart', (close) => [h('p', `${r.reason.replace(/^s/, 'S')}. Replace it with “${S.model.diagram.title}”?`),
+      h('div.dialog-actions', h('button', { type: 'button', autofocus: true, onclick: () => close(false) }, 'Cancel'), h('button.primary', { type: 'button', onclick: () => close(true) }, 'Replace it'))]);
+    if (go) await download({ ...options, replace: true });
+    return;
+  }
   const must = problems().filter((p) => p.error);
   if (!must.length || r.code !== 'gate-failed') { toast(`The download did not work. ${r.reason ?? ''}`, { kind: 'error' }); return; }
   const canSplit = splitOffer() && options.format === 'pptx' && !options.split;
@@ -88,7 +95,7 @@ export function updateDeck(given) {
       close();
       await download({ format: 'pptx', into: await toBase64(deck), ...(n && { slide: Number(n) }) });
     };
-    return [h('p', 'Only the chart’s own slide is redrawn. You get a copy; your file is not changed.'),
+    return [h('p', 'Only the chart’s own slide is redrawn, so changes made to the chart in PowerPoint are lost. You get a copy; your file is not changed.'),
       h('button.pick', { type: 'button', autofocus: true, onclick: () => file.click() }, icon('file'), name), file,
       h('label.field', h('span', 'Slide number (optional)'), slide),
       h('div.dialog-actions', h('button', { type: 'button', onclick: () => close() }, 'Cancel'), go)];

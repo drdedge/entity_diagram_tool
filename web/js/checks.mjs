@@ -4,7 +4,7 @@ import { S, on, emit, select, company, companies, holding, ownersOf, nameOf, per
 import { $, h, render, icon, dialog, plural } from './dom.mjs';
 import { post } from './api.mjs';
 import { commit, settled } from './edits.mjs';
-import { splitEqually, addOwner, resetPosition, toggleMember, setCompany, removeSelected } from './actions.mjs';
+import { splitEqually, addOwner, heldByOthers, resetPosition, toggleMember, setCompany, removeSelected } from './actions.mjs';
 import { reveal } from './canvas.mjs';
 import { editShare } from './inline.mjs';
 
@@ -23,6 +23,9 @@ export function problems() {
     seen.add(key);
     const message = String(f.message ?? '').replace(/"([^"]+)"/g, (m, id) => (company(id) ? company(id).name : m)).replace(/\bperimeter/g, 'outline');
     list.push({ key, code, subject, message, error: f.severity === 'error', about: aboutOf(subject), position: /^pin-/.test(code), raw: f });
+  }
+  for (const a of S.model?.annotations ?? []) {
+    if (a.author === 'import') list.push({ key: `import|${a.text}`, code: 'import-note', subject: a.target, message: a.text, error: false, about: aboutOf(a.target), raw: { code: 'import-note', severity: 'warn', subject: a.target, message: a.text }, note: a });
   }
   if (p.ok === false && !list.length && S.undrawn) list.push({ key: 'undrawn', code: '', subject: '', message: S.undrawn, error: true, about: [], raw: {} });
   list.sort((a, b) => Number(b.error) - Number(a.error));
@@ -50,13 +53,14 @@ function fixesFor(p) {
   const { code, subject: s } = p, id = p.about[0], owners = id ? ownersOf(id) : [];
   const sum = Math.round(owners.reduce((a, x) => a + (x.pct ?? 0), 0) * 10000) / 10000;
   const out = [];
+  if (p.note) return [['Seen', () => commit({ remove_annotations: [p.note] })]];
   if (code === 'ownership-sum-over' || code === 'ownership-sum-under') {
     if (owners.length === 1) out.push(['Set to 100%', () => splitEqually(id)]);
     else out.push(['Edit the shares', to(id, 'pct')]); // which also offers an equal split
     if (code === 'ownership-sum-under') {
       const rest = Math.round((100 - sum) * 10000) / 10000;
       out.push([`Add “Other shareholders” (${rest}%)`, () => addOwner(id, { name: 'Other shareholders' })]);
-      out.push(['It is meant to be under 100%', () => setCompany(id, { other_holders: `${rest}% held by others` })]);
+      out.push(['It is meant to be under 100%', () => heldByOthers(id, rest)]);
     }
   } else if (code === 'orphan-entity') out.push(['Choose its owner', to(id, 'add-owner')], ['Delete it', () => { select({ type: 'node', id }); removeSelected(); }]);
   else if (code === 'unlabeled-edge') {
@@ -128,9 +132,9 @@ function row(p) {
 export function draw() {
   const host = $('pane-checks');
   if (S.tab !== 'checks' || !S.model) return;
-  const list = problems(), must = list.filter((p) => p.error), may = list.filter((p) => !p.error);
+  const list = problems(), must = list.filter((p) => p.error), may = list.filter((p) => !p.error && !p.note), read = list.filter((p) => p.note);
   const section = (title, items) => items.length > 0 && [h('h3', title), h('ul.checks', items.map(row))];
-  render(host, list.length ? [section('Fix before downloading', must), section('Worth a look, but optional', may)]
+  render(host, list.length ? [section('Fix before downloading', must), section('About the import', read), section('Worth a look, but optional', may)]
     : h('div.empty', icon('check', 28), h('h3', 'Ready to download'), h('p', 'Ownership adds up and everything on the slide is readable.')));
 }
 export function mount() {

@@ -17,7 +17,7 @@ function book({ sheets = [['Sheet1', '']], strings = '', extra = '', prefix = ''
   const parts = {
     '[Content_Types].xml': '<Types/>',
     '_rels/.rels': rels([['rId1', 'officeDocument', '/xl/workbook.xml']]),
-    'xl/workbook.xml': `<workbook xmlns="${S}" xmlns:r="${R}"><workbookPr${date1904 ? ' date1904="1"' : ''}/><sheets>${sheets.map(([n], i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="s${i}"/>`).join('')}</sheets></workbook>`,
+    'xl/workbook.xml': `<workbook xmlns="${S}" xmlns:r="${R}"><workbookPr${date1904 ? ' date1904="1"' : ''}/><sheets>${sheets.map(([n], i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="s${i}"${/^Hidden/.test(n) ? ' state="hidden"' : ''}/>`).join('')}</sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': rels([...sheets.map((_, i) => [`s${i}`, 'worksheet', `worksheets/sheet${i + 1}.xml`]), ['st', 'styles', 'styles.xml'], ['ss', 'sharedStrings', 'sharedStrings.xml']]),
     'xl/styles.xml': `<styleSheet xmlns="${S}"><numFmts>${FORMATS.filter((f) => f[1]).map(([id, code]) => `<numFmt numFmtId="${id}" formatCode="${code.replace(/"/g, '&quot;')}"/>`).join('')}</numFmts><cellXfs>${FORMATS.map(([id]) => `<xf numFmtId="${id}"/>`).join('')}</cellXfs></styleSheet>`,
     'xl/sharedStrings.xml': `<sst xmlns="${S}">${strings}</sst>`,
@@ -67,7 +67,8 @@ test('a merged cell applies to everything it covers', () => {
 
 test('sheets are chosen by name', () => {
   const bytes = book({ sheets: [['Notes &amp; more', `<row r="1">${n('A1', 1)}</row>`], ['Register', `<row r="1">${n('A1', 2)}</row>`]] });
-  assert.deepEqual(xlsxRows(bytes), { sheet: 'Notes & more', sheets: ['Notes & more', 'Register'], rows: [['1']] });
+  assert.deepEqual(xlsxRows(bytes), { sheet: 'Notes & more', sheets: ['Notes & more', 'Register'], others: ['Register'], hidden: new Set(), rows: [['1']] });
+  assert.equal(xlsxRows(bytes, { suits: (s) => s.rows[0][0] === '2' }).sheet, 'Register', 'a cover sheet is passed over');
   assert.deepEqual(xlsxRows(bytes, { sheet: 'Register' }).rows, [['2']]);
   assert.throws(() => xlsxRows(bytes, { sheet: 'Missing' }), { code: 'sheet-not-found', message: /"Notes & more", "Register"/ });
 });
@@ -93,4 +94,14 @@ test('files that are not safe or not workbooks are refused', () => {
   assert.throws(() => xlsxRows(book({ files: { 'xl/workbook.xml': '<document/>' } })), { code: 'not-a-workbook' });
   assert.throws(() => xlsxRows(Uint8Array.of(0xD0, 0xCF, 0x11, 0xE0, ...new Array(600).fill(0))), { code: 'encrypted-or-legacy' });
   assert.throws(() => xlsxRows(book({ files: { 'xl/sharedStrings.xml': '<!DOCTYPE sst [<!ENTITY a "aaaa">]><sst/>' } })), { code: 'xml-dtd' });
+});
+
+test('what Excel hides is noticed', () => {
+  const bytes = book({ sheets: [['Hidden old', `<row r="1">${n('A1', 1)}</row>`], ['Now', `<row r="1">${n('A1', 2)}</row><row r="2" hidden="1">${n('A2', 3)}</row>`]] });
+  const r = xlsxRows(bytes);
+  assert.deepEqual([r.sheet, r.others, [...r.hidden]], ['Now', [], [2]]);
+});
+
+test('millions of empty cells are refused before they fill the memory', () => {
+  assert.throws(() => xlsxRows(book({ sheets: [['Sheet1', `<row r="1">${'<c/>'.repeat(200_001)}</row>`]] })), /too many pieces/);
 });

@@ -88,6 +88,11 @@ async function seven() {
   await type('Baltic Partner S.A.'); await press('Enter');
   await saved();
 }
+/** A second owner starts without a share: the app does not invent one. */
+async function share(value) {
+  await card('Falcon Polska').click();
+  await page.locator('#pane-details .holders input').nth(1).fill(value); await press('Enter'); await saved();
+}
 
 /* ----------------------------------------------------------------- tests -- */
 const tests = {
@@ -105,8 +110,12 @@ const tests = {
     console.log(`    seven companies, typed at machine speed: ${Date.now() - t0} ms`);
     const m = await model();
     assert.equal(m.entities.length, 7);
-    assert.deepEqual(ownersOf(m, 'Falcon Polska'), { 'Falcon BidCo Limited': 50, 'Baltic Partner S.A.': 50 });
+    assert.equal(ownersOf(m, 'Falcon Polska')['Falcon BidCo Limited'], 100, 'nobody’s share is changed unasked');
+    assert.equal(ownersOf(m, 'Falcon Polska')['Baltic Partner S.A.'], undefined);
     assert.deepEqual(ownersOf(m, 'Falcon UK'), { 'Falcon BidCo Limited': 100 });
+    await page.locator('#statusChip.warn').waitFor();
+    await share('40%');
+    assert.deepEqual(ownersOf(await model(), 'Falcon Polska'), { 'Falcon BidCo Limited': 60, 'Baltic Partner S.A.': 40 });
     await shot('seven');
     await page.locator('#statusChip.ok').waitFor();
     const deck = await pptx(() => page.getByRole('button', { name: 'Download PowerPoint' }).click());
@@ -148,7 +157,7 @@ const tests = {
     await box.click(); await type('group'); await page.getByRole('option', { name: 'New company “group”' }).waitFor(); await shot('finder');
     await press('Enter');
     let m = await model();
-    assert.deepEqual(ownersOf(m, 'Heron Polska'), { 'Heron Europe Holdings B.V.': 50, 'Heron Group Holdings Limited': 50 }, 'half a name finds the company');
+    assert.deepEqual(ownersOf(m, 'Heron Polska'), { 'Heron Europe Holdings B.V.': 100, 'Heron Group Holdings Limited': undefined }, 'half a name finds the company');
     // Half a name left behind does not become a company; Escape clears it.
     const n = m.entities.length;
     await box.click(); await type('heron fin'); await card('Heron Services').click();

@@ -65,11 +65,10 @@ async function importData(name, data, title) {
   $('toast').hidden = true;
   if (!v.ok) { cannotRead(v); return; }
   const { counts, findings = [] } = v.imported ?? {};
-  const notes = findings.filter((f) => /^register-/.test(f.code ?? ''));
+  const notes = findings.filter((f) => /^register-/.test(f.code ?? '') && !f.minor);
   go(v);
-  if (summary().kind !== 'ok') emit('show', { tab: 'checks' }); // a list of what to correct is the next thing wanted
-  toast(`Imported ${plural(counts?.entities ?? v.model.entities.length, 'company', 'companies')}.${notes.length ? ` ${notes[0].message}` : ''}`, { kind: notes.length ? 'warn' : '',
-    actions: notes.length > 1 ? [[`All ${notes.length} notes`, () => dialog('Notes on the import', () => h('ul.plain', notes.map((f) => h('li', f.message))))]] : [] });
+  toast(`Imported ${plural(counts?.entities ?? v.model.entities.length, 'company', 'companies')}.${notes.length ? ' Read the notes about it before you use the chart.' : ''}`, { kind: notes.length ? 'warn' : '' });
+  if (summary().kind !== 'ok') emit('show', { tab: 'checks' }); // what to look at is the next thing wanted
 }
 function cannotRead(v) {
   const why = [...new Set((v.findings ?? []).filter((f) => f.severity !== 'warn').map((f) => f.message))];
@@ -84,8 +83,18 @@ export function pasteBox(given = '') {
   return dialog('Paste from Excel', (close) => {
     const area = h('textarea.paste', { rows: 5, autofocus: true, 'aria-label': 'Rows copied from Excel', placeholder: 'Paste here', spellcheck: 'false' });
     const out = h('div.preview'), make = h('button.primary', { type: 'button', disabled: true }, 'Make the chart');
-    const look = () => {
-      const rows = parseCells(area.value), { map, heading } = readColumns(rows), body = heading ? rows.slice(1) : rows;
+    let asked = 0;
+    const look = async () => {
+      const mine = ++asked, rows = parseCells(area.value);
+      let { map, heading } = readColumns(rows), body = heading ? rows.slice(1) : rows;
+      // Headings are read by the server, as they will be when the chart is made.
+      const said = rows.length ? await post('/api/columns', { text: toRegister(rows) }) : {};
+      if (mine !== asked) return;
+      if (heading && said.columns) {
+        const c = said.columns;
+        map = Object.fromEntries(Object.entries({ name: c.name ?? c.id, owner: c.parent ?? c.parent_id, pct: c.pct, country: c.jurisdiction, role: c.tags ?? c.guarantor }).filter(([, i]) => i !== undefined));
+        body = rows.slice(said.from);
+      }
       const cols = COLUMNS.filter((c) => map[c] !== undefined), good = map.name !== undefined && body.length > 0;
       make.disabled = !good;
       render(out, !rows.length ? h('p.hint', 'One row for each company and owner: Company, Owned by, %. Country and Role are optional.')

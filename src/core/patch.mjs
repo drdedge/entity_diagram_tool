@@ -8,6 +8,7 @@ const byId = (x) => x.id;
 const IDENTITY = {
   entities: byId, holdings: holdingKey, groups: byId, overlays: byId, footnotes: byId,
   callouts: (c) => c.target, collapse: (c) => c.id ?? c.label, pins: byId, routes: routeKey,
+  annotations: (a) => `${a.target}\n${a.text}`,
 };
 const LISTS = Object.keys(IDENTITY);
 const REQUIRED = ['entities', 'holdings'];
@@ -189,6 +190,6 @@ export function applyPatch(model, patch = {}) {
     if (up !== undefined && left.has(up)) g.parent = up; else delete g.parent;
   }
 
-  for (const key of [...LISTS, 'annotations']) if (!REQUIRED.includes(key) && next[key]?.length === 0) delete next[key];
+  for (const key of LISTS) if (!REQUIRED.includes(key) && next[key]?.length === 0) delete next[key];
   return { model: next, notes };
 }

@@ -220,11 +220,11 @@ tool('export', 'Export to PowerPoint', 'Write the chart as an editable PowerPoin
   + 'that would not be legible, unless allow_draft. With split, a large group becomes an overview slide and one slide per sub-group. With `into` and `slide`, the chart is refreshed inside a copy of an existing deck and '
   + 'the other slides are left alone.',
 { path: PATH, out: text('File to write, .pptx'), template: text('PowerPoint template (.potx or .pptx) to draw into; the house template if omitted'), into: text('Existing deck (.pptx) whose chart is to be refreshed'),
-  slide: { type: 'integer', minimum: 1, description: 'Slide number in that deck' }, split: flag('Spread a large group over several slides'), allow_draft: DRAFT, sheet: SHEET }, ['path'], WRITES,
+  slide: { type: 'integer', minimum: 1, description: 'Slide number in that deck' }, replace_other: flag('Replace the chart on that slide even though it is a different one. Only when the user wants that'), split: flag('Spread a large group over several slides'), allow_draft: DRAFT, sheet: SHEET }, ['path'], WRITES,
 async (a) => {
   const out = await target(a.out ?? 'out/chart.pptx', PPTX);
   const template = a.template && await readInput(a.template, DECKS), into = a.into && await readInput(a.into, DECKS);
-  const r = await engine.exportDeck(await source(a.path), { ...a.base, draft: a.allow_draft, split: a.split, slide: a.slide, into: into || undefined,
+  const r = await engine.exportDeck(await source(a.path), { ...a.base, draft: a.allow_draft, split: a.split, slide: a.slide, into: into || undefined, replace: a.replace_other,
     template: (name) => template ?? assets.template(name) });
   if (!r.bytes) return r.payload;
   // Read the finished file back before calling it done.
@@ -253,7 +253,7 @@ tool('open_in_app', 'Hand a chart to the user', 'Put a copy of a chart in the st
   + 'render or update it by that name to see or build on what the user has changed.',
 { path: PATH, title: text('Name for it in the app; the chart title if omitted'), sheet: SHEET }, ['path'], { ...WRITES, destructiveHint: false, idempotentHint: false },
 async (a) => {
-  const r = await engine.create(await source(a.path), a.base);
+  const r = await engine.create(await source(a.path), { ...a.base, keepNotes: true });
   if (!r.yaml) return r.payload;
   const { path } = await (await store()).create(a.title ?? r.model.diagram?.title, r.yaml), { url, running } = await appAddress();
   return { ok: true, stage: 'open_in_app', chart: `app:${path.slice('charts/'.length)}`, url: `${url}#/${encodeURI(path)}`, app_running: running,
@@ -332,7 +332,8 @@ async function answer(msg) {
 
 async function handle(line) {
   let msg;
-  try { msg = JSON.parse(line); } catch { return { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the line is not valid JSON' } }; }
+  try { msg = JSON.parse(line.replace(/^\uFEFF/, '')); } // Windows PowerShell starts with a byte order mark
+  catch { return { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the line is not valid JSON' } }; }
   if (!Array.isArray(msg)) return answer(msg);
   if (!msg.length) return answer(null);
   const all = [];
