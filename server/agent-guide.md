@@ -7,14 +7,17 @@ PowerPoint. You never place boxes: to change the picture, change the data.
 
 1. **create** a model from the user's spreadsheet (`path`), or from `text` you write.
 2. **facts** gives every company, owner and percentage back as statements. Compare them with
-   the source line by line. Read `findings`: columns that were not used and rows that were
-   skipped are listed there.
+   the source line by line. Read `findings`: which sheet and percentage column were read,
+   and which columns, rows and owners were not.
 3. **render** returns a picture. Look at it: is every company there, is the right one at the
    top, do the outlines enclose the right companies? On a large chart, use `focus`.
 4. **update** to correct, then repeat 2 and 3.
 5. **export**. The file is read back after writing; `verified.ok` must be true.
 6. **open_in_app** when the user will want to look or edit. Give them the address. To pick up
    their changes later, use the `app:` name it returned.
+
+To refresh a chart inside an existing deck, export with `into`. If that slide holds a different
+chart you are told; set `replace_other` only if the user says so.
 
 **verify** compares any deck with its data, for example last quarter's slide with this
 quarter's register.
@@ -31,7 +34,8 @@ quarter's register.
 
 One row per holding: company, owner, percentage. Useful columns: Company, Parent, Ownership %,
 Voting %, Country, Role, Notes. A company with two owners has two rows; an owner at the top
-needs no row of its own.
+needs no row of its own. If several columns could be the ownership percentage, the current and
+direct one is used, or you are asked to name it "Ownership %". `sheet` picks a sheet.
 
     Company,Parent,Ownership %,Country,Role
     Falcon TopCo Limited,Example Fund IV SCSp,90,GB,

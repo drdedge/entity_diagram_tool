@@ -54,6 +54,7 @@ npm start
 - **Import a spreadsheet.** Drop an Excel or CSV file, or paste cells from Excel. One row
   per holding, with columns for the company, its owner and the percentage. Common column
   names are recognised, and *Download an example spreadsheet* gives you a file to copy.
+  What was chosen or left out is listed under *Checks* until you mark it as seen.
 - **Start with a blank chart** and build it on the canvas.
 - **Start from an example**, such as a holding stack, guarantor group or fund structure.
 
