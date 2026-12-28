@@ -1,0 +1,10 @@
+{
+ "diagram": {"title":"Project Falcon — Simplified Group Structure Chart Showing the Restricted Group, Guarantor Coverage and Material Subsidiaries Following Completion","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"A Ltd"},
+  {"id":"c","name":"C Ltd"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"c","pct":100}
+ ]
+}

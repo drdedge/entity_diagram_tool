@@ -1,0 +1,12 @@
+{
+ "diagram": {"title":"Long","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"The Very Long Named International Infrastructure Debt Opportunities Fund (No. 4) Limited Partnership Incorporating Predecessor"},
+  {"id":"b","name":"Grundstücksverwaltungsgesellschaft Königsallee mbH & Co. KG","jurisdiction":"DE"},
+  {"id":"c","name":"Beteiligungsgesellschaftsverwaltungsholding GmbH"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"b","pct":100},
+  {"parent":"a","child":"c","pct":100}
+ ]
+}

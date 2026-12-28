@@ -1,0 +1,112 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+
+const data = mkdtempSync(join(tmpdir(), 'structchart-'));
+let child, base, port;
+
+before(async () => {
+  child = spawn(process.execPath, ['server/index.mjs', '--port', '0', '--data', data],
+    { cwd: new URL('..', import.meta.url), env: { ...process.env, HOST: '127.0.0.1', ANTHROPIC_API_KEY: '', JOB_TIMEOUT_MS: '8000' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const [line] = await once(child.stdout, 'data');
+  base = JSON.parse(line).url.replace(/\/$/, '');
+  port = new URL(base).port;
+});
+after(() => { child.kill('SIGKILL'); rmSync(data, { recursive: true, force: true }); });
+
+async function post(path, body, headers = {}) {
+  const res = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const json = (res.headers.get('content-type') ?? '').includes('json');
+  return { status: res.status, headers: res.headers, body: json ? await res.json() : Buffer.from(await res.arrayBuffer()) };
+}
+const raw = (options) => new Promise((resolve, reject) => {
+  request({ host: '127.0.0.1', port, ...options }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
+});
+const SAMPLE = 'samples/holdco-stack.yaml';
+const copy = async (title) => (await post('/api/duplicate', { path: SAMPLE, title })).body;
+
+test('open, edit, undo round-trips the exact text', async () => {
+  const doc = await copy('Round trip');
+  assert.equal(doc.path, 'charts/Round trip.yaml');
+  const id = doc.model.entities[0].id;
+  const edited = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { entities: [{ id, name: 'Renamed Limited' }] } })).body;
+  assert.equal(edited.model.entities.find((e) => e.id === id).name, 'Renamed Limited');
+  const undone = (await post('/api/save', { path: doc.path, rev: edited.rev, text: doc.text })).body;
+  assert.equal(undone.rev, doc.rev);
+});
+
+test('an edit that leaves a problem is saved and reported, not refused', async () => {
+  const text = 'diagram: {title: Sum}\nentities: [{id: a, name: A Limited}, {id: b, name: B Limited}, {id: c, name: C Limited}]\nholdings: [{parent: a, child: c, pct: 100}]\n';
+  const doc = (await post('/api/create', { text })).body;
+  const r = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { holdings: [{ parent: 'b', child: 'c', pct: 50 }] } })).body;
+  assert.equal(r.ok, true);
+  assert.equal(r.payload.ok, false);
+  assert.ok(r.payload.findings.length);
+});
+
+test('a stale tab cannot overwrite newer work', async () => {
+  const doc = await copy('Two tabs');
+  const { id } = doc.model.entities[0];
+  const results = await Promise.all(['A', 'B', 'C', 'D'].map((n) => post('/api/edit',
+    { path: doc.path, rev: doc.rev, patch: { entities: [{ id, name: `${n} Limited` }] } })));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409, 409]);
+});
+
+test('samples are read-only', async () => {
+  const doc = (await post('/api/open', { path: SAMPLE })).body;
+  assert.equal(doc.readOnly, true);
+  assert.equal((await post('/api/edit', { path: SAMPLE, rev: doc.rev, patch: { diagram: { title: 'x' } } })).status, 403);
+  assert.equal((await post('/api/save', { path: SAMPLE, rev: doc.rev, text: doc.text })).status, 403);
+  assert.equal((await post('/api/delete', { path: SAMPLE })).status, 403);
+});
+
+test('no request can reach outside the workspace', async () => {
+  for (const path of ['../package.json', 'charts/../../package.json', '/etc/passwd', 'src/cli.mjs', 'charts/..\\x.yaml', 'charts/.hidden.yaml', 'charts/a\0.yaml', null, {}]) {
+    assert.equal((await post('/api/open', { path })).status, 400, String(path));
+  }
+  const made = (await post('/api/create', { title: '../../../evil', text: 'diagram: {title: E}\nentities: [{id: a, name: A}]\nholdings: []' })).body;
+  assert.match(made.path, /^charts\/[^/]+\.yaml$/);
+  for (const path of ['/../package.json', '/%2e%2e/package.json', '/src/cli.mjs']) assert.equal(await raw({ path }), 404);
+});
+
+test('a symlink in the workspace is not followed', async () => {
+  symlinkSync('/etc/hostname', join(data, 'charts', 'link.yaml'));
+  assert.equal((await post('/api/open', { path: 'charts/link.yaml' })).status, 400);
+});
+
+test('cross-site, rebinding and malformed requests are refused', async () => {
+  const doc = { path: SAMPLE };
+  assert.equal((await post('/api/open', doc, { 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await post('/api/open', doc, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post('/api/open', doc, { origin: 'null' })).status, 403);
+  assert.equal((await post('/api/open', doc, { origin: base })).status, 200);
+  assert.equal((await post('/api/open', doc, { 'content-type': 'text/plain' })).status, 415);
+  assert.equal(await raw({ path: '/', headers: { host: 'evil.example' } }), 421);
+  assert.equal(await raw({ path: '//' }), 400);
+  assert.equal(await raw({ path: '/healthz' }), 200);
+});
+
+test('downloads carry the chart title as the file name', async () => {
+  const doc = await copy('Project Ünïcode – Structure');
+  const svg = await post('/api/export', { path: doc.path, format: 'svg' });
+  assert.match(svg.headers.get('content-disposition'), /filename\*=UTF-8''Project%20/);
+  assert.match(svg.body.toString(), /^<\?xml/);
+  const pptx = await post('/api/export', { path: doc.path });
+  assert.equal(pptx.status, 200);
+  assert.equal(pptx.body.subarray(0, 2).toString(), 'PK');
+});
+
+test('a hostile chart cannot stall the server', async () => {
+  const text = 'diagram: {title: Slow}\nentities:\n  - {id: a, name: A}\n  - {id: b, name: B, rank_hint: 3000000}\nholdings: [{parent: a, child: b, pct: 100}]\n';
+  const slow = post('/api/create', { text });
+  const t = performance.now();
+  assert.equal((await fetch(`${base}/healthz`)).status, 200);
+  assert.ok(performance.now() - t < 500);
+  await slow;
+  assert.equal((await post('/api/open', { path: SAMPLE })).status, 200);
+});

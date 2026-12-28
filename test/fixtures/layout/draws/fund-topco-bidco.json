@@ -1,0 +1,12 @@
+{
+ "diagram": {"title":"Fund, Topco, Bidco","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"f","name":"Example Fund IV SCSp","jurisdiction":"LU","kind":"sponsor"},
+  {"id":"t","name":"Falcon Topco Limited","jurisdiction":"JE"},
+  {"id":"b","name":"Falcon Bidco Limited","jurisdiction":"GB","tags":["Borrower"]}
+ ],
+ "holdings": [
+  {"parent":"f","child":"t","pct":90},
+  {"parent":"t","child":"b","pct":100}
+ ]
+}

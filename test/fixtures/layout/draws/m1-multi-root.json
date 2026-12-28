@@ -1,0 +1,20 @@
+{
+ "diagram": {"title":"Project Kestrel — Two Silos","theme":"house-default@1.0","label_policy":"grey-100"},
+ "entities": [
+  {"id":"spv-a","name":"Kestrel Sponsor A SCSp","jurisdiction":"LU","tags":["Sponsor"],"kind":"sponsor"},
+  {"id":"hold-a","name":"Kestrel HoldCo A Limited","jurisdiction":"GB","tags":["Borrower"]},
+  {"id":"spv-b","name":"Kestrel Sponsor B SCSp","jurisdiction":"LU","tags":["Sponsor"],"kind":"sponsor"},
+  {"id":"hold-b","name":"Kestrel HoldCo B Limited","jurisdiction":"GB","tags":["Guarantor"]}
+ ],
+ "holdings": [
+  {"parent":"spv-a","child":"hold-a","pct":100},
+  {"parent":"spv-b","child":"hold-b","pct":100}
+ ],
+ "groups": [
+  {"id":"silo-a","label":"Silo A","members":["hold-a"]},
+  {"id":"silo-b","label":"Silo B","members":["hold-b"]}
+ ],
+ "overlays": [
+  {"id":"guarantors","label":"Guarantor Group","members":["hold-b"],"style":"dashed-green"}
+ ]
+}

@@ -1,0 +1,14 @@
+{
+ "diagram": {"title":"Chain 4","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"c0","name":"Holdco 1 Limited","jurisdiction":"GB"},
+  {"id":"c1","name":"Holdco 2 Limited","jurisdiction":"GB"},
+  {"id":"c2","name":"Holdco 3 Limited","jurisdiction":"GB"},
+  {"id":"c3","name":"Holdco 4 Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"c0","child":"c1","pct":100},
+  {"parent":"c1","child":"c2","pct":100},
+  {"parent":"c2","child":"c3","pct":100}
+ ]
+}

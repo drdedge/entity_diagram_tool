@@ -1,0 +1,182 @@
+{
+  "$comment": "The chart in g3-jv-overlay.yaml written as one nested object. It must import to the same model.",
+  "diagram": {
+    "title": "Project Falcon — Guarantor Perimeter and Joint Venture",
+    "as_at": "2026-06-30",
+    "theme": "house-default@1.0",
+    "label_policy": "grey-100",
+    "source": "Company information; credit agreement dated 12 March 2026.",
+    "target": {
+      "template": "templates/house-deck.potx",
+      "layout": "Structure Chart",
+      "region": "content"
+    }
+  },
+  "tree": {
+    "id": "fund",
+    "name": "Example Credit Fund IV SCSp",
+    "short": "Fund IV",
+    "jurisdiction": "LU",
+    "tags": [
+      "Sponsor"
+    ],
+    "kind": "sponsor",
+    "children": [
+      {
+        "id": "topco",
+        "name": "Falcon TopCo S.à r.l.",
+        "jurisdiction": "LU",
+        "pct": 100,
+        "group": "restricted",
+        "children": [
+          {
+            "id": "bidco",
+            "name": "Falcon BidCo Limited",
+            "jurisdiction": "GB",
+            "tags": [
+              "Borrower"
+            ],
+            "footnotes": [
+              1
+            ],
+            "pct": 100,
+            "group": "restricted",
+            "overlay": "guarantors",
+            "children": [
+              {
+                "id": "holdco-eu",
+                "name": "Falcon Europe Holdings B.V.",
+                "jurisdiction": "NL",
+                "tags": [
+                  "Guarantor"
+                ],
+                "pct": 100,
+                "group": [
+                  "restricted",
+                  "eu-silo"
+                ],
+                "overlay": "guarantors",
+                "children": [
+                  {
+                    "id": "opco-uk",
+                    "name": "Falcon Operations (UK) Limited",
+                    "jurisdiction": "GB",
+                    "tags": [
+                      "Guarantor"
+                    ],
+                    "pct": 100,
+                    "group": [
+                      "restricted",
+                      "eu-silo"
+                    ],
+                    "overlay": "guarantors"
+                  },
+                  {
+                    "id": "opco-de",
+                    "name": "Falcon Deutschland GmbH",
+                    "jurisdiction": "DE",
+                    "tags": [
+                      "Guarantor"
+                    ],
+                    "pct": 100,
+                    "group": [
+                      "restricted",
+                      "eu-silo"
+                    ],
+                    "overlay": "guarantors"
+                  },
+                  {
+                    "id": "opco-pl",
+                    "name": "Falcon Polska sp. z o.o.",
+                    "jurisdiction": "PL",
+                    "tags": [
+                      "Non-Guarantor"
+                    ],
+                    "pct": 100,
+                    "group": [
+                      "restricted",
+                      "eu-silo",
+                      "non-guar"
+                    ]
+                  },
+                  {
+                    "id": "opco-tr",
+                    "name": "Falcon Turkey A.Ş.",
+                    "jurisdiction": "TR",
+                    "tags": [
+                      "Non-Guarantor"
+                    ],
+                    "other_holders": "25% held by local minority shareholders",
+                    "pct": 75,
+                    "group": [
+                      "restricted",
+                      "eu-silo",
+                      "non-guar"
+                    ]
+                  },
+                  {
+                    "id": "jv",
+                    "name": "Falcon-Nova JV B.V.",
+                    "jurisdiction": "NL",
+                    "kind": "jv",
+                    "footnotes": [
+                      2
+                    ],
+                    "pct": 50,
+                    "other_owners": [
+                      {
+                        "id": "partner",
+                        "name": "Nova Holdings B.V.",
+                        "jurisdiction": "NL",
+                        "tags": [
+                          "JV Partner"
+                        ],
+                        "external": true,
+                        "pct": 50,
+                        "style": "dashed"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "groups": [
+    {
+      "id": "restricted",
+      "label": "Restricted Group"
+    },
+    {
+      "id": "eu-silo",
+      "label": "European Silo",
+      "parent": "restricted"
+    },
+    {
+      "id": "non-guar",
+      "label": "Non-guarantor subsidiaries",
+      "device": "brace",
+      "side": "right"
+    }
+  ],
+  "overlays": [
+    {
+      "id": "guarantors",
+      "label": "Guarantor Group",
+      "style": "dashed-green"
+    }
+  ],
+  "footnotes": [
+    {
+      "id": 1,
+      "text": "€350m TLB and €60m RCF borrowed at BidCo level; guaranteed by the Guarantor Group."
+    },
+    {
+      "id": 2,
+      "text": "50/50 joint venture with Nova Holdings B.V.; unrestricted subsidiary."
+    }
+  ]
+}

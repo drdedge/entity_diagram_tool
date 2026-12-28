@@ -1,0 +1,24 @@
+{
+ "diagram": {"title":"Orphans and a stack","theme":"house-default@1.0"},
+ "entities": [
+  {"id":"a","name":"Company A Limited"},
+  {"id":"b","name":"Company B Limited"},
+  {"id":"c","name":"Company C Limited"},
+  {"id":"d","name":"Company D Limited"},
+  {"id":"e","name":"Company E Limited"},
+  {"id":"f","name":"Company F Limited"},
+  {"id":"g","name":"Company G Limited"},
+  {"id":"h","name":"Company H Limited"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"b","pct":100},
+  {"parent":"a","child":"c","pct":51},
+  {"parent":"d","child":"c","pct":49},
+  {"parent":"b","child":"e","pct":100},
+  {"parent":"e","child":"f","pct":80},
+  {"parent":"a","child":"f","pct":20}
+ ],
+ "groups": [
+  {"id":"grp","label":"Ringfence","members":["b","e","f"]}
+ ]
+}

@@ -1,552 +1,643 @@
-// FR-1c — CSV / XLSX entity-register import (R18.1).
+// Entity register (CSV, tab-separated text, or spreadsheet rows) to the canonical model.
 //
-// A register is the artefact analysts actually have: one row per (entity, parent)
-// with the ownership percentage and whatever annotation columns the deal team
-// kept. This module turns that table into a canonical model matching
-// schemas/model.schema.json, and it is deliberately tolerant about *shape* while
-// being strict about *loss*: anything it cannot express is reported as a finding,
-// never dropped silently (the R18.4 principle applied to the flat form).
+// A register is what people already keep: a row per company, or per company and owner,
+// with a percentage and whatever else the deal team added. The reader is tolerant about
+// shape and strict about loss. Column names, order, delimiter, encoding, title rows and
+// spelling of names may vary; but anything it cannot use is reported, and a file that
+// would silently lose its ownership is refused.
 //
-// Tolerances
-//   - UTF-8 BOM, CRLF, quoted fields with embedded delimiters/newlines/quotes
-//   - `,` `;` or tab delimiters, sniffed from the header row
-//   - any column order; header aliases (see HEADERS)
-//   - blank rows and blank trailing columns anywhere in the file
-//   - junk rows before the header row (reported, not silently skipped)
-//   - several rows for one entity — that is how multiple parents are expressed
-//
-// Metadata that a flat table has nowhere to put (diagram title, theme pin,
-// footnote bodies, group ids) comes from `#` directive lines above the header,
-// or from `opts.diagram` / `opts.footnotes` / `opts.groups`. Directives win over
-// nothing; opts win over directives.
-//
-// Determinism: every emitted array is ordered by first appearance in the file,
-// never by hash-map iteration, so the same register always yields the same model
-// bytes and therefore the same modelHash (R11).
-
-import { readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { extname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Lines starting with # above the header may set what a table has nowhere to put, for
+// example "# title: Project Falcon". Output order follows the file, so the same register
+// always gives the same model.
 import YAML from 'yaml';
+import { deriveId } from './json.mjs';
 
-/* ------------------------------------------------------------------ *
- * Header aliases. Compared after lower-casing and collapsing every
- * non-alphanumeric run to a single space.
- * ------------------------------------------------------------------ */
-export const HEADERS = {
-  id: ['id', 'entity id', 'entityid', 'code', 'entity code', 'ref', 'reference', 'key', 'short id'],
-  name: ['entity', 'name', 'entity name', 'company', 'company name', 'legal name', 'legal entity',
-    'subsidiary', 'entity legal name', 'member'],
-  parent: ['parent', 'parent entity', 'parent id', 'parent name', 'immediate parent', 'held by',
-    'holder', 'shareholder', 'owner', 'owned by', 'direct parent'],
-  pct: ['%', 'pct', 'percent', 'percentage', 'ownership', 'ownership %', 'ownership pct',
-    'holding', 'holding %', 'stake', 'stake %', 'shareholding', 'shareholding %', 'interest',
-    'owned %', 'economic %', 'equity %'],
-  voting_pct: ['voting', 'voting %', 'voting pct', 'voting interest'],
-  jurisdiction: ['jurisdiction', 'juris', 'jur', 'country', 'country of incorporation',
-    'incorporation', 'place of incorporation', 'domicile', 'coi'],
-  tags: ['tags', 'tag', 'role', 'roles', 'classification', 'credit role'],
-  kind: ['kind', 'type', 'entity type'],
-  short: ['short', 'short name', 'display name', 'abbrev', 'abbreviation'],
-  group: ['group', 'groups', 'group box', 'grouping', 'containment'],
-  overlay: ['overlay', 'overlays', 'perimeter', 'perimeters'],
-  footnote: ['footnote', 'footnotes', 'note', 'notes', 'footnote text'],
-  external: ['external', 'third party', 'third party flag'],
-  wide: ['wide'],
-  other_holders: ['other holders', 'other shareholders', 'minority', 'balance', 'residual holders'],
-  style: ['style', 'line style', 'edge style', 'holding style'],
-  label: ['label', 'pct label', 'edge label'],
-  group_id: ['group id', 'group ref', 'group key'],
-};
+/* --------------------------------------------------------------- decoding -- */
 
-const KIND_ENUM = ['entity', 'jv', 'person', 'management', 'sponsor', 'branch', 'trust'];
-// Role vocabulary the theme service understands (DL-15). Only an exact
-// case-insensitive match is re-cased; anything else passes through verbatim.
-const ROLE_CANON = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management',
-  'JV Partner', 'Obligor', 'Target'];
-const DIAGRAM_KEYS = ['title', 'subtitle', 'as_at', 'theme', 'source', 'label_policy', 'dual_pct', 'comb_max'];
-const TARGET_KEYS = ['template', 'layout', 'region', 'slide'];
-const EMPTY = new Set(['', '-', '–', '—', 'n/a', 'na', 'none', 'null', 'nil', '#n/a']);
-
-const norm = (s) => String(s ?? '').replace(/\uFEFF/g, '').trim();
-const headerKey = (s) => norm(s).toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
-const blank = (v) => EMPTY.has(norm(v).toLowerCase());
-const cell = (v) => (blank(v) ? '' : norm(v));
-/** Multi-value cell: `;` and `|` always separate; `,` separates tag lists only. */
-const splitOn = (v, re) => String(v).split(re).map((s) => s.trim()).filter(Boolean);
-const splitRefs = (v) => splitOn(v, /[;|]/);
-const splitTags = (v) => splitOn(v, /[;|,]/);
-
-export function slug(s) {
-  const out = String(s).normalize('NFKD').replace(/[\u0300-\u036F]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  return out || 'x';
+/** Text from the bytes of a file: UTF-8, UTF-16 with or without a mark, or the Windows
+ * encoding Excel still writes when asked for plain CSV. */
+export function decodeText(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const as = (encoding) => new TextDecoder(encoding).decode(b);
+  if (b[0] === 0xff && b[1] === 0xfe) return as('utf-16le');
+  if (b[0] === 0xfe && b[1] === 0xff) return as('utf-16be');
+  const head = b.subarray(0, 400);
+  let even = 0, odd = 0;
+  head.forEach((x, i) => { if (x === 0) { if (i % 2) odd++; else even++; } });
+  if (odd > head.length / 5 && !even) return as('utf-16le');
+  if (even > head.length / 5 && !odd) return as('utf-16be');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return as('windows-1252'); }
 }
 
-/* ------------------------------------------------------------------ *
- * Delimited-text reader (RFC 4180 + the tolerances above)
- * ------------------------------------------------------------------ */
-export function sniffDelimiter(text) {
-  for (const raw of text.split(/\r?\n/)) {
-    const line = norm(raw);
-    if (!line || line.startsWith('#')) continue;
-    const counts = [[',', 0], [';', 0], ['\t', 0]];
-    let q = false;
-    for (const ch of line) {
-      if (ch === '"') q = !q;
-      else if (!q) for (const c of counts) if (ch === c[0]) c[1]++;
-    }
-    counts.sort((a, b) => b[1] - a[1]);
-    return counts[0][1] > 0 ? counts[0][0] : ',';
-  }
-  return ',';
-}
-
-/** Parse delimited text into rows of strings. Quoted fields may span lines. */
-export function parseDelimited(text, delimiter) {
-  const src = String(text).replace(/^\uFEFF/, '');
-  const d = delimiter || sniffDelimiter(src);
+/** Delimited text to rows of strings. Quoted fields may span lines. A quote mark that is
+ * not a pair around a whole field is ordinary text, so one stray mark cannot swallow the
+ * rows that follow it. */
+export function parseDelimited(text, d) {
   const rows = [];
-  let row = [];
-  let field = '';
-  let quoted = false;
-  let i = 0;
-  const push = () => { row.push(field); field = ''; };
-  const endRow = () => { push(); rows.push(row); row = []; };
-  while (i < src.length) {
-    const ch = src[i];
-    if (quoted) {
-      if (ch === '"') {
-        if (src[i + 1] === '"') { field += '"'; i += 2; continue; }
-        quoted = false; i++; continue;
-      }
-      field += ch; i++; continue;
+  let row = [], field = '', unclosed = 0;
+  const ends = (ch) => ch === undefined || ch === d || ch === '\n' || ch === '\r';
+  /** The quoted field starting at `i` as { value, next }, or null. */
+  const quoted = (i) => {
+    let value = '';
+    for (let from = i + 1; ;) {
+      const at = text.indexOf('"', from);
+      if (at < 0) { unclosed++; return null; }
+      value += text.slice(from, at);
+      if (text[at + 1] !== '"') return ends(text[at + 1]) ? { value, next: at + 1 } : null;
+      value += '"';
+      from = at + 2;
     }
-    if (ch === '"' && field === '') { quoted = true; i++; continue; }
-    if (ch === d) { push(); i++; continue; }
-    if (ch === '\r') { i += src[i + 1] === '\n' ? 2 : 1; endRow(); continue; }
-    if (ch === '\n') { i++; endRow(); continue; }
-    field += ch; i++;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === d) { row.push(field); field = ''; } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      rows.push([...row, field]);
+      row = [];
+      field = '';
+    } else {
+      const q = ch === '"' && field === '' && unclosed < 20 ? quoted(i) : null;
+      if (q) { field = q.value; i = q.next - 1; } else field += ch;
+    }
   }
-  if (field !== '' || row.length) endRow();
+  if (field !== '' || row.length) rows.push([...row, field]);
   return rows;
 }
 
-/* ------------------------------------------------------------------ *
- * Directives (`# key: value` above the header)
- * ------------------------------------------------------------------ */
-const DIRECTIVE_RE = /^([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?|(?:footnote|group|overlay)\s+[^:]+?)\s*:\s*(.*)$/i;
+/* ---------------------------------------------------------------- columns -- */
 
-// A `#` in the first cell makes the whole row a comment. A spreadsheet will have
-// split a prose comment (or a directive value) on every comma it contains, so the
-// row is rejoined with the delimiter it was split on before it is read.
-function isCommentRow(row) {
-  return !!row.length && norm(row[0]).startsWith('#');
-}
-function commentBody(row, delimiter) {
-  const cells = row.slice();
-  while (cells.length && norm(cells[cells.length - 1]) === '') cells.pop();
-  return cells.join(delimiter || ',').trim().replace(/^#+\s*/, '');
+const fold = (s) => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const norm = (s) => String(s ?? '').replace(/[\uFEFF\u200b]/g, '').replace(/\u00a0/g, ' ').trim();
+/** "Ownership (%)", "% Ownership" and "Percentage ownership" all become "ownership %". */
+const headerKey = (s) => {
+  const words = fold(norm(s)).replace(/\bper ?cent(age)?\b|\bpct\b|%/g, ' % ').replace(/#/g, ' no ').replace(/[^a-z0-9%]+/g, ' ').trim().split(' ');
+  return [...words.filter((w) => w !== '%'), ...(words.includes('%') ? ['%'] : [])].join(' ');
+};
+
+/** Names people use for each field, after headerKey. An exact match beats a rule below. */
+const ALIASES = {
+  parent_id: ['parent id', 'parent code', 'parent ref', 'owner id', 'parent entity id'],
+  parent: ['parent', 'parent company', 'parent entity', 'parent name', 'immediate parent', 'direct parent', 'held by', 'holder',
+    'shareholder', 'owner', 'owned by', 'investor', 'holding company', 'member of', 'partner'],
+  child: ['investee', 'investee company', 'subsidiary', 'subsidiary name', 'subsidiary company', 'child', 'child entity', 'child company',
+    'owned entity', 'owned company', 'held entity', 'held company', 'portfolio company', 'undertaking'],
+  name: ['entity', 'name', 'entity name', 'company', 'company name', 'legal name', 'legal entity', 'legal entity name', 'entity legal name', 'full name', 'member', 'vehicle'],
+  id: ['id', 'entity id', 'entityid', 'company id', 'code', 'entity code', 'company code', 'ref', 'reference', 'key', 'short id'],
+  number: ['no', 'number', 'row', 'line', 'company number', 'company no', 'registration number', 'registration no', 'registered number', 'reg no', 'crn', 'lei'],
+  voting_pct: ['voting', 'voting %', 'votes %', 'voting rights', 'voting rights %', 'voting interest', 'voting interest %'],
+  pct: ['%', 'ownership', 'holding', 'stake', 'shareholding', 'interest', 'equity', 'share', 'equity interest', 'ownership interest'],
+  jurisdiction: ['jurisdiction', 'juris', 'jur', 'country', 'country of incorporation', 'incorporation', 'place of incorporation', 'domicile', 'coi', 'location'],
+  tags: ['tags', 'tag', 'role', 'roles', 'classification', 'credit role'],
+  kind: ['kind', 'type', 'entity type', 'company type', 'legal form', 'category'],
+  status: ['status', 'entity status', 'company status'],
+  guarantor: ['guarantor', 'guarantor y n', 'guarantor yes no', 'is guarantor'],
+  borrower: ['borrower', 'borrower y n', 'borrower yes no', 'is borrower'],
+  issuer: ['issuer', 'issuer y n', 'issuer yes no', 'is issuer'],
+  short: ['short', 'short name', 'display name', 'abbrev', 'abbreviation', 'abbreviated name'],
+  group: ['group', 'groups', 'group box', 'grouping', 'containment'],
+  group_id: ['group id', 'group ref', 'group key'],
+  overlay: ['overlay', 'overlays', 'perimeter', 'perimeters', 'guarantor group'],
+  footnote: ['footnote', 'footnotes', 'note', 'notes', 'footnote text'],
+  external: ['external', 'external y n', 'third party', 'third party flag', 'third party y n'],
+  wide: ['wide'],
+  other_holders: ['other holders', 'other shareholders', 'minority', 'balance', 'residual holders'],
+  style: ['style', 'line style', 'edge style', 'holding style'],
+  label: ['label', '% label', 'edge label'],
+};
+const EXACT = new Map(Object.entries(ALIASES).flatMap(([field, names]) => names.map((n) => [n, field])));
+
+// For headers in nobody's list. Checked in order; null means "recognised as something this
+// chart does not use", so that "Date of incorporation" is not read as a country.
+const PARENTISH = /\b(parent|owner|shareholder|holder|investor)s?\b|\b(held|owned) by\b/;
+const RULES = [
+  [/\b(ultimate|effective|indirect|look through|tax|vat|rate|margin|ebitda|assets|revenue|turnover|coverage|growth)\b/, null],
+  [/\bvot(es?|ing)\b/, 'voting_pct'],
+  [/%/, 'pct'],
+  [/\b(date|address|currency|directors?|secretary|description|comments?|email|auditor|year|level|tier|shares|capital|value|amount)\b/, null],
+  [/\b(ownership|shareholding|stake|interest)\b/, 'pct'],
+  [(k) => PARENTISH.test(k) && /\b(id|code|no|number|ref|reference)\b/.test(k), 'parent_id'],
+  [(k) => PARENTISH.test(k) && /\b(type|country|jurisdiction|domicile|other|minority|status|role)\b/.test(k), null],
+  [PARENTISH, 'parent'],
+  [/\b(jurisdiction|domicile[d]?|country|incorporated in|registered in|place of (incorporation|registration|formation))\b/, 'jurisdiction'],
+  [/\bguarantors?\b/, 'guarantor'], [/\bborrowers?\b/, 'borrower'],
+  [/\b(type|form)\b/, 'kind'], [/\bstatus\b/, 'status'], [/\broles?\b/, 'tags'],
+  [/\b(no|number|lei)\b/, 'number'], [/\b(id|code|ref|reference)\b/, 'id'],
+  [/\b(investee|subsidiary)\b/, 'child'],
+  [/\bgroup\b/, null],
+  [/\b(entity|company|name|vehicle|spv)\b/, 'name'],
+];
+
+function fieldOf(header) {
+  const key = headerKey(header);
+  if (!key || key.length > 60) return {};
+  if (EXACT.has(key)) return { field: EXACT.get(key), exact: true };
+  if (/\d/.test(key)) return {};
+  const hit = RULES.find(([test]) => (typeof test === 'function' ? test(key) : test.test(key)));
+  return { field: hit?.[1] ?? undefined };
 }
 
-/* ------------------------------------------------------------------ *
- * Core: rows -> canonical model
- * ------------------------------------------------------------------ */
+/** What each column of a would-be header row holds. */
+function mapHeader(row) {
+  const columns = row.map((raw, c) => ({ c, title: norm(raw), ...fieldOf(raw) })).filter((x) => x.title);
+  const at = {}, repeated = [];
+  for (const exact of [true, false]) {
+    for (const x of columns) {
+      if (!x.field || !!x.exact !== exact) continue;
+      if (at[x.field] === undefined) at[x.field] = x; else repeated.push(x);
+    }
+  }
+  // "Company | Investee | %": the plain company column is then the owner.
+  if (at.child) {
+    if (!at.name) { at.name = at.child; delete at.child; }
+    else if (!at.parent && !at.parent_id) { at.parent = at.name; at.name = at.child; delete at.child; }
+    else { repeated.push(at.child); delete at.child; }
+  }
+  const names = !!(at.name || at.id);
+  return { at, repeated, unused: columns.filter((x) => !x.field), columns, score: Object.keys(at).length + (names ? 0.5 : 0), names };
+}
+
+const isBlankRow = (row) => row.every((c) => norm(c) === '');
+const EXCEL_ERROR = /^#(n\/a|ref!|value!|name\?|div\/0!|null!|num!)/i;
+/** "# title: …" is a comment; "#1", "#N/A" or a column headed "#" is not. */
+const isComment = (row) => { const s = norm(row[0]); return /^#+(\s|[a-z]|$)/i.test(s) && !EXCEL_ERROR.test(s) && (s !== '#' || row.slice(1).every((c) => norm(c) === '')); };
+
+/** The header is the row that reads most like one, near the top; title rows may precede it. */
+function findHeader(rows) {
+  let best = null, looked = 0;
+  for (let r = 0; r < rows.length && looked < 40; r++) {
+    if (isBlankRow(rows[r]) || isComment(rows[r])) continue;
+    looked++;
+    const m = mapHeader(rows[r]);
+    if (m.score >= 1 && (!best || m.score > best.score)) best = { ...m, r };
+  }
+  return best;
+}
+
+/** The delimiter that yields the most convincing header. */
+function sniffDelimiter(text) {
+  const head = text.slice(0, 40_000);
+  let best = [',', -1];
+  for (const d of ['\t', ';', ',', '|']) {
+    if (!head.includes(d)) continue;
+    const rows = parseDelimited(head, d);
+    const score = (findHeader(rows)?.score ?? 0) + Math.min(0.4, Math.max(0, ...rows.slice(0, 40).map((r) => r.length)) / 100);
+    if (score > best[1]) best = [d, score];
+  }
+  return best[0];
+}
+
+/* ----------------------------------------------------------------- values -- */
+
+const EMPTY = new Set(['', '-', '–', '—', '.', '?', 'n/a', 'n.a.', 'n.a', 'na', 'none', 'null', 'nil', 'not applicable', '(blank)', 'blank',
+  'ultimate parent', 'top company', 'top of group', 'no parent']);
+const cell = (v) => { const s = norm(v); return EMPTY.has(s.toLowerCase()) || EXCEL_ERROR.test(s) ? '' : s; };
+const yes = (v) => /^(true|yes|y|1|x|on|✓|✔)$/i.test(v);
+const no = (v) => /^(false|no|n|0|off|✗|✘)$/i.test(v);
+
+/** Company names that differ only in case, spacing or typographic marks are one name. */
+const nameKey = (s) => norm(s).normalize('NFKC').toLowerCase().replace(/[‘’`]/g, "'").replace(/[‐-―]/g, '-').replace(/\s+/g, ' ').replace(/[.,\s]+$/, '');
+/** Looser: ignores punctuation, accents and spelled-out legal forms. A match is reported. */
+const looseKey = (s) => fold(s).replace(/&/g, 'and').replace(/\blimited\b/g, 'ltd').replace(/\bincorporated\b/g, 'inc')
+  .replace(/\bcorporation\b/g, 'corp').replace(/\bcompany\b/g, 'co').replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Number written with either decimal mark. */
+function readNumber(text) {
+  let s = text.replace(/\s/g, '');
+  const comma = s.lastIndexOf(','), dot = s.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (comma >= 0) s = s.indexOf(',') === comma ? s.replace(',', '.') : s.replace(/,/g, '');
+  else if (dot >= 0 && s.indexOf('.') !== dot) s = s.replace(/\./g, '');
+  return Number(s);
+}
+
+const LIMIT = String.raw`>=|<=|>|<|≥|≤|at least|more than|over|up to|less than|under|min\.?|max\.?`;
+const ABOUT = String.raw`~|≈|c\.?|ca\.?|circa|approx\.?|approximately|about|around`;
+const PCT_RE = new RegExp(String.raw`^(?:(${LIMIT})|(${ABOUT}))?\s*(\d[\d.,\s]*|[.,]\d+)\s*(%|percent|per cent|pct)?\s*(\+)?\s*(?:\([^)]*\))?$`, 'i');
+
+/** One percentage cell: { num, signed, fuzzy: 'limit' | 'about', text } or { text } when it is words. */
+function readPct(raw) {
+  const m = PCT_RE.exec(raw);
+  const num = m ? readNumber(m[3]) : NaN;
+  if (!Number.isFinite(num)) return { text: raw };
+  return { num, digits: m[3].trim(), signed: !!m[4], fuzzy: m[1] || m[5] ? 'limit' : m[2] ? 'about' : undefined,
+    text: raw.replace(/\s*\([^)]*\)$/, '').replace(/(\d)(\+?)$/, '$1%$2') };
+}
+
+const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
+const ROLE_OF = new Map([...ROLES.map((r) => [looseKey(r), r]), ['mgmt', 'Management'], ['jointventurepartner', 'JV Partner'], ['coborrower', 'Borrower']]);
+const KIND_OF = [[/\bjv\b|joint venture/i, 'jv'], [/\b(individual|natural person|person)\b/i, 'person'], [/^management( team)?$/i, 'management'],
+  [/^sponsor$/i, 'sponsor'], [/\bbranch\b/i, 'branch'], [/\btrust\b(?! (co|ltd|limited))/i, 'trust'], [/^entity$/i, 'entity']];
+
+const quote = (s) => `"${String(s).length > 60 ? `${String(s).slice(0, 60)}…` : s}"`;
+const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
+const round = (n) => Math.round(n * 1000) / 1000;
+
+/** Whether two names are a slip of one or two letters apart. Different numbers never are. */
+function closeTo(a, b) {
+  const most = Math.min(a.length, b.length) < 12 ? 1 : 2;
+  if (Math.abs(a.length - b.length) > most || Math.min(a.length, b.length) < 6 || a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (Math.min(...cur) > most) return false;
+    prev = cur;
+  }
+  return prev[b.length] <= most;
+}
+
+/* ------------------------------------------------------------- directives -- */
+
+const DIRECTIVE_RE = /^([a-z_][a-z0-9_]*(?:\.[a-z_]+)?|(?:footnote|group|overlay)\s+[^:]+?)\s*:\s*(.*)$/i;
+const DIAGRAM_KEYS = ['title', 'subtitle', 'as_at', 'theme', 'source', 'label_policy', 'dual_pct', 'comb_max'];
+const TARGET_KEYS = ['template', 'layout', 'region', 'slide'];
+
+function readDirectives(rows, delimiter, add) {
+  const out = { diagram: {}, footnotes: new Map(), groups: [], overlays: [] };
+  const target = {};
+  for (const row of rows) {
+    if (!isComment(row)) continue;
+    // The line was split on commas it may contain, so put it back together first.
+    const body = row.join(delimiter).replace(/[\s,;\t]+$/, '').trim().replace(/^#+\s*/, '');
+    const m = DIRECTIVE_RE.exec(body);
+    if (!m) continue;
+    const key = m[1].trim(), lower = key.toLowerCase(), value = m[2].trim();
+    const [, what, id] = /^(footnote|group|overlay)\s+(.+)$/i.exec(key) || [];
+    if (DIAGRAM_KEYS.includes(lower)) {
+      if (value) out.diagram[lower] = lower === 'dual_pct' ? yes(value) : lower === 'comb_max' ? Number(value) : value;
+    } else if (lower.startsWith('target.') && TARGET_KEYS.includes(lower.slice(7))) {
+      if (value) target[lower.slice(7)] = lower === 'target.slide' ? Number(value) : value;
+    } else if (what?.toLowerCase() === 'footnote') {
+      if (/^[1-9]\d*$/.test(id)) out.footnotes.set(Number(id), value);
+      else add('register-bad-directive', 'warn', key, `The line "# ${key}: …" was ignored: a footnote needs a number, as in "# footnote 1: …".`);
+    } else if (what?.toLowerCase() === 'group') out.groups.push({ id, label: value || id });
+    else if (what) {
+      const [label, style] = value.split('|').map((s) => s.trim());
+      out.overlays.push({ id, label: label || id, style: style || undefined });
+    } else add('register-unknown-directive', 'warn', key, `The line "# ${key}: …" is not a setting that is recognised and was ignored.`);
+  }
+  if (Object.keys(target).length) out.diagram.target = Object.fromEntries(TARGET_KEYS.filter((k) => k in target).map((k) => [k, target[k]]));
+  return out;
+}
+
+/* ----------------------------------------------------------- rows to model -- */
+
+const MAX_ROWS = 10_000;
+
+/** Returns { model, findings }; model is null when the table cannot be read at all. */
 export function importRows(rows, opts = {}) {
   const findings = [];
   const add = (code, severity, subject, message) => findings.push({ code, severity, subject, message });
+  const stop = (code, message) => { add(code, 'error', '(file)', message); return { model: null, findings }; };
 
-  const diagram = {};
-  const footnoteDecl = new Map();   // id -> text
-  const groupDecl = [];            // { id, label }
-  const overlayDecl = [];          // { id, label, style }
+  /* header */
+  if (!rows.some((r) => !isBlankRow(r))) return stop('register-empty', 'The file is empty.');
+  if (rows.length > MAX_ROWS) return stop('register-too-long', `The file has ${rows.length.toLocaleString('en')} rows; the limit is ${MAX_ROWS.toLocaleString('en')}. Keep only the companies you want on the chart.`);
+  const header = findHeader(rows);
+  const wanted = 'The register needs a column naming each company, a column naming its owner (for example "Parent"), and usually a "%" column.';
+  if (!header || !header.names) {
+    const first = rows.find((r) => !isBlankRow(r) && !isComment(r)) ?? [];
+    const seen = (header?.columns ?? first.map((c) => ({ title: norm(c) }))).map((x) => x.title).filter(Boolean);
+    return stop('register-no-header', `No column with company names was found${seen.length ? ` (the columns are ${some(seen.map(quote))})` : ''}. ${wanted}`);
+  }
+  const { at } = header;
+  const directives = readDirectives(rows.slice(0, header.r), opts.delimiter ?? ',', add);
+  const above = rows.slice(0, header.r).filter((r) => !isBlankRow(r) && !isComment(r));
+  if (above.length) {
+    add('register-preamble-row', 'warn', '(file)', `${above.length === 1 ? 'A line' : `${above.length} lines`} above the column headings ${above.length === 1 ? 'was' : 'were'} skipped: ${some(above.map((r) => quote(r.map(norm).filter(Boolean).join(' '))), 3)}.`);
+  }
+  if (!at.parent && !at.parent_id) {
+    return stop('register-no-parent-column', `No column says who owns each company, so there is nothing to draw. The columns are ${some(header.columns.map((x) => quote(x.title)), 10)}. Rename the one that names the owner to "Parent", or add it.`);
+  }
+  const unused = [...header.unused, ...header.repeated].sort((a, b) => a.c - b.c);
+  if (unused.length) {
+    add('register-unknown-column', 'warn', unused[0].title, `${unused.length === 1 ? 'The column' : 'The columns'} ${some(unused.map((x) => quote(x.title)), 12)} ${unused.length === 1 ? 'was' : 'were'} not used.`);
+  }
 
-  /* -- directives ------------------------------------------------------ */
-  let headerAt = -1;
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r];
-    if (row.every((c) => norm(c) === '')) continue;
-    if (isCommentRow(row)) {
-      const body = commentBody(row, opts.delimiter);
-      const m = DIRECTIVE_RE.exec(body);
-      if (!m) continue;                                   // prose comment
-      const key = m[1].trim();
-      const value = m[2].trim();
-      const lower = key.toLowerCase();
-      if (DIAGRAM_KEYS.includes(lower)) {
-        diagram[lower] = lower === 'dual_pct' ? /^(true|yes|1|on)$/i.test(value)
-          : lower === 'comb_max' ? Number(value) : value;
-      } else if (lower.startsWith('target.') && TARGET_KEYS.includes(lower.slice(7))) {
-        diagram.target = diagram.target || {};
-        const k = lower.slice(7);
-        diagram.target[k] = k === 'slide' ? Number(value) : value;
-      } else if (/^footnote\s+/i.test(key)) {
-        const id = Number(key.replace(/^footnote\s+/i, '').trim());
-        if (!Number.isInteger(id) || id < 1) add('register-bad-directive', 'error', key, `footnote directive "${key}" does not name a positive integer id`);
-        else footnoteDecl.set(id, value);
-      } else if (/^group\s+/i.test(key)) {
-        const id = key.replace(/^group\s+/i, '').trim();
-        groupDecl.push({ id, label: value || id });
-      } else if (/^overlay\s+/i.test(key)) {
-        const id = key.replace(/^overlay\s+/i, '').trim();
-        const [label, style] = value.split('|').map((s) => s.trim());
-        overlayDecl.push({ id, label: label || id, style: style || undefined });
+  const get = (row, field) => (at[field] ? cell(row[at[field].c]) : '');
+
+  /* records: one per usable row, with merged-cell gaps filled from the row above */
+  const records = [];
+  let above1 = null;
+  for (let r = header.r + 1; r < rows.length; r++) {
+    const row = rows[r], n = r + 1;
+    if (isBlankRow(row) || isComment(row)) continue;
+    let name = get(row, 'name'), id = get(row, 'id');
+    const owner = get(row, 'parent') || get(row, 'parent_id');
+    if (!name && !id) {
+      if (owner && above1) {
+        ({ name, id } = above1);
+        add('register-filled-down', 'warn', `row ${n}`, `Row ${n} has an owner (${owner}) but no company, so it was read as another owner of ${name || id}, from the row above.`);
       } else {
-        add('register-unknown-directive', 'warn', key, `directive "${key}" is not recognised and was not applied`);
+        add('register-row-without-entity', 'warn', `row ${n}`, `Row ${n} has no company name and was skipped.`);
+        continue;
       }
+    }
+    if (!owner && /^(grand |sub ?)?total\b/i.test(name)) {
+      add('register-total-row', 'warn', `row ${n}`, `Row ${n} (${quote(name)}) looks like a total and was skipped.`);
       continue;
     }
-    // first non-comment, non-blank row that looks like a header wins
-    const keys = row.map(headerKey);
-    if (keys.some((k) => HEADERS.name.includes(k)) || keys.some((k) => HEADERS.id.includes(k))) { headerAt = r; break; }
-    add('register-preamble-row', 'warn', `row ${r + 1}`,
-      `row ${r + 1} sits above the header row and was not imported: ${row.filter(Boolean).slice(0, 4).join(' | ')}`);
+    above1 = { name, id };
+    records.push({ row, n, name, id });
   }
-  if (headerAt < 0) {
-    add('register-no-header', 'error', '(file)', 'no header row found: expected a column named entity/name (or id)');
-    return { ok: false, model: null, findings, stats: { rows: 0, entities: 0, holdings: 0 } };
-  }
+  if (!records.length) return stop('register-empty', 'There are column headings but no companies below them.');
 
-  /* -- header mapping -------------------------------------------------- */
-  const colOf = {};             // field -> column index
-  const unknown = [];
-  rows[headerAt].forEach((raw, c) => {
-    const k = headerKey(raw);
-    if (!k) return;
-    const field = Object.keys(HEADERS).find((f) => HEADERS[f].includes(k));
-    if (!field) { unknown.push({ c, raw: norm(raw) }); return; }
-    if (colOf[field] === undefined) colOf[field] = c;
-    else add('register-duplicate-column', 'warn', norm(raw), `column "${norm(raw)}" repeats the "${field}" field; the leftmost is used`);
-  });
-  for (const u of unknown) {
-    add('register-unknown-column', 'warn', u.raw,
-      `column "${u.raw}" is not a recognised register field and was not imported`);
-  }
-  if (colOf.name === undefined && colOf.id === undefined) {
-    add('register-no-header', 'error', '(file)', 'header row has neither an entity-name nor an id column');
-    return { ok: false, model: null, findings, stats: { rows: 0, entities: 0, holdings: 0 } };
-  }
-
-  const get = (row, field) => (colOf[field] === undefined ? '' : cell(row[colOf[field]]));
-  const rawGet = (row, field) => (colOf[field] === undefined ? '' : norm(row[colOf[field]]));
-
-  /* -- pass 1: entities in first-appearance order ----------------------- */
-  const order = [];                     // entity ids in first-appearance order
-  const ents = new Map();               // id -> entity object under construction
-  const byName = new Map();             // lower name -> id
-  const dataRows = [];                  // { row, n (1-based file row), id }
-  const bool = (v) => /^(true|yes|y|1|x|on)$/i.test(v);
-
-  const setAttr = (e, key, value, subject, rowNo) => {
-    if (value === '' || value === undefined) return;
+  /* identity */
+  const ents = new Map();       // model id -> entity, in order of first appearance
+  const byRawId = new Map(), byName = new Map(), byLoose = new Map(), byNumber = new Map();
+  const taken = new Set(records.map((x) => x.id).filter((x) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(x)));
+  const note = (map, key, id) => { if (key && !map.get(key)?.includes(id)) map.set(key, [...(map.get(key) ?? []), id]); };
+  const learnName = (name, id) => { if (name) { note(byName, nameKey(name), id); note(byLoose, looseKey(name), id); } };
+  const freshId = (wantedId) => {
+    let id = wantedId;
+    for (let k = 2; taken.has(id) || ents.has(id); k++) id = `${wantedId}-${k}`;
+    return id;
+  };
+  const create = (id, name) => { ents.set(id, { id, name }); learnName(name, id); return id; };
+  const sameName = (name, n, what) => {
+    const exact = byName.get(nameKey(name));
+    if (exact) {
+      if (exact.length > 1) add('register-ambiguous-name', 'warn', exact[0], `Row ${n}: ${exact.length} companies are called ${quote(name)}. The first was used as the ${what}; put its id in the owner column to be exact.`);
+      return exact[0];
+    }
+    const near = byLoose.get(looseKey(name));
+    if (!near || near.length > 1) return null;
+    add('register-name-matched', 'warn', near[0], `Row ${n}: ${quote(name)} was taken to be ${quote(ents.get(near[0]).name)}.`);
+    learnName(name, near[0]);
+    return near[0];
+  };
+  const set = (e, key, value, n, what = key) => {
+    if (value === '' || value === undefined || value?.length === 0) return;
     if (e[key] === undefined) { e[key] = value; return; }
-    const same = Array.isArray(value) ? JSON.stringify(e[key]) === JSON.stringify(value) : e[key] === value;
-    if (!same) {
-      add('register-conflicting-attribute', 'warn', subject,
-        `row ${rowNo} gives ${key}="${Array.isArray(value) ? value.join(', ') : value}" for "${subject}" `
-        + `but an earlier row gave "${Array.isArray(e[key]) ? e[key].join(', ') : e[key]}"; the first value is kept`);
+    if (String(e[key]) !== String(value)) {
+      add('register-conflicting-attribute', 'warn', e.id, `Row ${n} gives ${e.name} the ${what} ${quote([value].flat().join(', '))}, but an earlier row says ${quote([e[key]].flat().join(', '))}. The earlier one was kept.`);
     }
   };
 
-  for (let r = headerAt + 1; r < rows.length; r++) {
-    const row = rows[r];
-    const rowNo = r + 1;
-    if (!row.length || row.every((c) => norm(c) === '')) continue;   // blank row
-    if (isCommentRow(row)) continue;                                  // comment below the header
-    const name = get(row, 'name');
-    const idCell = get(row, 'id');
-    if (!name && !idCell) {
-      add('register-row-without-entity', 'warn', `row ${rowNo}`, `row ${rowNo} names no entity and was not imported`);
-      continue;
+  const leftOut = new Map(); // column title -> values that change nothing on the chart
+  /** Role, type and status columns overlap in practice, so each is read for all three. */
+  const classify = (field, value, out) => {
+    for (const part of value.split(/[;|,\n]/).map((s) => s.trim()).filter(Boolean)) {
+      const role = ROLE_OF.get(looseKey(part));
+      if (role && !(field === 'kind' && /^(Management|Sponsor)$/.test(role))) { out.tags.push(role); continue; }
+      if (/^(external|third[ -]party)$/i.test(part)) { out.external = true; continue; }
+      const kind = KIND_OF.find(([re]) => re.test(part))?.[1];
+      if (kind) { out.kind = kind; continue; }
+      const title = at[field].title;
+      leftOut.set(title, (leftOut.get(title) ?? new Set()).add(part));
     }
-    let id = idCell || slug(name);
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) {
-      const fixed = slug(id);
-      add('register-id-normalised', 'warn', id, `id "${id}" is not a legal model id and was normalised to "${fixed}"`);
-      id = fixed;
-    }
-    let e = ents.get(id);
-    if (!e) {
-      e = { id, name: name || id };
-      ents.set(id, e);
-      order.push(id);
-      if (name) byName.set(name.toLowerCase(), id);
-    } else if (name) {
-      setAttr(e, 'name', name, id, rowNo);
-      byName.set(name.toLowerCase(), id);
-    }
+  };
 
-    setAttr(e, 'short', get(row, 'short'), id, rowNo);
-    setAttr(e, 'jurisdiction', get(row, 'jurisdiction'), id, rowNo);
-    setAttr(e, 'other_holders', get(row, 'other_holders'), id, rowNo);
-    const tags = get(row, 'tags');
-    if (tags) {
-      const list = splitTags(tags).map((t) => ROLE_CANON.find((r2) => r2.toLowerCase() === t.toLowerCase()) || t);
-      setAttr(e, 'tags', list, id, rowNo);
-    }
-    const kind = get(row, 'kind').toLowerCase();
-    if (kind) {
-      if (!KIND_ENUM.includes(kind)) add('register-bad-kind', 'error', id, `row ${rowNo}: kind "${kind}" is not one of ${KIND_ENUM.join(', ')}`);
-      else if (kind !== 'entity') setAttr(e, 'kind', kind, id, rowNo);
-    }
-    if (get(row, 'external')) { if (bool(get(row, 'external'))) e.external = true; }
-    if (get(row, 'wide')) { if (bool(get(row, 'wide'))) e.wide = true; }
+  for (const rec of records) {
+    const { row, n, name } = rec;
+    let id = rec.id ? byRawId.get(rec.id.toLowerCase()) : sameName(name, n, 'company');
+    if (!id) {
+      const legal = taken.has(rec.id) && !ents.has(rec.id) ? rec.id : freshId(rec.id && /[a-z0-9]/i.test(rec.id) ? deriveId(rec.id) : deriveId(name || rec.id));
+      id = create(legal, name || rec.id);
+      if (rec.id) byRawId.set(rec.id.toLowerCase(), id);
+    } else if (rec.id && name) { set(ents.get(id), 'name', name, n); learnName(name, id); }
+    rec.eid = id;
+    note(byNumber, get(row, 'number').toLowerCase(), id);
 
-    dataRows.push({ row, rowNo, id });
+    const e = ents.get(id);
+    set(e, 'short', get(row, 'short'), n, 'short name');
+    set(e, 'jurisdiction', get(row, 'jurisdiction'), n);
+    set(e, 'other_holders', get(row, 'other_holders'), n, 'other holders');
+    const found = { tags: [] };
+    for (const field of ['tags', 'kind', 'status']) if (get(row, field)) classify(field, get(row, field), found);
+    for (const [field, is, isNot] of [['borrower', 'Borrower'], ['issuer', 'Issuer'], ['guarantor', 'Guarantor', 'Non-Guarantor']]) {
+      const v = get(row, field);
+      if (yes(v)) found.tags.push(is); else if (no(v)) { if (isNot) found.tags.push(isNot); } else if (v) classify(field, v, found);
+    }
+    set(e, 'tags', [...new Set(found.tags)], n, 'role');
+    if (found.kind && found.kind !== 'entity') set(e, 'kind', found.kind, n, 'type');
+    if (found.external || yes(get(row, 'external'))) e.external = true;
+    if (yes(get(row, 'wide'))) e.wide = true;
+  }
+  for (const [title, values] of leftOut) {
+    add('register-value-not-used', 'warn', title, `Some values in ${quote(title)} make no difference to the chart and were left out: ${some([...values].map(quote))}. The roles it can show are ${list(ROLES)}.`);
   }
 
-  /* -- pass 2: holdings, groups, overlays, footnotes -------------------- */
-  const holdings = [];
-  const groupMembers = new Map();       // group id -> ordered member ids
-  const groupLabels = new Map();        // group id -> label
-  const overlayMembers = new Map();
-  const overlayMeta = new Map();
-  const footnoteText = new Map();       // id -> text (declared first, then interned)
-  const footnoteId = new Map();         // text -> id
-  for (const [id, text] of [...footnoteDecl.entries()].sort((a, b) => a[0] - b[0])) {
-    footnoteText.set(id, text);
-    if (!footnoteId.has(text)) footnoteId.set(text, id);
-  }
-  let nextFootnote = Math.max(0, ...footnoteText.keys()) + 1;
-
-  for (const d of groupDecl) groupLabels.set(d.id, d.label);
-  for (const d of overlayDecl) overlayMeta.set(d.id, d);
-
-  const resolveRef = (raw) => {
-    const v = cell(raw);
-    if (!v) return null;
-    if (ents.has(v)) return v;
-    const byN = byName.get(v.toLowerCase());
-    if (byN) return byN;
-    const s = slug(v);
-    if (ents.has(s)) return s;
+  /* percentages: what the numbers mean is decided for the whole column at once */
+  const OWNER_SPLIT = /\s*[;|\n]\s*/;
+  const splitPct = (text, count) => {
+    if (count < 2) return [text];
+    for (const re of [OWNER_SPLIT, /\s*\/\s*/, /\s*,\s*/, /\s+/]) {
+      const parts = text.split(re).filter(Boolean);
+      if (parts.length === count) return parts;
+    }
     return null;
   };
-
-  const parsePct = (raw, subject, rowNo) => {
-    const v = cell(raw);
-    if (!v) return null;
-    const cleaned = v.replace(/%/g, '').replace(/\s/g, '').replace(/,(?=\d{3}\b)/g, '');
-    const num = Number(cleaned.replace(',', '.'));
-    if (!Number.isFinite(num)) {
-      add('register-bad-percentage', 'error', subject, `row ${rowNo}: cannot read "${v}" as a percentage`);
-      return null;
+  const scales = {};
+  for (const field of ['pct', 'voting_pct']) {
+    if (!at[field]) continue;
+    const title = quote(at[field].title);
+    const values = records.flatMap(({ row, n }) => get(row, field).split(OWNER_SPLIT).filter(Boolean).map((t) => ({ n, raw: t, ...readPct(t) })));
+    const nums = values.filter((v) => v.num !== undefined);
+    const bare = nums.filter((v) => !v.signed);
+    const scale = { by: 1 };
+    // "33,333" is a third in Germany and thirty-three thousand in Britain.
+    const unclear = bare.filter((v) => /^\d{1,3},\d{3}$/.test(v.digits));
+    const commaIsDecimal = nums.some((v) => /^\d+,(\d{1,2}|\d{4,})$/.test(v.digits) || (v.signed && /^\d+,\d+$/.test(v.digits)));
+    const large = nums.filter((v) => v.num > 100);
+    if (unclear.length && !commaIsDecimal && unclear.every((v) => v.digits.endsWith('0'))) {
+      add('register-not-percentages', 'error', at[field].title, `The ${title} column has values such as ${quote(unclear[0].raw)} (row ${unclear[0].n}), which look like numbers of shares. Enter percentages, for example 75 or 75%.`);
+      scale.off = true;
+    } else if (large.length > 1 && large.length >= nums.length / 2) {
+      add('register-not-percentages', 'error', at[field].title, `The ${title} column has numbers above 100, such as ${quote(large[0].raw)} (row ${large[0].n}), so they are not percentages. Enter percentages, for example 75 or 75%.`);
+      scale.off = true;
+    } else if (unclear.length && !commaIsDecimal) {
+      add('register-decimal-comma', 'warn', at[field].title, `In ${title}, the comma was read as a decimal point: ${quote(unclear[0].raw)} is ${unclear[0].num}%.`);
     }
-    let pct = num;
-    if (opts.pct_fraction) pct = num * 100;
-    if (pct < 0 || pct > 100) {
-      add('register-bad-percentage', 'error', subject, `row ${rowNo}: percentage ${pct} is outside 0-100`);
-      return null;
+    if (!scale.off && bare.length && bare.length === nums.length && nums.every((v) => v.num <= 1)) {
+      if (nums.some((v) => !Number.isInteger(v.num))) {
+        scale.by = 100;
+        const eg = nums.find((v) => !Number.isInteger(v.num));
+        add('register-fractions', 'warn', at[field].title, `Every value in ${title} is 1 or less, so they were read as fractions: ${eg.raw} became ${round(eg.num * 100)}%. If they really are percentages below 1, add a % sign.`);
+      } else if (nums.some((v) => v.num === 1)) {
+        add('register-all-ones', 'warn', at[field].title, `Every value in ${title} is 1, which was read as 1%. If you mean 100%, enter 100%.`);
+      }
     }
-    // 33.333333 -> 33.333: registers carry spreadsheet float noise; the model
-    // schema does not care but the hash does, so normalise once, here.
-    return Math.round(pct * 1000) / 1000;
+    scales[field] = scale;
+  }
+  const wordy = new Map();
+  /** One stake as { pct } or { label }; nothing when the cell is blank. */
+  const stakeOf = (text, field, n, who) => {
+    const scale = scales[field] ?? { by: 1 };
+    if (!text || scale.off) return {};
+    const v = readPct(text);
+    if (v.num === undefined) { wordy.set(text, n); return field === 'pct' ? { label: text } : {}; }
+    const pct = round(v.num * scale.by);
+    if (pct > 100) { add('register-bad-percentage', 'error', who, `Row ${n}: ${quote(text)} is more than 100%.`); return {}; }
+    if (v.fuzzy === 'limit') return { label: v.text };
+    return v.fuzzy === 'about' ? { pct, label: v.text } : { pct };
   };
 
-  for (const { row, rowNo, id } of dataRows) {
-    // parents
-    const parentCell = get(row, 'parent');
-    if (parentCell) {
-      const refs = splitRefs(parentCell);
-      for (const ref of refs) {
-        let pid = resolveRef(ref);
-        if (!pid) {
-          pid = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(ref) ? ref : slug(ref);
-          ents.set(pid, { id: pid, name: ref });
-          order.push(pid);
-          byName.set(ref.toLowerCase(), pid);
-          add('register-implied-parent', 'warn', pid,
-            `row ${rowNo} names parent "${ref}" which has no row of its own; an entity was created for it`);
-        }
-        const h = { parent: pid, child: id };
-        const pct = parsePct(rawGet(row, 'pct'), `${pid}->${id}`, rowNo);
-        if (pct !== null && refs.length === 1) h.pct = pct;
-        else if (pct !== null && refs.length > 1) {
-          add('register-shared-percentage', 'warn', `${pid}->${id}`,
-            `row ${rowNo} lists ${refs.length} parents against one percentage; the percentage was not applied to any of them`);
-        }
-        const vp = parsePct(rawGet(row, 'voting_pct'), `${pid}->${id}`, rowNo);
-        if (vp !== null && refs.length === 1) h.voting_pct = vp;
-        const style = get(row, 'style').toLowerCase();
-        if (style) {
-          if (['solid', 'dashed', 'dotted'].includes(style)) { if (style !== 'solid') h.style = style; }
-          else add('register-bad-style', 'error', `${pid}->${id}`, `row ${rowNo}: style "${style}" is not solid|dashed|dotted`);
-        }
-        const label = get(row, 'label');
-        if (label) h.label = label;
-        const dup = holdings.find((x) => x.parent === h.parent && x.child === h.child);
-        if (dup) {
-          add('register-duplicate-holding', 'warn', `${pid}->${id}`,
-            `row ${rowNo} repeats the holding ${pid}->${id}; the first row is kept`);
-        } else holdings.push(h);
-      }
-    } else if (rawGet(row, 'pct')) {
-      add('register-percentage-without-parent', 'warn', id,
-        `row ${rowNo} gives a percentage for "${id}" but names no parent; it was not imported`);
-    }
-
-    // group / overlay membership. A cell may name a declared id, a declared
-    // label, or an undeclared label (id slugged from it), or carry `id: Label`.
-    const bindContainer = (rawValue, labels, members) => {
-      for (const item of splitRefs(rawValue)) {
-        let gid = null, label = item;
-        const colon = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*:\s*(.+)$/.exec(item);
-        if (colon) { gid = colon[1]; label = colon[2]; }
-        if (!gid) {
-          const declared = [...labels.entries()].find(([k, v]) => k === item || String(v).toLowerCase() === item.toLowerCase());
-          if (declared) { gid = declared[0]; label = declared[1]; }
-        }
-        if (!gid) gid = slug(item);
-        if (!labels.has(gid)) labels.set(gid, label);
-        if (!members.has(gid)) members.set(gid, []);
-        if (!members.get(gid).includes(id)) members.get(gid).push(id);
-      }
-    };
-    const groupCell = get(row, 'group');
-    const groupIdCell = get(row, 'group_id');
-    if (groupCell || groupIdCell) {
-      const value = groupIdCell ? `${groupIdCell}: ${groupCell || groupIdCell}` : groupCell;
-      bindContainer(value, groupLabels, groupMembers);
-    }
-    const ovCell = get(row, 'overlay');
-    if (ovCell) {
-      const labels = new Map([...overlayMeta.entries()].map(([k, v]) => [k, v.label]));
-      bindContainer(ovCell, labels, overlayMembers);
-      for (const [k, v] of labels) if (!overlayMeta.has(k)) overlayMeta.set(k, { id: k, label: v });
-    }
-
-    // footnotes: either a reference to a declared footnote, or the body itself
-    const fn = get(row, 'footnote');
-    if (fn) {
-      const e = ents.get(id);
-      for (const item of String(fn).split(';').map((s) => s.trim()).filter(Boolean)) {
-        let fid;
-        if (/^\d+$/.test(item)) {
-          fid = Number(item);
-          if (!footnoteText.has(fid)) {
-            add('register-dangling-footnote-ref', 'error', id,
-              `row ${rowNo} cites footnote ${fid} but no "# footnote ${fid}: ..." directive declares its text`);
-            continue;
-          }
-        } else if (footnoteId.has(item)) {
-          fid = footnoteId.get(item);
-        } else {
-          fid = nextFootnote++;
-          footnoteText.set(fid, item);
-          footnoteId.set(item, fid);
-        }
-        e.footnotes = e.footnotes || [];
-        if (!e.footnotes.includes(fid)) e.footnotes.push(fid);
-      }
-    }
-  }
-
-  /* -- assemble, with an explicit key order (R11.4) --------------------- */
-  const ENTITY_KEYS = ['id', 'name', 'short', 'jurisdiction', 'tags', 'kind', 'external',
-    'footnotes', 'other_holders', 'wide', 'rank_hint'];
-  const HOLDING_KEYS = ['parent', 'child', 'pct', 'voting_pct', 'style', 'label', 'note'];
-  const pick = (o, keys) => {
-    const out = {};
-    for (const k of keys) if (o[k] !== undefined) out[k] = o[k];
-    return out;
+  /* owners */
+  const implied = [];
+  const resolve = (ref, n, { quiet } = {}) => {
+    const key = ref.toLowerCase();
+    if (byRawId.has(key)) return byRawId.get(key);
+    if (byName.has(nameKey(ref))) return quiet ? byName.get(nameKey(ref))[0] : sameName(ref, n, 'owner');
+    if (byNumber.get(key)?.length === 1) return byNumber.get(key)[0];
+    return quiet ? null : sameName(ref, n, 'owner');
   };
-
-  const dg = { ...diagram, ...(opts.diagram || {}) };
-  if (dg.target && opts.diagram?.target) dg.target = { ...diagram.target, ...opts.diagram.target };
-  if (!dg.title) {
-    dg.title = opts.title || 'Entity register';
-    add('register-no-title', 'warn', '(diagram)',
-      'the register declares no title (use a "# title: ..." directive); "Entity register" was used');
-  }
-  const DIAGRAM_ORDER = ['title', 'subtitle', 'as_at', 'theme', 'source', 'label_policy', 'dual_pct', 'comb_max', 'target'];
-  const diagramOut = {};
-  for (const k of DIAGRAM_ORDER) if (dg[k] !== undefined && dg[k] !== '') diagramOut[k] = dg[k];
-  if (diagramOut.target) {
-    const t = {};
-    for (const k of TARGET_KEYS) if (diagramOut.target[k] !== undefined && diagramOut.target[k] !== '') t[k] = diagramOut.target[k];
-    diagramOut.target = t;
-  }
-
-  const model = { diagram: diagramOut, entities: order.map((id) => pick(ents.get(id), ENTITY_KEYS)), holdings: holdings.map((h) => pick(h, HOLDING_KEYS)) };
-
-  // groups: declared order first (so the register author controls it), then any
-  // group that only the table mentions, in first-appearance order.
-  const groupOrder = [...groupDecl.map((d) => d.id).filter((gid) => groupMembers.has(gid)),
-    ...[...groupMembers.keys()].filter((gid) => !groupDecl.some((d) => d.id === gid))];
-  if (groupOrder.length) {
-    model.groups = groupOrder.map((gid) => ({ id: gid, label: groupLabels.get(gid) || gid, members: groupMembers.get(gid) }));
-  }
-  for (const d of groupDecl) {
-    if (!groupMembers.has(d.id)) add('register-empty-group', 'warn', d.id, `group "${d.id}" is declared but no row places an entity in it`);
-  }
-  const overlayOrder = [...overlayDecl.map((d) => d.id).filter((oid) => overlayMembers.has(oid)),
-    ...[...overlayMembers.keys()].filter((oid) => !overlayDecl.some((d) => d.id === oid))];
-  if (overlayOrder.length) {
-    model.overlays = overlayOrder.map((oid) => {
-      const meta = overlayMeta.get(oid) || { label: oid };
-      const o = { id: oid, label: meta.label || oid, members: overlayMembers.get(oid) };
-      if (meta.style) o.style = meta.style;
-      return o;
+  const ownerOf = (ref, refId, n) => {
+    const known = (refId && byRawId.get(refId.toLowerCase())) || (ref && resolve(ref, n));
+    if (known) return known;
+    const id = create(freshId(refId ? deriveId(refId) : deriveId(ref)), ref || refId);
+    if (refId) byRawId.set(refId.toLowerCase(), id);
+    implied.push({ id, n });
+    return id;
+  };
+  /** The owners in a cell, each with a percentage if one was written beside the name. */
+  const ownersIn = (text, n) => {
+    if (!text || resolve(text, n, { quiet: true })) return text ? [{ ref: text }] : [];
+    let parts = text.split(OWNER_SPLIT).filter(Boolean);
+    if (parts.length === 1) {
+      const loose = text.split(/\s*,\s*|\s+(?:and|&)\s+|\s*\/\s*/).filter(Boolean);
+      if (loose.length > 1 && loose.every((p) => resolve(p, n, { quiet: true }))) parts = loose;
+    }
+    return parts.map((p) => {
+      const m = /^(.+?)[\s:–-]*\(?\s*([<>~≥≤]?\s*\d[\d.,]*\s*%)\s*\)?$/.exec(p);
+      return m && !resolve(p, n, { quiet: true }) ? { ref: m[1].trim(), stake: m[2] } : { ref: p };
     });
-  }
-  const cited = new Set(model.entities.flatMap((e) => e.footnotes || []));
-  const fnOut = [...footnoteText.entries()].sort((a, b) => a[0] - b[0]).map(([id, text]) => ({ id, text }));
-  if (fnOut.length) model.footnotes = fnOut;
-  for (const f of fnOut) if (!cited.has(f.id)) add('register-uncited-footnote', 'warn', String(f.id), `footnote ${f.id} is declared but no row cites it`);
-
-  const ok = !findings.some((f) => f.severity === 'error');
-  return {
-    ok, model, findings,
-    stats: {
-      rows: dataRows.length, entities: model.entities.length, holdings: model.holdings.length,
-      groups: (model.groups || []).length, overlays: (model.overlays || []).length,
-      footnotes: fnOut.length,
-      multi_parent: [...new Set(model.holdings.map((h) => h.child))]
-        .filter((c) => model.holdings.filter((h) => h.child === c).length > 1),
-    },
   };
+
+  const stakes = new Map(); // "parent->child" -> [{ n, pct, label, voting_pct, style }]
+  const groups = new Map(directives.groups.map((g) => [g.id, { id: g.id, label: g.label, members: [] }]));
+  const overlays = new Map(directives.overlays.map((o) => [o.id, { ...o, members: [] }]));
+  const footnotes = new Map([...directives.footnotes].sort((a, b) => a[0] - b[0]));
+  const join = (map, label, id, wantedId) => {
+    let c = wantedId ? map.get(wantedId) : [...map.values()].find((x) => x.id === label || nameKey(x.label) === nameKey(label));
+    if (!c) {
+      let key = wantedId ?? deriveId(label);
+      while (map.has(key) || ents.has(key)) key += '-group';
+      c = { id: key, label, members: [] };
+      map.set(key, c);
+    }
+    if (!c.members.includes(id)) c.members.push(id);
+  };
+
+  /** A yes/no column names the group itself, as in "Guarantor group: Y". */
+  const labelsIn = (row, field) => get(row, field).split(OWNER_SPLIT).filter((v) => v && !no(v)).map((v) => (yes(v) ? at[field].title : v));
+
+  for (const { row, n, eid } of records) {
+    const e = ents.get(eid);
+    const parentCell = get(row, 'parent'), parentIds = get(row, 'parent_id').split(OWNER_SPLIT).filter(Boolean);
+    let owners = parentIds.length && (!parentCell || parentCell.split(OWNER_SPLIT).length === parentIds.length)
+      ? parentIds.map((refId, i) => ({ refId, ref: parentCell ? parentCell.split(OWNER_SPLIT)[i] : '' })) : ownersIn(parentCell, n);
+    const text = { pct: get(row, 'pct'), voting_pct: get(row, 'voting_pct') };
+    const parts = {};
+    for (const field of ['pct', 'voting_pct']) {
+      parts[field] = splitPct(text[field], owners.length) ?? [];
+      if (owners.length > 1 && text[field] && !parts[field].length) {
+        add('register-shared-percentage', 'warn', eid, `Row ${n} lists ${owners.length} owners of ${e.name} but the percentage is ${quote(text[field])}, so no percentage was given to any of them. Write one for each, for example "60%; 40%".`);
+      }
+    }
+    if (!owners.length && text.pct && readPct(text.pct).num !== 100) {
+      add('register-percentage-without-parent', 'warn', eid, `Row ${n} gives ${text.pct} for ${e.name} but no owner, so the percentage was not used.`);
+    }
+    owners.forEach((o, i) => {
+      const pid = ownerOf(o.ref, o.refId, n);
+      const key = `${pid}->${eid}`;
+      const stake = { n, ...stakeOf(o.stake ?? parts.pct[i], 'pct', n, key) };
+      const vote = stakeOf(parts.voting_pct[i], 'voting_pct', n, key);
+      if (vote.pct !== undefined) stake.voting_pct = vote.pct;
+      const style = get(row, 'style').toLowerCase();
+      if (['dashed', 'dotted'].includes(style)) stake.style = style;
+      else if (style && style !== 'solid') add('register-bad-style', 'warn', key, `Row ${n}: the line style ${quote(style)} is not solid, dashed or dotted, so a solid line was used.`);
+      if (get(row, 'label')) stake.label = get(row, 'label');
+      if (pid === eid) {
+        add('register-self-holding', 'warn', eid, `Row ${n} lists ${e.name} as its own owner${stake.pct !== undefined ? ` (${stake.pct}%)` : ''}. That holding was left out.`);
+        return;
+      }
+      if (stakes.has(key)) stakes.get(key).push(stake); else stakes.set(key, [stake]);
+    });
+
+    const groupId = get(row, 'group_id');
+    if (groupId) join(groups, get(row, 'group') || groupId, eid, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(groupId) ? groupId : deriveId(groupId));
+    else for (const g of labelsIn(row, 'group')) join(groups, g, eid);
+    for (const o of labelsIn(row, 'overlay')) join(overlays, o, eid);
+
+    // A footnote cell is either numbers referring to "# footnote" lines, or the text itself.
+    const fn = get(row, 'footnote');
+    const cite = (id) => { e.footnotes = [...new Set([...(e.footnotes ?? []), id])]; };
+    if (/^\d+(\s*[;,]\s*\d+)*$/.test(fn)) {
+      for (const id of fn.split(/\s*[;,]\s*/).map(Number)) {
+        if (footnotes.has(id)) cite(id);
+        else add('register-dangling-footnote-ref', 'warn', eid, `Row ${n}: ${e.name} refers to footnote ${id}, but the file does not give its text, so it was left out.`);
+      }
+    } else if (fn) {
+      let id = [...footnotes].find(([, t]) => t === fn)?.[0];
+      if (!id) { id = Math.max(0, ...footnotes.keys()) + 1; footnotes.set(id, fn); }
+      cite(id);
+    }
+  }
+  if (wordy.size) {
+    add('register-worded-percentage', 'warn', at.pct?.title ?? '(file)', `${some([...wordy].map(([t, n]) => `${quote(t)} (row ${n})`))} ${wordy.size === 1 ? 'is' : 'are'} not a number, so the words are shown on the line instead of a percentage.`);
+  }
+
+  /* owners with no row of their own: normal for investors, but it is also what a typo looks like */
+  const listed = [...ents.keys()].filter((id) => !implied.some((x) => x.id === id));
+  const plain = implied.filter(({ id, n }) => {
+    const { name } = ents.get(id);
+    const twin = listed.find((other) => closeTo(looseKey(name), looseKey(ents.get(other).name)));
+    if (twin) add('register-implied-parent', 'warn', id, `Row ${n}: the owner ${quote(name)} is not in the list of companies, so it was added. Did you mean ${quote(ents.get(twin).name)}?`);
+    return !twin;
+  });
+  if (plain.length) {
+    add('register-implied-parent', 'warn', plain[0].id, `${some(plain.map(({ id }) => ents.get(id).name))} ${plain.length === 1 ? 'is named as an owner but has' : 'are named as owners but have'} no row of ${plain.length === 1 ? 'its' : 'their'} own, so ${plain.length === 1 ? 'it was' : 'they were'} added.`);
+  }
+
+  /* holdings: rows repeating the same owner and company are one holding */
+  const total = (child, except) => [...stakes].reduce((sum, [key, s]) => sum + (key !== except && key.endsWith(`->${child}`) ? Math.max(0, ...s.map((x) => x.pct ?? 0)) : 0), 0);
+  const holdings = [...stakes].map(([key, all]) => {
+    const [parent, child] = key.split('->');
+    const h = { parent, child, ...all[0] };
+    if (all.length > 1) {
+      const who = `${ents.get(parent).name} is listed ${all.length === 2 ? 'twice' : `${all.length} times`} as an owner of ${ents.get(child).name} (rows ${list(all.map((s) => String(s.n)))})`;
+      for (const s of all) for (const [k, v] of Object.entries(s)) if (h[k] === undefined) h[k] = v;
+      const pcts = all.map((s) => s.pct).filter((p) => p !== undefined);
+      const sum = round(pcts.reduce((a, b) => a + b, 0));
+      if (pcts.length < 2) add('register-duplicate-holding', 'warn', key, `${who}. They were combined into one holding${pcts.length ? ` of ${pcts[0]}%` : ''}.`);
+      else if (sum + total(child, key) <= 100.5) {
+        h.pct = sum;
+        delete h.label;
+        const votes = all.map((s) => s.voting_pct).filter((p) => p !== undefined);
+        if (votes.length > 1) h.voting_pct = Math.min(100, round(votes.reduce((a, b) => a + b, 0)));
+        add('register-duplicate-holding', 'warn', key, `${who}, with ${list(pcts.map((p) => `${p}%`))}. They were added together to make ${sum}%.`);
+      } else if (new Set(pcts).size === 1) add('register-duplicate-holding', 'warn', key, `${who}, each time with ${pcts[0]}%. It was counted once.`);
+      else add('register-duplicate-holding', 'error', key, `${who}, with ${list(pcts.map((p) => `${p}%`))}. Together with any other owners that is more than 100%. Keep the correct row.`);
+    }
+    return h;
+  });
+  if (!holdings.length && !findings.some((f) => f.severity === 'error')) {
+    add('register-no-holdings', 'error', '(file)', `No company in the file has an owner: the ${quote((at.parent ?? at.parent_id).title)} column is empty. Fill it in with the name of the company that owns each one.`);
+  }
+
+  /* assemble, with a fixed key order */
+  const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+  const model = {
+    diagram: pick({ ...directives.diagram, title: directives.diagram.title || opts.title || 'Group structure' }, [...DIAGRAM_KEYS, 'target']),
+    entities: [...ents.values()].map((e) => pick(e, ['id', 'name', 'short', 'jurisdiction', 'tags', 'kind', 'external', 'footnotes', 'other_holders', 'wide'])),
+    holdings: holdings.map((h) => pick(h, ['parent', 'child', 'pct', 'voting_pct', 'style', 'label'])),
+  };
+  for (const [key, map, what] of [['groups', groups, 'group'], ['overlays', overlays, 'perimeter']]) {
+    const used = [...map.values()].filter((x) => x.members.length);
+    if (used.length) model[key] = used.map((x) => pick(x, ['id', 'label', 'members', 'style']));
+    for (const x of map.values()) if (!x.members.length) add('register-empty-group', 'warn', x.id, `The ${what} ${quote(x.label)} has no companies in it and was left out.`);
+  }
+  if (footnotes.size) model.footnotes = [...footnotes].sort((a, b) => a[0] - b[0]).map(([id, text]) => ({ id, text }));
+  return { model, findings };
 }
 
-/** Import delimited text (CSV/TSV). */
-export function importRegister(text, opts = {}) {
-  const delimiter = opts.delimiter || sniffDelimiter(String(text).replace(/^\uFEFF/, ''));
+/** Import delimited text: CSV, semicolon-separated, or cells pasted from a spreadsheet. */
+export function importRegister(source, opts = {}) {
+  const text = String(source).replace(/^\uFEFF/, '').replace(/^sep=.\r?\n/i, '');
+  const delimiter = opts.delimiter ?? sniffDelimiter(text);
   return importRows(parseDelimited(text, delimiter), { ...opts, delimiter });
 }
 
-const XLSX_HELPER = fileURLToPath(new URL('./xlsx_rows.py', import.meta.url));
-
-/** Read an .xlsx/.xlsm sheet into rows via openpyxl (no Node XLSX dependency). */
-export function xlsxRows(path, opts = {}) {
-  const argv = [XLSX_HELPER, '--file', path];
-  if (opts.sheet) argv.push('--sheet', String(opts.sheet));
-  const r = spawnSync(opts.python || 'python3', argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) {
-    const err = new Error(`xlsx helper failed: ${(r.stderr || '').trim().split('\n').pop() || r.error?.message || 'unknown error'}`);
-    err.code = 'XLSX_HELPER_FAILED';
-    throw err;
-  }
-  const payload = JSON.parse(r.stdout);
-  return payload;
-}
-
-/** Import a register file; dispatches on extension. */
-export function importRegisterFile(path, opts = {}) {
-  const ext = extname(path).toLowerCase();
-  if (ext === '.xlsx' || ext === '.xlsm' || ext === '.xltx') {
-    const payload = xlsxRows(path, opts);
-    const res = importRows(payload.rows, opts);
-    res.stats.sheet = payload.sheet;
-    res.stats.sheets = payload.sheets;
-    return res;
-  }
-  return importRegister(readFileSync(path, 'utf8'), opts);
-}
-
-/**
- * Serialise an imported model to YAML. Key order is the explicit order the
- * importer built, so the text form is stable for the same register (R11.4).
- */
-export function toYAML(model) {
-  return YAML.stringify(model, { lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE', defaultKeyType: 'PLAIN' });
-}
+export const toYAML = (model) => YAML.stringify(model, { lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE', defaultKeyType: 'PLAIN' });

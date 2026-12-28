@@ -1,0 +1,157 @@
+// The Checks panel: what the engine says about the chart, in its own plain messages,
+// with a button where a safe fix exists.
+import { S, on, emit, select, company, companies, holding, ownersOf, nameOf, perimeters, cardOf, edgeId } from './state.mjs';
+import { $, h, render, icon, dialog, plural } from './dom.mjs';
+import { post } from './api.mjs';
+import { commit, settled } from './edits.mjs';
+import { splitEqually, addOwner, resetPosition, toggleMember, setCompany, removeSelected } from './actions.mjs';
+import { reveal } from './canvas.mjs';
+import { editShare } from './inline.mjs';
+import { equalShares, pctText } from './words.mjs';
+
+let cached = { payload: null, model: null, list: [] };
+/** Positions are re-applied on every change, so being "out of date" is not news. */
+const NOISE = new Set(['stale-pin', 'stale-route', 'stale-layout-hint']);
+
+export function problems() {
+  if (cached.payload === S.payload && cached.model === S.model) return cached.list;
+  const p = S.payload ?? {}, seen = new Set(), list = [];
+  for (const f of [...(p.findings ?? []), ...(p.assertions ?? []).map((a) => ({ severity: 'error', ...a }))]) {
+    const code = String(f.code ?? ''), subject = String(f.subject ?? '');
+    if (NOISE.has(code) || (code === 'orphan-entity' && companies().length === 1)) continue;
+    const key = `${code}|${subject}|${f.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const message = String(f.message ?? '').replace(/"([^"]+)"/g, (m, id) => (company(id) ? company(id).name : m));
+    list.push({ key, code, subject, message, error: f.severity === 'error', about: aboutOf(subject), position: /^pin-/.test(code), raw: f });
+  }
+  if (p.ok === false && !list.length && S.undrawn) list.push({ key: 'undrawn', code: '', subject: '', message: S.undrawn, error: true, about: [], raw: {} });
+  list.sort((a, b) => Number(b.error) - Number(a.error));
+  cached = { payload: S.payload, model: S.model, list };
+  return list;
+}
+function aboutOf(subject) {
+  if (company(subject)) return [subject];
+  if (holding(subject)) return [subject.split('->')[1]];
+  const bare = subject.replace(/^(route|callout|lab):/, '').replace(/:\d+$/, '');
+  if (company(bare)) return [bare];
+  return subject.split(',').filter((x) => company(x));
+}
+export const problemsOn = (id) => problems().filter((p) => p.about.includes(id));
+export function summary() {
+  const list = problems(), must = list.filter((p) => p.error).length, may = list.length - must;
+  if (must) return { kind: 'bad', text: `${plural(must, 'thing')} to fix`, count: list.length };
+  if (may) return { kind: 'warn', text: `${plural(may, 'thing')} to check`, count: may };
+  return { kind: 'ok', text: 'Ready to export', count: 0 };
+}
+
+/* ----------------------------------------------------------------- fixes -- */
+const to = (id, field) => () => { select({ type: 'node', id }); emit('show', { tab: 'details', field }); };
+function fixesFor(p) {
+  const { code, subject: s } = p, id = p.about[0], owners = id ? ownersOf(id) : [];
+  const sum = Math.round(owners.reduce((a, x) => a + (x.pct ?? 0), 0) * 10000) / 10000;
+  const out = [];
+  if (code === 'ownership-sum-over' || code === 'ownership-sum-under') {
+    if (owners.length === 1) out.push(['Set to 100%', () => splitEqually(id)]);
+    else {
+      out.push([`Split equally (${equalShares(owners.length).map(pctText).join(' / ')})`, () => splitEqually(id)]);
+      out.push(['Scale to 100%', () => { // the last share takes the rounding
+        const pcts = owners.map((x) => Math.round(((x.pct ?? 0) / sum) * 10000) / 100);
+        pcts[pcts.length - 1] = Math.round((100 - pcts.slice(0, -1).reduce((a, b) => a + b, 0)) * 100) / 100;
+        return commit({ holdings: owners.map((x, i) => ({ parent: x.parent, child: id, pct: pcts[i] })) });
+      }]);
+    }
+    if (code === 'ownership-sum-under') {
+      const rest = Math.round((100 - sum) * 10000) / 10000;
+      out.push([`Add “Other shareholders” (${rest}%)`, () => addOwner(id, { name: 'Other shareholders' })]);
+      out.push(['It is meant to be under 100%', () => setCompany(id, { other_holders: `${rest}% held by others` })]);
+    }
+  } else if (code === 'orphan-entity') out.push(['Choose its owner', to(id, 'add-owner')], ['Delete it', () => { select({ type: 'node', id }); removeSelected(); }]);
+  else if (code === 'unlabeled-edge') {
+    if (owners.length === 1) out.push(['Set to 100%', () => splitEqually(id)]);
+    out.push(['Enter the %', () => editShare(s)]);
+  } else if (code === 'uncited-footnote') out.push(['Remove the note', () => commit({ remove_footnotes: [Number(s)] })]);
+  else if (code === 'dangling-footnote') out.push(['Remove the reference', () => { const ids = (company(id).footnotes ?? []).filter((n) => (S.model.footnotes ?? []).some((f) => f.id === n)); return setCompany(id, { footnotes: ids.length ? ids : null }); }]);
+  else if (code === 'guarantor-outside-perimeter') for (const o of perimeters().filter((x) => /guarant/i.test(x.label)).slice(0, 2)) out.push([`Add to ${o.label}`, () => toggleMember('overlay', o.id, id)]);
+  else if (code === 'multiple-borrowers-no-facility-note') out.push(['Add a note', to(p.about.find((x) => !(company(x).footnotes ?? []).length) ?? id, 'add-note')]);
+  else if (code === 'name-does-not-fit') out.push(['Give it a short name', to(id, 'short')]);
+  else if (p.position && id) out.push(['Reset position', () => resetPosition([id])]);
+  else if (/route/.test(code) && id) out.push(['Reset line position', () => commit({ remove_routes: (S.model.routes ?? []).filter((r) => r.parent === id).map(({ parent, row }) => ({ parent, row })) })]);
+  else if (/^layout-hint/.test(code)) out.push(['Use the automatic layout', () => commit({ layout_hint: null })]);
+  else if (/^density-limited/.test(code)) out.push(['Use standard spacing', () => commit({ diagram: { density: null } })]);
+  else if (/^density-scope/.test(code)) out.push(['Use the chart’s spacing', () => commit({ groups: [{ id: s, density: null }] })]);
+  else if (code === 'voting-pct-not-displayed') out.push(['Show voting %', () => commit({ diagram: { dual_pct: true } })]);
+  else if (/^callout-/.test(code) && id) out.push(['Edit the callout', to(id, 'callout')]);
+  else if (code === 'collapse-not-supported') out.push(['Show them separately', () => commit({ remove_collapse: [s] })]);
+  else if (code === 'subtitle-not-rendered') out.push(['Remove the subtitle', () => commit({ diagram: { subtitle: null } })]);
+  else if (code === 'holding-note-not-rendered') out.push(['Remove it', () => { const x = holding(s); return commit({ holdings: [{ parent: x.parent, child: x.child, note: null }] }); }]);
+  else if (code === 'too-dense') {
+    if (S.payload?.split?.available) out.push(['Download as several slides', () => emit('split')]);
+    else out.push(['See other layouts', () => emit('show', { tab: 'layouts' })]);
+  } else if (/^R\d/.test(code)) { // something in the drawing itself clashes
+    const moved = (S.model.pins ?? []).map((x) => x.id);
+    if (moved.length) out.push(['Undo moves made by hand', () => resetPosition(moved)]);
+    out.push(['See other layouts', () => emit('show', { tab: 'layouts' })]);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ Ask Claude -- */
+const answers = new Map();
+async function ask(p) {
+  if (!localStorage.getItem('assist-ok')) {
+    const go = await dialog('Ask Claude about this?', (close) => [
+      h('p', 'To answer, everything in this chart — names, percentages and notes — is sent to Anthropic, the company that runs Claude.'),
+      h('p', 'Nothing is sent unless you press Ask Claude.'),
+      h('div.dialog-actions', h('button', { type: 'button', onclick: () => close(false) }, 'Cancel'), h('button.primary', { type: 'button', autofocus: true, onclick: () => close(true) }, 'Send and ask'))]);
+    if (!go) return;
+    localStorage.setItem('assist-ok', '1');
+  }
+  answers.set(p.key, { waiting: true });
+  draw();
+  await settled();
+  const { code, severity, subject, message } = p.raw;
+  const r = await post('/api/assist', { path: S.doc.path, finding: { code, severity, subject, message } });
+  answers.set(p.key, r.ok ? { text: r.explanation, patch: r.patch && Object.keys(r.patch).length ? r.patch : null } : { text: `No answer: ${r.reason}` });
+  draw();
+}
+
+/* ----------------------------------------------------------------- panel -- */
+let about = null;
+function focusOn(p) {
+  const edge = holding(p.subject);
+  if (edge) { select({ type: 'edge', id: edgeId(edge.parent, edge.child) }); reveal('edge', p.subject); }
+  else if (p.about.length) { select(p.about.map((id) => ({ type: 'node', id }))); if (cardOf(p.about[0])) reveal('node', p.about[0]); }
+}
+function row(p) {
+  const fixes = fixesFor(p), a = answers.get(p.key);
+  const run = (fn) => (e) => { e.stopPropagation(); fn(); };
+  return h(`li.check.${p.error ? 'bad' : 'warn'}`, { key: p.key, class: about && p.about.includes(about) ? 'about' : null },
+    h('button.check-text', { type: 'button', onclick: () => focusOn(p), disabled: !p.about.length },
+      icon('alert'), h('span', p.about.length === 1 && !p.message.includes(nameOf(p.about[0])) ? h('strong', nameOf(p.about[0])) : null, p.message)),
+    fixes.length || S.boot.assist.enabled ? h('div.fixes', fixes.map(([label, fn]) => h('button.small', { type: 'button', onclick: run(fn) }, label)),
+      S.boot.assist.enabled ? h('button.small.quiet', { type: 'button', disabled: !!a?.waiting, onclick: run(() => ask(p)) }, a?.waiting ? 'Asking…' : 'Ask Claude') : null) : null,
+    a?.text ? h('div.answer', h('p', a.text), a.patch ? h('button.small', { type: 'button', onclick: run(() => { answers.delete(p.key); commit(a.patch); }) }, 'Make this change') : null) : null);
+}
+export function draw() {
+  const host = $('pane-checks');
+  if (S.tab !== 'checks' || !S.model) return;
+  const list = problems(), must = list.filter((p) => p.error), may = list.filter((p) => !p.error);
+  const section = (title, sub, items) => items.length > 0 && [h('h3', title), h('p.hint', sub), h('ul.checks', items.map(row))];
+  render(host, list.length ? [section('Fix before exporting', 'A draft can still be downloaded, with a watermark.', must),
+    section('Worth a look', 'These do not stop you exporting.', may)]
+    : h('div.empty', icon('check', 28), h('h3', 'Ready to export'), h('p', 'Ownership adds up and everything on the slide is readable.')));
+}
+export function mount() {
+  const update = () => {
+    if (!S.model) return;
+    const s = summary(), chip = $('statusChip'), n = $('checksCount');
+    chip.className = s.kind;
+    render(chip, icon(s.kind === 'ok' ? 'check' : 'alert'), h('span', s.text));
+    n.textContent = s.count || ''; n.className = `count ${s.kind}`;
+    draw();
+  };
+  on('doc', update);
+  on('tab', draw);
+  on('show', ({ about: id }) => { about = id ?? null; draw(); if (id) document.querySelector('.check.about')?.scrollIntoView({ block: 'nearest' }); });
+}

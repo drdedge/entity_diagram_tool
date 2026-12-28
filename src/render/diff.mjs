@@ -1,45 +1,27 @@
-// FR-26 — "what changed" render.
+// "What changed": two models in, one geometry document out, in the same form as any
+// other chart, so everything downstream draws a comparison without knowing it is one.
 //
-// Two models in, one geometry document out, in the same frozen contract
-// (schemas/geometry.schema.json) so every downstream consumer — SVG master,
-// PPTX exporter, canvas — renders a diff without knowing it is one.
-//
-// The layout is NOT forked. A union model is built (every entity and every
-// holding that exists in either revision), `computeLayout` runs on it exactly as
-// for any chart, and the result is then restyled: added entities highlighted,
-// removed entities ghosted, changed percentages relabelled `72.4% → 68.1%`.
-// That is deliberate: the moment a diff has its own layout engine, the diff stops
-// being evidence about the chart.
-//
-// Colour comes only from `theme.colour.diff` (added / removed / changed) and from
-// colours already present in the theme token tree, so a diff export still passes
-// the FR-18 brand lint (R9.6), which rejects any colour the theme does not name.
-// Where a diff colour is too light to carry text at 4.5:1 (R5.2) it is used for
-// the border and chip outline only, and the text falls back to theme ink — status
-// is never carried by colour alone (R5.4): every changed card also gets a chip and
-// removed geometry is dashed.
+// Both revisions are laid over each other and laid out by the normal engine; the result
+// is then recoloured. Status is never carried by colour alone: every changed company
+// also gets a chip, and removed ones are dashed.
 
-import { computeLayout } from '../core/layout.mjs';
+import { computeLayout, fmtPct, labelTextFor } from '../core/layout.mjs';
 import { modelHash } from '../core/model.mjs';
 import { contrast } from '../core/theme.mjs';
 import { measure } from '../core/metrics.mjs';
+import { strokes } from '../core/layout/route.mjs';
 
-export const ARROW = '\u2192';                    // ' → '
+const ARROW = '\u2192';
 const round = (v, d = 4) => { const m = 10 ** d; return Math.round(v * m) / m; };
 const keyOf = (h) => `${h.parent}->${h.child}`;
-const fmtPct = (p) => {
-  if (p === null || p === undefined) return null;
-  const r = Math.round(p * 10) / 10;
-  return (Number.isInteger(r) ? String(r) : r.toFixed(1)) + '%';
-};
 const sameList = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /* ------------------------------------------------------------------ *
  * 1. Structural diff
  * ------------------------------------------------------------------ */
 /**
- * Compare two models. Returns the machine-readable payload the CLI `diff`
- * command emits, plus `changes` (one row per change) and `table` (slide-ready).
+ * Compare two models: what was added, removed and changed, with `changes` (one row per
+ * change) and `table` (the same, ready for a slide).
  */
 export function diffModels(a, b) {
   const ea = new Map((a.entities || []).map((e) => [e.id, e]));
@@ -149,7 +131,7 @@ const KIND_LABEL = {
 };
 
 /** Slide-ready change table: fixed columns, one row per change, stable order. */
-export function changeTable(changes) {
+function changeTable(changes) {
   return {
     columns: ['Change', 'Entity', 'Was', 'Now', 'Note'],
     rows: changes.map((c) => [KIND_LABEL[c.kind] || c.kind, c.entity, c.from || '—', c.to || '—', c.detail]),
@@ -157,7 +139,7 @@ export function changeTable(changes) {
 }
 
 /* ------------------------------------------------------------------ *
- * 2. Union model — the thing the layout engine actually sees
+ * 2. Both revisions in one model
  * ------------------------------------------------------------------ */
 /**
  * Superimpose both revisions. `a` order is preserved so the "before" reading
@@ -166,7 +148,7 @@ export function changeTable(changes) {
  *
  * Findings report anything the union cannot carry, rather than dropping it.
  */
-export function unionModel(a, b, opts = {}) {
+function unionModel(a, b, opts = {}) {
   const findings = [];
   const ea = new Map((a.entities || []).map((e) => [e.id, e]));
   const eb = new Map((b.entities || []).map((e) => [e.id, e]));
@@ -207,7 +189,7 @@ export function unionModel(a, b, opts = {}) {
   for (const f of a.footnotes || []) fn.set(f.id, f);
   for (const f of b.footnotes || []) {
     const o = fn.get(f.id);
-    if (o && o.text !== f.text) findings.push({ code: 'diff-footnote-retext', severity: 'warn', subject: String(f.id), message: `footnote ${f.id} has different text in the two revisions; the newer text is shown` });
+    if (o && o.text !== f.text) findings.push({ code: 'diff-footnote-retext', severity: 'warn', subject: String(f.id), message: `Footnote ${f.id} was reworded. The newer text is shown.` });
     fn.set(f.id, f);
   }
   const fns = [...fn.values()];
@@ -218,7 +200,7 @@ export function unionModel(a, b, opts = {}) {
     if ((a[key] || []).length || (b[key] || []).length) {
       findings.push({
         code: 'diff-element-not-shown', severity: 'warn', subject: key,
-        message: `${key} entries are present in one or both revisions and are not rendered on the diff chart; view them on the single-revision chart`,
+        message: `${{ collapse: 'Stacked boxes', callouts: 'Callouts', pins: 'Positions set by hand' }[key]} are not shown when two versions are compared.`,
       });
     }
   }
@@ -229,14 +211,11 @@ export function unionModel(a, b, opts = {}) {
  * 3. Restyle: the diff view
  * ------------------------------------------------------------------ */
 /** Pick `preferred` when it carries text on `bg` at 4.5:1, else `fallback`. */
-export function pickReadable(preferred, bg, fallback) {
+function pickReadable(preferred, bg, fallback) {
   try { return contrast(preferred, bg) >= 4.5 ? preferred : fallback; } catch { return fallback; }
 }
 
-// One string per status, used byte-identically as the card chip AND the legend
-// entry. R7.8 (added off the Phase 3 BADGE-ABBREVIATION loss) fails a chart where
-// a chip and its legend entry name the same thing differently — 'ADDED' beside a
-// legend reading 'Added' was exactly that, three times per diff chart.
+// The chip on a card and the legend entry use the same word.
 const STATUS = {
   added: { chip: 'Added', token: 'added' },
   removed: { chip: 'Removed', token: 'removed' },
@@ -244,244 +223,101 @@ const STATUS = {
 };
 
 /**
- * Lay the union model out with the normal engine and restyle the result into a
- * diff view. Returns { geometry, diff, findings, status }.
- *
- * opts: { modelHash?, engineVersion?, title?, region?, order? }
+ * Lay out both revisions together and colour the changes. Returns
+ * { geometry, diff, model, findings, status, hash }.
  */
 export async function diffGeometry(a, b, theme, opts = {}) {
   const d = diffModels(a, b);
-  const { model, findings: unionFindings } = unionModel(a, b, opts);
-  const findings = [...unionFindings];
+  const { model, findings } = unionModel(a, b, opts);
   const hash = modelHash(model);
-  const geo = await computeLayout(model, theme, {
-    ...opts, modelHash: hash, engineVersion: opts.engineVersion || '1.0.0',
-  });
-
-  const C = theme.colour;
-  const D = C.diff || {};
+  const C = theme.colour, D = C.diff || {};
   for (const k of ['added', 'removed', 'changed']) {
-    if (!D[k]) findings.push({ code: 'diff-theme-token-missing', severity: 'error', subject: `colour.diff.${k}`, message: `theme ${theme.__pin || theme.id} defines no colour.diff.${k} token` });
+    if (!D[k]) findings.push({ code: 'diff-theme-token-missing', severity: 'error', subject: `colour.diff.${k}`, message: `The theme has no colour for ${k} companies, so changes cannot be shown.` });
   }
-  const scale = geo.canvas.transform?.scale ?? 1;
 
-  /* -- classify every node ---------------------------------------------- */
-  const addedSet = new Set(d.entities.added);
-  const removedSet = new Set(d.entities.removed);
-  const renamedSet = new Set(d.entities.renamed.map((r) => r.id));
-  const attrSet = new Set(d.attributes.map((x) => x.id));
+  /* -- what happened to each company and holding -------------------------- */
+  const added = new Set(d.entities.added), removed = new Set(d.entities.removed);
   const pctChanged = new Map(d.holdings.changed.map((c) => [c.edge, c]));
-  const edgeAdded = new Set(d.holdings.added);
-  const edgeRemoved = new Set(d.holdings.removed);
-  const touchedByEdge = new Set();
-  for (const k of [...pctChanged.keys(), ...edgeAdded, ...edgeRemoved]) {
-    const [p, c] = k.split('->');
-    touchedByEdge.add(c);
-    touchedByEdge.add(p);
+  const edgeAdded = new Set(d.holdings.added), edgeRemoved = new Set(d.holdings.removed);
+  const touched = new Set([...d.entities.renamed.map((r) => r.id), ...d.attributes.map((x) => x.id)]);
+  for (const h of model.holdings) {
+    const k = keyOf(h);
+    if (pctChanged.has(k) || edgeAdded.has(k) || edgeRemoved.has(k)) { touched.add(h.parent); touched.add(h.child); }
   }
+  const status = new Map(model.entities.map(({ id }) => [id, added.has(id) ? 'added' : removed.has(id) ? 'removed' : touched.has(id) ? 'changed' : 'unchanged']));
+  const plain = { fill: C.role.default, stroke: C.role_stroke.default };
+  const ghost = C.role.non_guarantor || C.role.default;
+  const look = { added: { fill: C.role.default, stroke: D.added }, removed: { fill: ghost, stroke: D.removed }, changed: { fill: C.role.default, stroke: D.changed }, unchanged: plain };
 
-  const status = new Map();
-  for (const nd of geo.nodes) {
-    if (addedSet.has(nd.id)) status.set(nd.id, 'added');
-    else if (removedSet.has(nd.id)) status.set(nd.id, 'removed');
-    else if (renamedSet.has(nd.id) || attrSet.has(nd.id) || touchedByEdge.has(nd.id)) status.set(nd.id, 'changed');
-    else status.set(nd.id, 'unchanged');
+  /* -- the wording is settled before layout, so every label has room -------- */
+  const labelTexts = new Map(), policy = model.diagram.label_policy || 'grey-100', dual = !!model.diagram.dual_pct;
+  for (const h of model.holdings) {
+    const k = keyOf(h), c = pctChanged.get(k), said = labelTextFor(h, policy, dual);
+    if (c) labelTexts.set(k, `${fmtPct(c.from) ?? '—'} ${ARROW} ${fmtPct(c.to) ?? '—'}`);
+    else if (said && edgeAdded.has(k)) labelTexts.set(k, `${said.text} (new)`);
+    else if (said && edgeRemoved.has(k)) labelTexts.set(k, `was ${said.text}`);
   }
+  const used = new Set(status.values());
+  const legend = Object.keys(look).filter((s) => used.has(s)).map((s) => ({ label: STATUS[s]?.chip ?? 'Unchanged', swatch: look[s], dash: s === 'removed' ? '2 2' : 'none' }));
+  const geo = await computeLayout({ ...model, diagram: { ...model.diagram, pct_position: 'line' } }, theme,
+    { modelHash: hash, engineVersion: opts.engineVersion, region: opts.region, labelTexts, legend });
 
-  /* -- restyle cards ----------------------------------------------------- */
-  // Chip type must clear the annotation floor after region scaling (R5.1b).
-  const secFloor = theme.type.legibility_floor_secondary ?? 7;
-  const chipFs = round(Math.max(theme.type.label_size, (secFloor + 0.05) / Math.max(scale, 1e-6)), 3);
-  const chipInk = theme.colour.ink_soft;
-  const topY = Math.min(...geo.nodes.map((n) => n.y));
+  /* -- cards: only changes carry colour ----------------------------------- */
+  const chipSize = theme.type.label_size;
+  const top = Math.min(...geo.nodes.map((n) => n.y));
+  const taken = geo.labels.map((l) => ({ x: l.x, y: l.y, w: l.w, h: l.h }));
+  const lines = strokes(geo.buses).map((s) => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) }));
+  const hits = (p, q) => p.x < q.x + q.w && p.x + p.w > q.x && p.y < q.y + q.h && p.y + p.h > q.y;
   for (const nd of geo.nodes) {
     const st = status.get(nd.id);
-    if (st === 'unchanged') {
-      // A change chart has one story, and the role palette competes with it: a
-      // card added in colour.diff.added is indistinguishable from a Guarantor card
-      // stroked in the theme's guarantor colour (in the house theme they are
-      // literally the same green — both accent2). Unchanged cards are therefore
-      // returned to the neutral default fill and stroke, so the only coloured ink
-      // left on the chart is the change. No information is lost: the role still
-      // reads as a badge on the card's annotation line (DL-12/DL-15).
-      nd.style = { ...nd.style, fill: C.role.default, stroke: C.role_stroke.default };
+    nd.style = { ...nd.style, ...look[st] };
+    if (st === 'unchanged') { nd.style.dash = 'none'; continue; }
+    nd.style.role = `diff-${st}`;
+    nd.style.dash = st === 'removed' ? '2 2' : 'none';
+    if (st === 'removed') {
+      const colour = pickReadable(C.ink_soft, ghost, C.ink);
+      nd.text = { ...nd.text, colour, ...(nd.text.jurisdiction ? { jurisdiction: { ...nd.text.jurisdiction, colour } } : {}) };
+    } else nd.style.stroke_width = round(theme.box.stroke_width * 2, 3);
+    const text = STATUS[st].chip;
+    nd.roles = [text];
+    const w = round(measure(text, chipSize, true) + 2 * theme.label.pad_x + 3, 3), h = round(chipSize * 1.22 + 2 * theme.label.pad_y, 3);
+    // Mostly outside the card, so that it does not touch the name.
+    const edges = [nd.y - h * 0.8, nd.y + nd.h - h * 0.2];
+    if (nd.y <= top + 1e-6) edges.reverse(); // a chip above the top row would leave the chart area
+    const spots = edges.flatMap((y) => [nd.x + nd.w - w - 4, nd.x + 4].map((x) => ({ x: round(x, 3), y: round(y, 3), w, h }))).filter((r) => !taken.some((t) => hits(r, t)));
+    const spot = spots.find((r) => !lines.some((t) => hits(r, t))) ?? spots[0];
+    if (!spot) {
+      findings.push({ code: 'diff-chip-collides', severity: 'warn', subject: nd.id, message: `There is no room for the word “${text}” on ${nd.text.full_name}, so only its outline shows the change.` });
       continue;
     }
-    const accent = D[STATUS[st].token];
-    if (st === 'removed') {
-      nd.style = { ...nd.style, fill: C.role.non_guarantor || C.role.default, stroke: accent, dash: '2 2', role: `diff-removed` };
-      nd.text = { ...nd.text, colour: pickReadable(C.ink_soft, C.role.non_guarantor || C.role.default, C.ink) };
-      if (nd.text.jurisdiction) nd.text.jurisdiction = { ...nd.text.jurisdiction, colour: nd.text.colour };
-    } else {
-      nd.style = { ...nd.style, fill: C.role.default, stroke: accent, stroke_width: round(theme.box.stroke_width * 2, 3), dash: 'none', role: `diff-${st}` };
-    }
-    nd.roles = [STATUS[st].chip];   // what the R5.4 pairing check reads
+    nd.badges = [{ ...spot, text, fill: C.knockout, colour: st === 'removed' ? C.ink_soft : pickReadable(D[STATUS[st].token], C.knockout, C.ink_soft), font_size: chipSize }];
+    taken.push(spot);
   }
 
-  /* -- restyle connectors ------------------------------------------------ */
-  // The SVG master paints buses, the exporter paints edges: both are updated.
-  // A bus is shared by a whole sibling run, so a removed child is dashed on its
-  // own drop (the only per-drop channel the frozen contract has) and coloured on
-  // its edge; the shared bar keeps the theme line colour.
+  /* -- lines and percentages ---------------------------------------------- */
+  // Companies under one owner share a bar, so a removed holding is dotted on its own
+  // stretch of line only.
+  const buses = new Map(geo.buses.map((x) => [x.id, x]));
   for (const e of geo.edges) {
-    if (edgeRemoved.has(e.id)) e.style = { ...e.style, stroke: D.removed, dash: '2 2' };
-    else if (edgeAdded.has(e.id)) e.style = { ...e.style, stroke: D.added, stroke_width: round((e.style.stroke_width || theme.bus.stroke_width) * 1.6, 3) };
+    const drop = buses.get(e.bus)?.drops.find((x) => x.child === `~p:${e.parent}` || x.child === e.child);
+    if (edgeRemoved.has(e.id)) { e.style = { ...e.style, stroke: D.removed, dash: '2 2' }; if (drop) drop.style = 'dotted'; } else if (edgeAdded.has(e.id)) e.style = { ...e.style, stroke: D.added, stroke_width: round(e.style.stroke_width * 1.6, 3) };
     else if (pctChanged.has(e.id)) e.style = { ...e.style, stroke: D.changed };
   }
-  for (const bus of geo.buses) {
-    for (const drop of bus.drops) {
-      const child = String(drop.child).replace(/^~p:/, '');
-      const eid = bus.kind === 'merge' ? `${child}->${bus.children[0]}` : `${bus.parent}->${child}`;
-      if (edgeRemoved.has(eid)) drop.style = 'dotted';
-      else if (edgeAdded.has(eid)) drop.style = 'solid';
-    }
-  }
-
-  /* -- relabel percentages ---------------------------------------------- */
-  // The 100%-label policy is the model's, not the diff's: `muted` is never
-  // rewritten here, so grey-100 / show / suppress-100 stay exactly as the engine
-  // resolved them (R6.4). A muted label keeps the muted colour; the arrow, the
-  // card chip and the legend carry the change instead.
-  const knock = theme.colour.knockout;
   for (const l of geo.labels) {
-    const c = pctChanged.get(l.edge);
-    const accent = c ? D.changed : edgeAdded.has(l.edge) ? D.added : edgeRemoved.has(l.edge) ? D.removed : null;
-    if (c) l.text = `${fmtPct(c.from) ?? '—'} ${ARROW} ${fmtPct(c.to) ?? '—'}`;
-    else if (edgeAdded.has(l.edge)) l.text = `${l.text} (new)`;
-    else if (edgeRemoved.has(l.edge)) l.text = `was ${l.text}`;
-    else continue;
-    l.colour = l.muted ? theme.colour.ink_soft : pickReadable(accent, knock, theme.colour.ink);
-    // Re-measure: the arrow is not in the metric tables, so it is charged the
-    // widest glyph in them. Over-measuring keeps the knockout >= the ink (R6.6).
-    l.w = round(measure(l.text.replace(new RegExp(ARROW, 'g'), '\u2014'), l.font_size) + 2 * theme.label.pad_x, 3);
+    const accent = pctChanged.has(l.edge) ? D.changed : edgeAdded.has(l.edge) ? D.added : edgeRemoved.has(l.edge) ? D.removed : null;
+    if (accent) l.colour = l.muted && !pctChanged.has(l.edge) ? C.ink_soft : pickReadable(accent, C.canvas, C.ink);
   }
 
-  /* -- status chips (DL-15 non-colour cue) -------------------------------- */
-  // A chip straddles an edge of its card, knocked out of the border so it never
-  // competes with the name: the top edge normally, the bottom edge on the topmost
-  // rank (where a top chip would put ink above the chart bbox and outside the
-  // target region, DL-7/R3.1). Placed after the labels so it can be tested
-  // against their final widths \u2014 a chip that cannot be placed clear of the % ink
-  // is dropped and reported, never drawn over it (R6.3 in spirit).
-  const hits = (a2, b2) => a2.x < b2.x + b2.w && a2.x + a2.w > b2.x && a2.y < b2.y + b2.h && a2.y + a2.h > b2.y;
-  const obstacles = geo.labels.map((l) => ({ x: l.x, y: l.y, w: l.w, h: l.h }));
-  for (const nd of geo.nodes) {
-    const st = status.get(nd.id);
-    if (st === 'unchanged') continue;
-    const accent = D[STATUS[st].token];
-    const label = STATUS[st].chip;
-    const w = round(measure(label, chipFs, true) + 2 * theme.label.pad_x + 3, 3);
-    const h = round(chipFs * 1.22 + 2 * theme.label.pad_y, 3);
-    if (w > nd.w - 8) {
-      findings.push({ code: 'diff-chip-does-not-fit', severity: 'warn', subject: nd.id, message: `"${label}" chip needs ${w}pt in a ${nd.w}pt card; ${nd.id} is marked by border and dash only` });
-      continue;
-    }
-    const onTopRank = nd.y <= topY + 1e-6;
-    const edges = onTopRank
-      ? [nd.y + nd.h - h / 2, nd.y - h / 2]     // bottom first: a top chip would leave the bbox
-      : [nd.y - h / 2, nd.y + nd.h - h / 2];
-    const cands = [];
-    for (const y of edges) for (const x of [nd.x + nd.w - w - 4, nd.x + 4]) cands.push({ x: round(x, 3), y: round(y, 3), w, h });
-    const chosen = cands.find((box) => !obstacles.some((o) => hits(box, o)));
-    if (!chosen) {
-      findings.push({ code: 'diff-chip-collides', severity: 'warn', subject: nd.id, message: `"${label}" chip cannot be placed on ${nd.id} clear of the % labels; ${nd.id} is marked by border and dash only` });
-      continue;
-    }
-    nd.badges = [{ ...chosen, text: label, fill: C.knockout, colour: st === 'removed' ? chipInk : pickReadable(accent, C.knockout, chipInk), font_size: chipFs }];
-    obstacles.push(chosen);
-  }
-
-  /* -- legend (DL-14): the diff key replaces the role key ---------------- */
-  // Role swatches go (the cards are no longer role-coloured); overlay entries stay,
-  // because R7.7 requires every painted perimeter to keep its legend entry.
-  const fs = theme.type.furniture_size;
-  // Entries are derived from the node statuses actually painted, not from the diff
-  // summary: R16.3 pairs every legend swatch with a painted node/overlay style in
-  // both directions, so an entry for a style no card carries (a holdings-only
-  // 'Added') fails one way, and a painted style with no entry fails the other.
-  // The plain card style unchanged nodes are returned to was the second case —
-  // 2 R16.3 violations per medium on the FR-26 chart (DIFF-LEGEND) until the
-  // 'Unchanged' entry below. Labels are STATUS[*].chip verbatim (R7.8).
-  const statusesPainted = new Set(status.values());
-  const items = [];
-  if (statusesPainted.has('added')) items.push({ label: STATUS.added.chip, swatch: { fill: C.role.default, stroke: D.added }, dash: 'none' });
-  if (statusesPainted.has('removed')) items.push({ label: STATUS.removed.chip, swatch: { fill: C.role.non_guarantor || C.role.default, stroke: D.removed }, dash: '2 2' });
-  if (statusesPainted.has('changed')) items.push({ label: STATUS.changed.chip, swatch: { fill: C.role.default, stroke: D.changed }, dash: 'none' });
-  if (statusesPainted.has('unchanged') && items.length) items.push({ label: 'Unchanged', swatch: { fill: C.role.default, stroke: C.role_stroke.default }, dash: 'none' });
-  const legend = geo.furniture.legend;
-  if (legend && items.length) {
-    const overlayLabels = new Set(geo.overlays.map((o) => o.label));
-    const kept = legend.items.filter((i) => overlayLabels.has(i.label));
-    const all = [...items, ...kept];
-    const sw = 10, gapSw = 4, gapItem = 14;
-    const sized = all.map((i) => ({ ...i, tw: round(measure(i.label.replace(new RegExp(ARROW, 'g'), '\u2014'), fs), 3) }));
-    const total = round(sized.reduce((acc, i) => acc + sw + gapSw + i.tw, 0) + gapItem * (sized.length - 1), 3);
-    const right = legend.x + legend.w;
-    const left = right - total;
-    const regionLeft = geo.canvas.region ? geo.canvas.region.x : 0;
-    if (left < regionLeft) {
-      findings.push({
-        code: 'diff-legend-too-wide', severity: 'warn', subject: '(legend)',
-        message: `the diff key needs ${total}pt and the legend strip has ${round(right - regionLeft, 1)}pt; it is drawn from the region's left edge`,
-      });
-    }
-    let cx = Math.max(left, regionLeft);
-    const yS = legend.items[0]?.swatch_box?.y ?? legend.y;
-    const hS = legend.items[0]?.swatch_box?.h ?? fs * 0.95;
-    const yT = legend.items[0]?.text_box?.y ?? legend.y;
-    const hT = legend.items[0]?.text_box?.h ?? fs * 1.3;
-    for (const i of sized) {
-      i.swatch_box = { x: round(cx, 3), y: yS, w: sw, h: hS };
-      i.text_box = { x: round(cx + sw + gapSw, 3), y: yT, w: i.tw, h: hT };
-      cx += sw + gapSw + i.tw + gapItem;
-    }
-    geo.furniture.legend = { x: round(Math.max(left, regionLeft), 3), y: legend.y, w: total, h: legend.h, font_size: fs, items: sized };
-  } else if (items.length) {
-    findings.push({ code: 'diff-no-legend-strip', severity: 'warn', subject: '(legend)', message: 'the base chart reserved no legend strip, so the diff key is not drawn; the chips still identify every change' });
-  }
-
-  /* -- diagnostics: the audit trail ------------------------------------- */
-  geo.diagnostics = geo.diagnostics || {};
   geo.diagnostics.diff = {
-    from_hash: modelHash(a), to_hash: modelHash(b), union_hash: hash,
-    summary: d.summary,
+    from_hash: modelHash(a), to_hash: modelHash(b), union_hash: hash, summary: d.summary,
     counts: {
       entities_added: d.entities.added.length, entities_removed: d.entities.removed.length,
       entities_renamed: d.entities.renamed.length, holdings_added: d.holdings.added.length,
       holdings_removed: d.holdings.removed.length, pct_changed: d.holdings.changed.length,
       attributes_changed: d.attributes.length, containers_changed: d.containers.length,
     },
-    status: [...status.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([id, s]) => ({ id, status: s })),
-    changes: d.changes,
-    table: d.table,
+    status: [...status].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([id, s]) => ({ id, status: s })),
+    changes: d.changes, table: d.table,
   };
-  geo.diagnostics.findings = [...(geo.diagnostics.findings || []), ...findings];
-
   return { geometry: geo, diff: d, model, findings, status, hash };
-}
-
-/* ------------------------------------------------------------------ *
- * 4. Schema view
- * ------------------------------------------------------------------ */
-// The engine emits nine keys the frozen geometry schema predates (they are used
-// by the exporter and the harness: canvas.transform is load-bearing in
-// py/export.py). They are stripped here so a geometry document can be validated
-// against schemas/geometry.schema.json as written. This is a reporting helper,
-// not a licence to invent geometry: see the note in harness/ext-v1scope.mjs.
-export const ENGINE_EXTENSION_KEYS = {
-  canvas: ['transform', 'aspect', 'region_aspect'],
-  node: ['block', 'side_anchored', 'roles'],
-  bus: ['kind', 'outside', 'exits_groups'],
-  rank: ['level'],
-};
-
-export function schemaView(geo) {
-  const drop = (o, keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
-  return {
-    ...geo,
-    canvas: drop(geo.canvas, ENGINE_EXTENSION_KEYS.canvas),
-    nodes: geo.nodes.map((n) => drop(n, ENGINE_EXTENSION_KEYS.node)),
-    buses: geo.buses.map((b) => drop(b, ENGINE_EXTENSION_KEYS.bus)),
-    ranks: (geo.ranks || []).map((r) => drop(r, ENGINE_EXTENSION_KEYS.rank)),
-  };
 }

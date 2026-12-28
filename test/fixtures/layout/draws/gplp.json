@@ -1,0 +1,26 @@
+{
+ "diagram": {"title":"Example Credit Fund IV","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"lp","name":"Limited Partners","kind":"sponsor"},
+  {"id":"spon","name":"Example Capital LLP","kind":"sponsor","jurisdiction":"GB"},
+  {"id":"gp","name":"Example Fund IV GP S.à r.l.","jurisdiction":"LU"},
+  {"id":"mgr","name":"Example Investment Management Limited","jurisdiction":"GB"},
+  {"id":"carry","name":"Example Carry Vehicle SCSp","jurisdiction":"LU"},
+  {"id":"fund","name":"Example Credit Fund IV SCSp","jurisdiction":"LU"},
+  {"id":"master","name":"Fund IV Holdings S.à r.l.","jurisdiction":"LU"},
+  {"id":"spv1","name":"Fund IV Lending 1 DAC","jurisdiction":"IE"},
+  {"id":"spv2","name":"Fund IV Lending 2 S.à r.l.","jurisdiction":"LU"}
+ ],
+ "holdings": [
+  {"parent":"lp","child":"fund","label":"LP interests"},
+  {"parent":"spon","child":"gp","pct":100},
+  {"parent":"spon","child":"mgr","pct":100},
+  {"parent":"spon","child":"carry","pct":100},
+  {"parent":"gp","child":"fund","label":"GP interest"},
+  {"parent":"mgr","child":"fund","label":"IMA","style":"dashed"},
+  {"parent":"carry","child":"fund","label":"20% carry","style":"dashed"},
+  {"parent":"fund","child":"master","pct":100},
+  {"parent":"master","child":"spv1","pct":100},
+  {"parent":"master","child":"spv2","pct":100}
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "diagram": {"title":"Orphans","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"A Limited"},
+  {"id":"b","name":"B Limited"},
+  {"id":"c","name":"C Limited"}
+ ],
+ "holdings": []
+}

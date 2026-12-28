@@ -1,0 +1,20 @@
+{
+ "diagram": {"title":"Two holding companies, different stakes","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Group plc","jurisdiction":"GB"},
+  {"id":"h1","name":"Holdco North Limited","jurisdiction":"GB"},
+  {"id":"h2","name":"Holdco South Limited","jurisdiction":"GB"},
+  {"id":"x","name":"Opco X Limited","jurisdiction":"GB"},
+  {"id":"y","name":"Opco Y Limited","jurisdiction":"GB"},
+  {"id":"z","name":"Opco Z Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"h1","pct":100},
+  {"parent":"g","child":"h2","pct":100},
+  {"parent":"h1","child":"x","pct":99},
+  {"parent":"h2","child":"x","pct":1},
+  {"parent":"h1","child":"y","pct":60},
+  {"parent":"h2","child":"y","pct":40},
+  {"parent":"h2","child":"z","pct":100}
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "diagram": {"title":"JV shared","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Alder Group plc"},
+  {"id":"a","name":"Alder UK Limited"},
+  {"id":"b","name":"Alder NL B.V."},
+  {"id":"a1","name":"Alder UK Opco Limited"},
+  {"id":"b1","name":"Alder NL Opco B.V."},
+  {"id":"jv","name":"Harbour JV Limited","kind":"jv"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"a","pct":100},
+  {"parent":"g","child":"b","pct":100},
+  {"parent":"a","child":"a1","pct":100},
+  {"parent":"b","child":"b1","pct":100},
+  {"parent":"a","child":"jv","pct":50},
+  {"parent":"b","child":"jv","pct":50}
+ ]
+}

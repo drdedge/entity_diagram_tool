@@ -1,4 +1,4 @@
-// Theme service: token loading, pinning, role resolution, contrast (FR-19/20, R5.2, R9.6).
+// Themes: loading, checking, role colours, contrast.
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,34 @@ export function loadTheme(pin, dir = THEME_DIR) {
     err.code = 'THEME_PIN_NOT_FOUND';
     throw err;
   }
-  const t = YAML.parse(readFileSync(file, 'utf8'));
+  const t = checkTheme(YAML.parse(readFileSync(file, 'utf8')));
   t.__pin = pin;
   t.__file = file;
   return t;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const DASH = /^(?:none|\d+(?:\.\d+)?(?: \d+(?:\.\d+)?)*)$/;
+
+/**
+ * Theme files come from people, and their values are written into SVG and PPTX, so
+ * every colour and dash pattern must be exactly that. Throws naming the bad token.
+ */
+export function checkTheme(theme) {
+  const bad = (path, v, want) => { throw new Error(`theme token ${path} is ${JSON.stringify(v)}, which is not ${want}`); };
+  const walk = (o, path) => {
+    for (const [k, v] of Object.entries(o ?? {})) {
+      const at = `${path}.${k}`;
+      if (v && typeof v === 'object') walk(v, at);
+      else if (k === 'dash') { if (!DASH.test(String(v))) bad(at, v, 'a dash pattern'); }
+      else if (typeof v === 'number') { if (!Number.isFinite(v)) bad(at, v, 'a number'); }
+      else if (v !== 'none' && !HEX.test(String(v))) bad(at, v, 'a colour such as "#1A1A1A"');
+    }
+  };
+  if (!theme || typeof theme !== 'object') throw new Error('the theme file is empty');
+  walk(theme.colour, 'colour');
+  if (!/^[\p{L}\p{N} ,._'-]+$/u.test(String(theme.type?.font ?? 'Arial'))) bad('type.font', theme.type.font, 'a font name');
+  return theme;
 }
 
 const ROLE_ORDER = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
@@ -29,15 +53,14 @@ const ROLE_KEY = {
 };
 
 /**
- * DL-15: fill encodes role; meaning is never colour-only, so every non-default
- * role also carries a badge. External parties are muted grey (DL-10).
+ * Fill encodes role, but meaning is never carried by colour alone: every non-default
+ * role also carries a badge, and a third party also has a dotted outline.
  */
 export function resolveNodeStyle(entity, theme) {
   const c = theme.colour;
   if (entity.external) {
     return {
       fill: c.role.external, stroke: c.role_stroke.external,
-      // DL-10/DL-15: a third party reads as third party without relying on fill
       stroke_width: theme.box.stroke_width, dash: '2 2',
       radius: theme.box.radius, role: 'external',
     };
@@ -59,7 +82,7 @@ export function resolveNodeStyle(entity, theme) {
   };
 }
 
-/** Badge text shown inside the card, so role is never colour-only (R5.4). */
+/** Role text shown inside the card. */
 export function resolveBadges(entity) {
   const out = [];
   if (entity.external) out.push('External');
@@ -72,7 +95,6 @@ export function resolveBadges(entity) {
   return out.slice(0, 2);
 }
 
-/* ---- contrast (R5.2 / NFR-4) ---- */
 const srgb = (v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
 export function luminance(hex) {
   const h = hex.replace('#', '');
@@ -82,18 +104,4 @@ export function luminance(hex) {
 export function contrast(a, b) {
   const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (l1 + 0.05) / (l2 + 0.05);
-}
-
-/** FR-18 / R9.6: the set of colours an export is permitted to contain. */
-export function brandAllowList(theme) {
-  const s = new Set(theme.allow?.colours_extra || []);
-  const walk = (o) => {
-    for (const v of Object.values(o || {})) {
-      if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) s.add(v.toUpperCase());
-      else if (Array.isArray(v)) v.forEach((x) => (typeof x === 'string' ? /^#[0-9a-fA-F]{6}$/.test(x) && s.add(x.toUpperCase()) : walk(x)));
-      else if (v && typeof v === 'object') walk(v);
-    }
-  };
-  walk(theme.colour);
-  return s;
 }

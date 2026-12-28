@@ -1,21 +1,30 @@
 {
   "name": "structchart",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Model-first entity/holding-structure charts to deck standard",
+  "description": "Corporate structure charts from ownership data, exported as editable PowerPoint",
   "bin": {
     "structchart": "./src/cli.mjs"
   },
   "scripts": {
-    "start": "node editor/server.mjs",
-    "mcp": "python3 py/mcp_server.py"
+    "start": "node server/index.mjs",
+    "dev": "node server/index.mjs --dev",
+    "mcp": "node src/cli.mjs mcp",
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:web": "node test/web.e2e.mjs"
   },
   "dependencies": {
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
-    "elkjs": "^0.9.3",
+    "fflate": "^0.8.4",
     "yaml": "^2.5.0"
+  },
+  "devDependencies": {
+    "@betteroffice/pptx-native": "^0.8.0"
+  },
+  "engines": {
+    "node": ">=20.11"
   }
 }

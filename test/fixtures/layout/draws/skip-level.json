@@ -1,0 +1,15 @@
+{
+ "diagram": {"title":"Skip","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Topco plc"},
+  {"id":"a","name":"A Limited"},
+  {"id":"b","name":"B Limited"},
+  {"id":"c","name":"C Limited"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"a","pct":100},
+  {"parent":"a","child":"b","pct":100},
+  {"parent":"b","child":"c","pct":90},
+  {"parent":"g","child":"c","pct":10}
+ ]
+}

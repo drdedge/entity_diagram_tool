@@ -1,0 +1,12 @@
+{
+ "diagram": {"title":"Dashed minority on a shared child","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"Partner A Limited"},
+  {"id":"b","name":"Partner B Limited"},
+  {"id":"j","name":"Venture Limited","kind":"jv"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"j","pct":60},
+  {"parent":"b","child":"j","pct":40,"style":"dashed"}
+ ]
+}

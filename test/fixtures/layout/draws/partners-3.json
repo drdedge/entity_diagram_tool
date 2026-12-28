@@ -1,0 +1,24 @@
+{
+ "diagram": {"title":"Three-way shared holdings","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"p","name":"Parent plc","jurisdiction":"GB"},
+  {"id":"h1","name":"Holdings One Limited","jurisdiction":"GB"},
+  {"id":"h2","name":"Holdings Two Limited","jurisdiction":"GB"},
+  {"id":"h3","name":"Holdings Three Limited","jurisdiction":"GB"},
+  {"id":"x","name":"Opco X Limited","jurisdiction":"GB"},
+  {"id":"y","name":"Opco Y Limited","jurisdiction":"GB"},
+  {"id":"z","name":"Opco Z Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"p","child":"h1","pct":100},
+  {"parent":"p","child":"h2","pct":100},
+  {"parent":"p","child":"h3","pct":100},
+  {"parent":"h1","child":"x","pct":50},
+  {"parent":"h2","child":"x","pct":50},
+  {"parent":"h2","child":"y","pct":30},
+  {"parent":"h3","child":"y","pct":70},
+  {"parent":"h1","child":"z","pct":34},
+  {"parent":"h2","child":"z","pct":33},
+  {"parent":"h3","child":"z","pct":33}
+ ]
+}

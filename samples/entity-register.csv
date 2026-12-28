@@ -1,0 +1,10 @@
+Company,Owner,% held,Country,Role
+Kite Holdings Limited,,,GB,
+Kite Finance Limited,Kite Holdings Limited,100%,GB,Borrower
+Kite Services (UK) Limited,Kite Finance Limited,100%,GB,Guarantor
+Kite Europe B.V.,Kite Finance Limited,100%,NL,Guarantor
+Kite Retail GmbH,Kite Europe B.V.,100%,DE,Guarantor
+Kite Distribution SAS,Kite Europe B.V.,100%,FR,Non-Guarantor
+Kite Example JV Limited,Kite Finance Limited,60%,IE,
+Kite Example JV Limited,Example Partner Limited,40%,IE,
+Example Partner Limited,,,IE,JV Partner

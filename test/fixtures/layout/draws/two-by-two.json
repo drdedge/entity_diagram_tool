@@ -1,0 +1,18 @@
+{
+ "diagram": {"title":"99/1","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Topco Limited"},
+  {"id":"h1","name":"Hold One Limited"},
+  {"id":"h2","name":"Hold Two Limited"},
+  {"id":"x","name":"Opco X Lda"},
+  {"id":"y","name":"Opco Y Lda"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"h1","pct":100},
+  {"parent":"g","child":"h2","pct":100},
+  {"parent":"h1","child":"x","pct":99},
+  {"parent":"h2","child":"x","pct":1},
+  {"parent":"h1","child":"y","pct":99},
+  {"parent":"h2","child":"y","pct":1}
+ ]
+}

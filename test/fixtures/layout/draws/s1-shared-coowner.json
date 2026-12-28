@@ -1,0 +1,22 @@
+{
+ "diagram": {"title":"Project Kestrel — Two Silos, One Strip, One Partner","theme":"house-default@1.0","label_policy":"grey-100"},
+ "entities": [
+  {"name":"Kestrel TopCo S.à r.l.","jurisdiction":"LU","id":"kestrel-topco-s-a-r-l"},
+  {"name":"Kestrel Silo A Limited","jurisdiction":"GB","id":"kestrel-silo-a-limited"},
+  {"name":"Management","tags":["Management"],"kind":"management","id":"management"},
+  {"name":"Kestrel Alpha JV B.V.","jurisdiction":"NL","kind":"jv","id":"kestrel-alpha-jv-b-v"},
+  {"name":"Nova Holdings B.V.","jurisdiction":"NL","tags":["JV Partner"],"external":true,"id":"nova-holdings-b-v"},
+  {"name":"Kestrel Silo B Limited","jurisdiction":"GB","id":"kestrel-silo-b-limited"},
+  {"name":"Kestrel Beta JV B.V.","jurisdiction":"NL","kind":"jv","id":"kestrel-beta-jv-b-v"}
+ ],
+ "holdings": [
+  {"parent":"kestrel-topco-s-a-r-l","child":"kestrel-silo-a-limited","pct":90},
+  {"parent":"management","child":"kestrel-silo-a-limited","pct":10},
+  {"parent":"kestrel-silo-a-limited","child":"kestrel-alpha-jv-b-v","pct":50},
+  {"parent":"nova-holdings-b-v","child":"kestrel-alpha-jv-b-v","pct":50,"style":"dashed"},
+  {"parent":"kestrel-topco-s-a-r-l","child":"kestrel-silo-b-limited","pct":90},
+  {"parent":"management","child":"kestrel-silo-b-limited","pct":10},
+  {"parent":"kestrel-silo-b-limited","child":"kestrel-beta-jv-b-v","pct":60},
+  {"parent":"nova-holdings-b-v","child":"kestrel-beta-jv-b-v","pct":40,"style":"dashed"}
+ ]
+}

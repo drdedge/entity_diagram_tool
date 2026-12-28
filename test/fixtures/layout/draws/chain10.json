@@ -1,0 +1,26 @@
+{
+ "diagram": {"title":"Chain 10","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"c0","name":"Holdco 1 Limited","jurisdiction":"GB"},
+  {"id":"c1","name":"Holdco 2 Limited","jurisdiction":"GB"},
+  {"id":"c2","name":"Holdco 3 Limited","jurisdiction":"GB"},
+  {"id":"c3","name":"Holdco 4 Limited","jurisdiction":"GB"},
+  {"id":"c4","name":"Holdco 5 Limited","jurisdiction":"GB"},
+  {"id":"c5","name":"Holdco 6 Limited","jurisdiction":"GB"},
+  {"id":"c6","name":"Holdco 7 Limited","jurisdiction":"GB"},
+  {"id":"c7","name":"Holdco 8 Limited","jurisdiction":"GB"},
+  {"id":"c8","name":"Holdco 9 Limited","jurisdiction":"GB"},
+  {"id":"c9","name":"Holdco 10 Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"c0","child":"c1","pct":100},
+  {"parent":"c1","child":"c2","pct":100},
+  {"parent":"c2","child":"c3","pct":100},
+  {"parent":"c3","child":"c4","pct":100},
+  {"parent":"c4","child":"c5","pct":100},
+  {"parent":"c5","child":"c6","pct":100},
+  {"parent":"c6","child":"c7","pct":100},
+  {"parent":"c7","child":"c8","pct":100},
+  {"parent":"c8","child":"c9","pct":100}
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "diagram": {"title":"Small","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"A Ltd"},
+  {"id":"b","name":"B Ltd"},
+  {"id":"c","name":"C Ltd"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"c","pct":99.99},
+  {"parent":"b","child":"c","pct":0.01}
+ ]
+}
