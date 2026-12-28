@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import YAML from 'yaml';
-import { applyPatch as here } from '../web/js/patch.mjs';
+import { applyPatch as here, sameThings } from '../web/js/patch.mjs';
 import { applyPatch as engine } from '../src/core/patch.mjs';
 import { rowsOf, rowsToPatch, parseCells, readColumns, toRegister, countryCode } from '../web/js/rows.mjs';
 import { parsePct, equalShares } from '../web/js/words.mjs';
@@ -33,6 +33,15 @@ test('the page and the engine agree on every kind of change the page makes', asy
     { footnotes: [{ id: 1, text: 'Changed' }], remove_footnotes: [2], entities: [{ id: 'jv', footnotes: null }] },
   ];
   for (const p of patches) assert.deepEqual(here(full, p).model, engine(full, p).model, JSON.stringify(p));
+});
+
+test('only changes to the same thing share an undo step', () => {
+  const h = (child, pct) => ({ holdings: [{ parent: 'a', child, pct }] });
+  assert.ok(sameThings(h('b', 1), h('b', 2)));
+  assert.ok(!sameThings(h('b', 1), h('c', 1)));
+  assert.ok(!sameThings({ entities: [{ id: 'x' }], ...h('x', 1) }, { entities: [{ id: 'y' }], ...h('y', 1) }));
+  assert.ok(!sameThings({ diagram: { title: 'A' } }, { diagram: { source: 'A' } }));
+  assert.ok(!sameThings({ move_entities: [{ id: 'a', before: 'b' }] }, { move_entities: [{ id: 'a', before: 'c' }] }));
 });
 
 test('rows turn back into the same chart', async () => {

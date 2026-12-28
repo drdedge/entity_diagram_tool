@@ -1,6 +1,7 @@
 // The start screen: begin a chart three ways, or go back to a recent one.
 import { renderSVG } from '/engine/render/svg.mjs';
-import { S } from './state.mjs';
+import { S, emit } from './state.mjs';
+import { summary } from './checks.mjs';
 import { $, h, render, icon, iconButton, menu, dialog, confirmBox, promptBox, toast, parseSVG, plural } from './dom.mjs';
 import { get, post, postForFile, saveBlob, toBase64 } from './api.mjs';
 import { parseCells, readColumns, toRegister, COLUMNS, COLUMN_TITLES, EXAMPLE_CSV } from './rows.mjs';
@@ -64,7 +65,9 @@ async function importData(name, data, title) {
   const { counts, findings = [] } = v.imported ?? {};
   const notes = findings.filter((f) => /^register-/.test(f.code ?? ''));
   go(v);
-  toast(`Imported ${plural(counts?.entities ?? v.model.entities.length, 'company', 'companies')}.${notes.length ? ` ${notes[0].message}` : ''}`, { kind: notes.length ? 'warn' : '' });
+  const { kind, text } = summary();
+  if (kind !== 'ok') emit('show', { tab: 'checks' }); // a list of what to correct is the next thing wanted
+  toast(`Imported ${plural(counts?.entities ?? v.model.entities.length, 'company', 'companies')}${kind === 'ok' ? '' : `, with ${text}`}.${notes.length ? ` ${notes[0].message}` : ''}`, { kind: notes.length ? 'warn' : '' });
 }
 function cannotRead(v) {
   const why = [...new Set((v.findings ?? []).filter((f) => f.severity !== 'warn').map((f) => f.message))];

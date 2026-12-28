@@ -2,12 +2,23 @@
 // of actions for whatever is selected.
 import { S, on, emit, select, selectedCompanies, onlySelected, company, nameOf, holding, groups, perimeters, cardOf } from './state.mjs';
 import { $, h, icon, iconButton, menu, render, plural } from './dom.mjs';
-import { screenBox } from './canvas.mjs';
+import { screenBox, textSize } from './canvas.mjs';
 import { newSubsidiary, newOwner, editName, editShare } from './inline.mjs';
 import { setRole, removeSelected, createOutline, setOutline, align, resetPosition, isMoved, rowOf, moveAlong } from './actions.mjs';
-import { ROLES, roleOf, roleSwatch, pctText } from './words.mjs';
+import { ROLES, roleOf, roleWord, roleSwatch, pctText } from './words.mjs';
 
 let hovered = null, hideTimer, busy = false;
+
+/** On a large chart the names are too small to read, so say whose card this is. */
+function nameTip(id) {
+  const tip = $('nameTip'), b = id && !busy && textSize(id) < 9 && screenBox('node', id);
+  tip.hidden = !b;
+  if (!b) return;
+  tip.textContent = [nameOf(id), roleOf(company(id)) && roleWord(roleOf(company(id)))].filter(Boolean).join(' · ');
+  const room = $('viewport').clientWidth, w = tip.offsetWidth;
+  tip.style.left = `${Math.max(8, Math.min(room - w - 8, b.x + b.w / 2 - w / 2))}px`;
+  tip.style.top = `${b.y > 60 ? b.y - tip.offsetHeight - 20 : b.y + b.h + 20}px`;
+}
 
 function placePlus() {
   const host = $('plus');
@@ -32,7 +43,7 @@ const outlineMenu = (btn, type, ids) => {
   const list = type === 'group' ? groups() : perimeters();
   if (!list.length) { createOutline(type, ids); emit('show', { tab: 'details', field: 'label' }); return; }
   menu(btn, [...list.map((g) => ({ label: `Add to ${g.label}`, run: () => setOutline(type, g.id, { members: [...new Set([...g.members, ...ids])] }) })),
-    '-', { label: type === 'group' ? 'New group box' : 'New guarantor perimeter', icon: 'plus', run: () => { createOutline(type, ids); emit('show', { tab: 'details', field: 'label' }); } }]);
+    '-', { label: type === 'group' ? 'New group box' : 'New guarantor outline', icon: 'plus', run: () => { createOutline(type, ids); emit('show', { tab: 'details', field: 'label' }); } }]);
 };
 
 function drawBar() {
@@ -50,7 +61,7 @@ function drawBar() {
     items = [b('Subsidiary', 'plus', () => newSubsidiary(id)), b('Owner', 'plus', () => newOwner(id)), rule(), b('Rename', null, () => editName(id)), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), along(),
       isMoved(id) ? b('Reset position', null, () => resetPosition(ids)) : null, details, rule(), del];
   } else if (ids.length > 1) {
-    items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group', 'group', (e) => outlineMenu(e, 'group', ids)), b('Perimeter', 'ring', (e) => outlineMenu(e, 'overlay', ids)),
+    items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group box', 'group', (e) => outlineMenu(e, 'group', ids)), b('Outline', 'ring', (e) => outlineMenu(e, 'overlay', ids)),
       b('Line up', 'down', (e) => menu(e, [{ label: 'In one row', run: () => align('row') }, { label: 'On one centre line', run: () => align('centre') },
         ids.length > 2 ? { label: 'Space evenly', run: () => align('spread') } : null, ids.some(isMoved) ? { label: 'Reset positions', run: () => resetPosition(ids) } : null]), '.flip'), along(), details, rule(), del];
   } else {
@@ -68,11 +79,12 @@ export function mount() {
   $('plus').addEventListener('pointerover', () => clearTimeout(hideTimer));
   on('hover', (id) => {
     clearTimeout(hideTimer);
+    nameTip(id);
     if (id) { hovered = id; placePlus(); } else hideTimer = setTimeout(() => { hovered = null; placePlus(); }, 220);
   });
-  const quiet = (on) => { busy = on; placePlus(); drawBar(); };
+  const quiet = (on) => { busy = on; nameTip(null); placePlus(); drawBar(); };
   on('dragging', quiet); on('editing', quiet);
-  on('view', placePlus);
+  on('view', () => { placePlus(); nameTip(null); });
   on('doc', () => { placePlus(); drawBar(); });
   on('select', () => { placePlus(); drawBar(); });
 }

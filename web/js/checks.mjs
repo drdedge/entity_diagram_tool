@@ -22,7 +22,7 @@ export function problems() {
     const key = `${code}|${subject}|${f.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const message = String(f.message ?? '').replace(/"([^"]+)"/g, (m, id) => (company(id) ? company(id).name : m));
+    const message = String(f.message ?? '').replace(/"([^"]+)"/g, (m, id) => (company(id) ? company(id).name : m)).replace(/\bperimeter/g, 'outline');
     list.push({ key, code, subject, message, error: f.severity === 'error', about: aboutOf(subject), position: /^pin-/.test(code), raw: f });
   }
   if (p.ok === false && !list.length && S.undrawn) list.push({ key: 'undrawn', code: '', subject: '', message: S.undrawn, error: true, about: [], raw: {} });

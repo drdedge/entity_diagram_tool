@@ -6,6 +6,8 @@ import { post, toBase64 } from './api.mjs';
 import { commit, undo } from './edits.mjs';
 import * as act from './actions.mjs';
 import { newSubsidiary } from './inline.mjs';
+import { reveal } from './canvas.mjs';
+import { finder } from './finder.mjs';
 import { compareThis } from './export.mjs';
 import { ROLES, KINDS, COUNTRIES, roleOf, roleSwatch, parsePct, longDate } from './words.mjs';
 import { countryCode } from './rows.mjs';
@@ -38,16 +40,7 @@ const tick = (key, label, checked, save, hint) => h('label.tick', { key }, h('in
 const pills = (key, label, options, value, save) => h('div.pills', { key, role: 'radiogroup', 'aria-label': label }, options.map(([v, l, sw]) =>
   h('button', { type: 'button', role: 'radio', 'aria-checked': String(value === v), onclick: () => save(v) }, sw ? h('i.swatch', { style: `background:${sw[0]};border-color:${sw[1]}` }) : null, l)));
 const share = (key, x, save) => h('span.pct', { key }, text(`${key}:pct`, x.pct ?? '', (t) => { const n = parsePct(t); if (n === undefined) return 'Enter a number from 0 to 100.'; save(n); return null; }, { inputmode: 'decimal', 'aria-label': `Share held by ${nameOf(x.parent)} in ${nameOf(x.child)}, %` }), '%');
-const finder = (key, placeholder, choose, skip = () => false) => text(key, '', (t, el) => {
-  if (!t) return null;
-  const hit = companies().find((e) => e.name.toLowerCase() === t.toLowerCase());
-  el.value = '';
-  return choose(hit && !skip(hit.id) ? hit.id : null, t, hit);
-}, { placeholder, list: 'companyNames', 'aria-label': placeholder, oninput: (e) => {
-  // Choosing from the list counts as Enter.
-  if (e.inputType === 'insertReplacementText') e.target.onkeydown({ key: 'Enter', target: e.target, preventDefault() {} });
-} });
-const link = (id) => h('button.link', { type: 'button', onclick: () => select({ type: 'node', id }) }, nameOf(id));
+const link = (id) => h('button.link', { type: 'button', onclick: () => { select({ type: 'node', id }); reveal('node', id); } }, nameOf(id));
 const head = (kind, name) => h('div.pane-head', h('small', kind), h('h2', name));
 
 /* --------------------------------------------------------------- company -- */
@@ -66,7 +59,9 @@ function companyForm(id) {
     h('h3', 'Owned by', owners.length > 1 ? h(`span.sum${sum === 100 ? '' : '.off'}`, `${sum}%`) : null),
     h('ul.holders', owners.map((x) => h('li', { key: `own:${edgeId(x.parent, id)}` }, link(x.parent), share(`share:${edgeId(x.parent, id)}`, x, (n) => act.setShare(x.parent, id, n)),
       iconButton('close', `Remove ${nameOf(x.parent)} as an owner`, () => commit({ remove_holdings: [{ parent: x.parent, child: id }] }))))),
-    finder(k('add-owner'), owners.length ? '+ Add another owner' : '+ Add an owner', (hit, t, any) => { if (any && !hit) return `${any.name} cannot be an owner here.`; act.addOwner(id, hit ? { owner: hit } : { name: t }); if (!hit) toast(`Added ${t} as a new company.`, { actions: [['Undo', undo]] }); return null; }, (x) => x === id),
+    finder(k('add-owner'), owners.length ? '+ Add another owner' : '+ Add an owner', { fresh: true, may: (x) => act.canOwn(x, id) && !owners.some((o) => o.parent === x),
+      choose: (hit, name) => { act.addOwner(id, hit ? { owner: hit } : { name }); if (!hit) toast(`Added ${name} as a new company.`, { actions: [['Undo', undo]] }); },
+      refuse: (name) => (owners.some((o) => nameOf(o.parent) === name) ? `${name} is already an owner.` : `${name} cannot own ${e.name}, because it is owned by it.`) }),
     owners.length > 1 && sum !== 100 ? h('button.small', { type: 'button', onclick: () => act.splitEqually(id) }, 'Split equally') : null,
 
     h('h3', 'Owns'),
@@ -80,10 +75,10 @@ function companyForm(id) {
     field('Callout beside the card', text(k('callout'), call?.text, (t) => { act.setCallout(id, { text: t }); return null; }, { multiline: true, placeholder: 'e.g. To be sold in Q3' })),
     call ? pills(k('callout-side'), 'Callout side', [['auto', 'Either side'], ['left', 'Left'], ['right', 'Right']], call.side ?? 'auto', (v) => act.setCallout(id, { side: v === 'auto' ? null : v })) : null,
 
-    h('h3', 'Groups and perimeters'),
+    h('h3', 'Group boxes and outlines'),
     sets.map(([type, g]) => tick(`in:${type}:${g.id}:${id}`, g.label, g.members.includes(id), () => act.toggleMember(type, g.id, id))),
     h('div.row', { key: k('new-sets') }, h('button.small', { type: 'button', onclick: () => { act.createOutline('group', [id]); emit('show', { tab: 'details', field: 'label' }); } }, icon('plus'), 'Group box'),
-      h('button.small', { type: 'button', onclick: () => { act.createOutline('overlay', [id]); emit('show', { tab: 'details', field: 'label' }); } }, icon('plus'), 'Guarantor perimeter')),
+      h('button.small', { type: 'button', onclick: () => { act.createOutline('overlay', [id]); emit('show', { tab: 'details', field: 'label' }); } }, icon('plus'), 'Guarantor outline')),
 
     h('details', { key: k('more') }, h('summary', 'Advanced'),
       tick(k('external'), 'Outside the group', !!e.external, (v) => act.setCompany(id, { external: v || null }), 'Drawn to the side with a dashed border, like a JV partner'),
@@ -101,10 +96,10 @@ function manyForm(ids) {
   return [head('Selected', plural(ids.length, 'company', 'companies')),
     h('div.field', { key: 'many:role' }, h('span', 'Role for all'), pills('many:roles', 'Role', ROLES.map(([v, l]) => [v, l, v ? roleSwatch(v, S.theme) : null]), roles.size === 1 ? [...roles][0] : null, (v) => act.setRole(ids, v))),
     field('Country for all', text(`many:country:${ids.join()}`, '', (t) => { if (t) commit({ entities: ids.map((id) => ({ id, jurisdiction: countryCode(t) })) }); return null; }, { list: 'countries' })),
-    field('Move all under', finder(`many:owner:${ids.join()}`, 'Choose an owner', (hit) => { if (!hit) return 'Choose a company that is on the chart.'; act.reparent(ids, hit); return null; })),
-    h('h3', 'Groups and perimeters'),
+    field('Move all under', finder(`many:owner:${ids.join()}`, 'Choose an owner', { may: (x) => ids.every((c) => act.canOwn(x, c)), choose: (hit) => act.reparent(ids, hit), refuse: (name) => `${name} cannot own all of these.` })),
+    h('h3', 'Group boxes and outlines'),
     [...groups().map((g) => ['group', g]), ...perimeters().map((g) => ['overlay', g])].map(([type, g]) => tick(`many:${type}:${g.id}`, g.label, all(g), (on) => set(type, g, on))),
-    h('div.row', h('button.small', { type: 'button', onclick: () => act.createOutline('group', ids) }, icon('plus'), 'Group box'), h('button.small', { type: 'button', onclick: () => act.createOutline('overlay', ids) }, icon('plus'), 'Guarantor perimeter')),
+    h('div.row', h('button.small', { type: 'button', onclick: () => act.createOutline('group', ids) }, icon('plus'), 'Group box'), h('button.small', { type: 'button', onclick: () => act.createOutline('overlay', ids) }, icon('plus'), 'Guarantor outline')),
     h('ul.holders', ids.map((id) => h('li', { key: `many:${id}` }, link(id))))];
 }
 
@@ -133,7 +128,8 @@ function outlineForm(type, id) {
   const set = (fields) => { act.setOutline(type, id, fields); return null; };
   const device = g.device ?? 'box';
   const styles = Object.entries(S.theme?.colour?.overlay ?? {});
-  return [head(type === 'group' ? 'Group' : 'Perimeter', g.label),
+  const obligors = type === 'overlay' ? companies().filter((e) => ['Borrower', 'Issuer', 'Guarantor'].includes(roleOf(e)) && !g.members.includes(e.id)) : [];
+  return [head(type === 'group' ? 'Group box' : 'Outline', g.label),
     field('Name', text(k('label'), g.label, (t) => (t ? set({ label: t }) : 'It needs a name.'))),
     type === 'group' ? [
       h('div.field', { key: k('device') }, h('span', 'Shown as'), pills(k('devices'), 'Shown as', [['box', 'Box'], ['brace', 'Side bracket'], ['rule', 'Dividing line']], device, (v) => set({ device: v === 'box' ? null : v, ...(v !== 'brace' && g.side ? { side: null } : {}) }))),
@@ -143,8 +139,9 @@ function outlineForm(type, id) {
     ] : styles.length > 1 ? h('div.field', { key: k('style') }, h('span', 'Colour'), pills(k('styles'), 'Colour', styles.map(([v, s]) => [v, { 'dashed-green': 'Green', 'dashed-accent': 'Blue' }[v] ?? v.replace(/-/g, ' '), ['transparent', s.stroke]]), g.style ?? 'dashed-accent', (v) => set({ style: v }))) : null,
     h('h3', 'Companies', h('span.sum', String(g.members.length))),
     h('ul.holders', g.members.filter(company).map((m) => h('li', { key: k(m) }, link(m), iconButton('close', `Take ${nameOf(m)} out`, () => act.toggleMember(type, id, m))))),
-    finder(k('add'), '+ Add a company', (hit) => { if (!hit) return 'Choose a company that is on the chart.'; act.toggleMember(type, id, hit); return null; }, (x) => g.members.includes(x)),
-    h('button.small.danger', { type: 'button', onclick: act.removeSelected }, icon('trash'), type === 'group' ? 'Remove this group' : 'Remove this perimeter')];
+    finder(k('add'), '+ Add a company', { may: (x) => !g.members.includes(x), choose: (hit) => act.toggleMember(type, id, hit), refuse: (name) => `${name} is already in it.` }),
+    obligors.length ? h('button.small', { type: 'button', onclick: () => set({ members: [...g.members, ...obligors.map((e) => e.id)] }) }, icon('plus'), obligors.length > 1 ? `Add the ${obligors.length} other borrowers and guarantors` : `Add ${obligors[0].name}`) : null,
+    h('button.small.danger', { type: 'button', onclick: act.removeSelected }, icon('trash'), type === 'group' ? 'Remove this group box' : 'Remove this outline')];
 }
 
 /* ----------------------------------------------------------------- chart -- */
@@ -186,7 +183,6 @@ function chartForm() {
 function draw() {
   if (!S.model || S.tab !== 'details') return;
   const node = onlySelected('node'), edge = onlySelected('edge'), group = onlySelected('group'), ring = onlySelected('overlay'), many = selectedCompanies();
-  render($('companyNames'), companies().map((e) => h('option', { key: e.id, value: e.name })));
   render($('pane-details'), node && company(node) ? companyForm(node) : edge && holding(edge) ? lineForm(edge) : group && groups().some((g) => g.id === group) ? outlineForm('group', group)
     : ring && perimeters().some((g) => g.id === ring) ? outlineForm('overlay', ring) : many.length > 1 ? manyForm(many)
       : S.sel.length ? [head('Selected', plural(S.sel.length, 'item')), h('button.small.danger', { type: 'button', onclick: act.removeSelected }, icon('trash'), 'Delete them')] : chartForm());

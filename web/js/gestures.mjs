@@ -2,7 +2,7 @@
 // pan and pinch.
 import { S, select, isSelected, selectedCompanies, nameOf, cardOf, emit, ownersOf } from './state.mjs';
 import { svgEl, menu, toast, isTyping } from './dom.mjs';
-import { zoomBy, panBy, toChart, px, carry, screenBox } from './canvas.mjs';
+import { view, zoomBy, panBy, toChart, px, carry, screenBox } from './canvas.mjs';
 import { canOwn, reparent, nudge, addOwner, resetPosition, rowOf, reorder } from './actions.mjs';
 import { placed, keptBy, ownerInCommon } from './order.mjs';
 import { undo } from './edits.mjs';
@@ -136,6 +136,7 @@ function dragCard(ev, id) {
   let ghosts = null, d = { x: 0, y: 0 }, now = { kind: 'nothing' };
 
   const move = (e) => {
+    latest = e;
     if (!ghosts) {
       if (!far(ev, e)) return;
       ghosts = cards.map(ghost);
@@ -185,7 +186,16 @@ function dragCard(ev, id) {
     if (line !== undefined) x = line - midX(lead);
     return { x, y: Math.round(d.y / unit) * unit };
   };
-  const end = () => { layer.remove(); tip.hidden = true; viewport.classList.remove('dragging-card'); if (ghosts) emit('dragging', false); };
+  // Near the edge of the view, the chart slides along under the card.
+  let slide = 0, latest = ev;
+  const edge = () => {
+    const r = viewport.getBoundingClientRect(), pull = (at, from, to) => (at < from + 36 ? 9 : at > to - 36 ? -9 : 0);
+    const dx = pull(latest.clientX, r.left, r.right), dy = pull(latest.clientY, r.top, r.bottom);
+    if (ghosts && (dx || dy) && !view.fitted) { panBy(dx, dy); move(latest); }
+    slide = requestAnimationFrame(edge);
+  };
+  slide = requestAnimationFrame(edge);
+  const end = () => { cancelAnimationFrame(slide); layer.remove(); tip.hidden = true; viewport.classList.remove('dragging-card'); if (ghosts) emit('dragging', false); };
   const done = (e) => {
     const drew = !!ghosts, back = () => emit('doc', { animate: true });
     end();

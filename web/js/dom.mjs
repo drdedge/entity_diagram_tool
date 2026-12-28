@@ -134,7 +134,7 @@ export function toast(text, { kind = '', ms, actions = [] } = {}) {
   t.hidden = false;
   announce(text);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, ms ?? (kind === 'error' ? 9000 : actions.length ? 7000 : 3500));
+  toastTimer = setTimeout(hideToast, ms ?? Math.max(kind === 'error' ? 9000 : actions.length ? 7000 : 3500, text.length * 65));
 }
 export function hideToast() { $('toast').hidden = true; }
 

@@ -49,3 +49,9 @@ export function applyPatch(model, patch) {
   for (const list of Object.keys(KEY)) if (list !== 'entities' && list !== 'holdings' && !next[list]?.length) delete next[list];
   return { model: next };
 }
+
+/** Do two patches only set values on the same things, like one % typed twice? */
+export function sameThings(a, b) {
+  const about = (p) => Object.entries(p).map(([k, v]) => `${k}:${KEY[k] ? v.map(KEY[k]).sort() : k === 'diagram' ? Object.keys(v).sort() : JSON.stringify(v)}`).sort().join('|');
+  return about(a) === about(b);
+}

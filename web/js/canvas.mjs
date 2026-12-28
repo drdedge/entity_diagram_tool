@@ -59,7 +59,7 @@ export function screenBox(type, id) {
   if (type === 'node') b = cardOf(id);
   else if (type === 'edge') {
     b = g.labels.find((l) => l.edge === id) ?? g.nodes.flatMap((n) => n.badges ?? []).find((x) => x.edge === id);
-    if (!b) { const p = g.edges.find((e) => e.id === id)?.points?.at(-1); if (p) b = { x: p.x - 12, y: p.y - 16, w: 24, h: 12 }; }
+    if (!b) { const p = g.edges.find((e) => e.id === id)?.points?.at(-1); if (p) b = { x: p.x - 12, y: p.y - 22, w: 24, h: 12 }; }
   } else if (type === 'title') { b = g.furniture?.title; slide = true; }
   if (!b) return null;
   const s = slide ? 1 : t.scale, k = view.k * PT;

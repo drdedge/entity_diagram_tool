@@ -117,18 +117,24 @@ export async function reorder(ids, spot) {
   const pins = ids.filter(isMoved);
   const patch = { move_entities: movesFor(S.model, list.filter((x) => ids.includes(x)), spot), ...(pins.length && { remove_pins: pins }) };
   const right = (geo) => landed(reading({ ...S.model, pins: S.model.pins?.filter((p) => !pins.includes(p.id)) }, geo, list), ids, spot);
-  if (kept && await settled()) { // an outline may be in the way: look before leaping
+  // The layout has reasons of its own to put a card somewhere, so look before leaping.
+  if (await settled()) {
     const r = await post('/api/preview', { path: S.doc.path, patch });
-    if (r.geometry && !right(r.geometry)) { cannotGo(ids, kept, () => reorder(kept.together, spot)); return false; }
+    if (r.geometry && !right(r.geometry)) { if (kept) cannotGo(ids, kept, () => reorder(kept.together, spot)); else staysPut(ids, spot, list); return false; }
   }
-  const saved = await commit(patch);
-  if (saved && await settled() && !right(S.geometry)) toast(`The layout keeps ${listNames(ids.map(nameOf))} there. Hold Alt and drag to place a card by hand.`, { kind: 'warn', actions: [['Undo', undo]] });
-  return saved;
+  return commit(patch);
 }
 function cannotGo(ids, { outline, leaving, together }, all) {
   const who = listNames(ids.map(nameOf));
   toast(leaving ? `${who} stays beside the rest of “${outline.label}”, so that one outline fits round them.` : `“${outline.label}” is kept together so that its outline fits round it. ${who} cannot go in the middle.`,
     { kind: 'warn', ms: 9000, actions: leaving ? [[`Move all ${together.length} together`, all]] : [] });
+}
+function staysPut(ids, { left, right }, list) {
+  const parents = (x) => ownersOf(x).map((o) => o.parent), shared = parents(list.find((x) => parents(x).length === 1) ?? ids[0]);
+  const partner = (x) => x && parents(x).find((o) => !shared.includes(o));
+  const why = [...ids, left, right].find(partner), hand = 'To place a card by hand, hold Alt while dragging it.';
+  toast(why ? `${nameOf(why)} is drawn next to its other owner, ${nameOf(partner(why))}, so ${ids.includes(why) ? 'it stays there' : `${listNames(ids.map(nameOf))} cannot go on that side`}. ${hand}`
+    : `The layout keeps ${listNames(ids.map(nameOf))} where it is. ${hand}`, { kind: 'warn', ms: 9000 });
 }
 let stepping = Promise.resolve();
 /** Move companies one place left (-1) or right (1). Quick presses queue up. */
