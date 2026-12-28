@@ -8,7 +8,7 @@ const snap = (v) => Math.round(v / G) * G;
 const up4 = (v) => Math.ceil(v / G - 1e-9) * G;
 
 function blank(levels) {
-  return { ids: [], xs: [], L: new Float64Array(levels).fill(Infinity), R: new Float64Array(levels).fill(-Infinity), n: new Uint16Array(levels), centres: [] };
+  return { ids: [], xs: [], L: new Array(levels).fill(Infinity), R: new Array(levels).fill(-Infinity), n: new Array(levels).fill(0), centres: [] };
 }
 function put(into, from, dx) {
   for (let i = 0; i < from.ids.length; i++) { into.ids.push(from.ids[i]); into.xs.push(from.xs[i] + dx); }

@@ -104,10 +104,9 @@ export function isWidow(line) {
  * Text as breakable pieces, measured once at 1000pt so the same pieces can be wrapped
  * at any size and width. A piece is a word, or a single ideograph.
  */
-const pieceCache = new Map();
+const pieceCache = [new Map(), new Map()];
 function pieces(text, bold) {
-  const key = `${+bold}${text}`;
-  const known = pieceCache.get(key);
+  const kept = pieceCache[+bold], known = kept.get(text);
   if (known) return known;
   const out = [];
   const add = (t, space) => out.push({ t, space, w: measure(t, 1000, bold) });
@@ -121,8 +120,8 @@ function pieces(text, bold) {
     }
     flush();
   }
-  if (pieceCache.size > 5000) pieceCache.clear();
-  pieceCache.set(key, out);
+  if (kept.size > 2500) kept.clear();
+  kept.set(text, out);
   return out;
 }
 const SPACE = R[' '];
@@ -140,6 +139,17 @@ function greedy(ps, room) {
   }
   if (cur) lines.push(cur);
   return lines;
+}
+
+/** How many lines greedy() would give, or Infinity where it would give null. */
+function countLines(ps, room) {
+  let n = 0, used = 0;
+  for (const p of ps) {
+    if (p.w > room) return Infinity;
+    const need = p.w + (n && p.space ? SPACE : 0);
+    if (n && used + need > room) { n++; used = p.w; } else { n ||= 1; used += need; }
+  }
+  return n;
 }
 
 /** Break any piece that is wider than the line: after punctuation if it has some, else with a hyphen. */
@@ -165,12 +175,12 @@ function split(ps, room, bold) {
 
 /** Narrowest wrap with the same number of lines, so no line is much longer than the rest. */
 function balance(ps, room, lines) {
-  let best = lines, lo = room * 0.5, hi = room;
+  let lo = room * 0.5, hi = room;
   for (let i = 0; i < 6; i++) {
     const mid = (lo + hi) / 2;
-    const t = greedy(ps, mid);
-    if (t && t.length === lines.length) { best = t; hi = mid; } else lo = mid;
+    if (countLines(ps, mid) === lines.length) hi = mid; else lo = mid;
   }
+  const best = hi < room ? greedy(ps, hi) : lines;
   return isWidow(best[best.length - 1]) && !isWidow(lines[lines.length - 1]) ? lines : best;
 }
 
@@ -188,6 +198,9 @@ export function wrapWhole(text, maxW, size) {
   const lines = greedy(ps, room);
   return lines && lines.length > 1 ? balance(ps, room, lines) : lines;
 }
+
+/** How many lines wrapWhole gives, or Infinity when a word does not fit whole. */
+export const wholeLines = (text, maxW, size) => countLines(pieces(text, false), (maxW * 1000) / size);
 
 /** Shorten to `maxW` with an ellipsis. */
 export function clip(text, maxW, size, bold = false) {

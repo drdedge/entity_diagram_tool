@@ -15,6 +15,7 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
   const connectors = lines.map(asRect);
   const ink = [...connectors, ...rules.map((r) => asRect({ x1: r.x0, x2: r.x1, y1: r.y, y2: r.y })),
     ...overlays.flatMap((o) => o.points.map((p, i) => { const q = o.points[(i + 1) % o.points.length]; return asRect({ x1: p.x, y1: p.y, x2: q.x, y2: q.y }); }))];
+  const marks = [...words, ...ink], barred = [...words, ...connectors];
   const within = (a, b) => a.x > b.x + 4 && a.y > b.y + 4 && a.x + a.w < b.x + b.w - 4 && a.y + a.h < b.y + b.h - 4;
   const outer = [...cards, ...groups, ...overlays.flatMap((o) => o.label_box ?? []), ...braces.map((b) => b.label_box)];
   const left = Math.min(...outer.map((r) => r.x)), right = Math.max(...outer.map((r) => r.x + r.w));
@@ -38,10 +39,10 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
      * `cross`: its leader may cross ownership lines. */
     const attempt = (side, box, path, { inside, cross }) => {
       const legs = path.slice(1).map((p, i) => ({ x: Math.min(p.x, path[i].x) - 0.4, y: Math.min(p.y, path[i].y) - 0.4, w: Math.abs(p.x - path[i].x) + 0.8, h: Math.abs(p.y - path[i].y) + 0.8 }));
-      if (cards.some((r) => hits(box, r, 2)) || [...words, ...ink].some((r) => hits(box, r, 1.2))) return null;
+      if (cards.some((r) => hits(box, r, 2)) || marks.some((r) => hits(box, r, 1.2))) return null;
       if (groups.some((g) => hits(box, g, 5) && !(inside && g.members.includes(c.target) && within(box, g)))) return null;
       if (out.some((o) => hits(box, o.box, 4) || o.legs.some((l) => hits(box, l)))) return null;
-      if (legs.some((s) => cards.some((r) => r !== t && hits(s, r)) || [...words, ...(cross ? [] : connectors)].some((r) => hits(s, r, -0.2))
+      if (legs.some((s) => cards.some((r) => r !== t && hits(s, r)) || (cross ? words : barred).some((r) => hits(s, r, -0.2))
         || connectors.some((r) => (s.w > s.h) === (r.w > r.h) && hits(s, r, 2.5))
         || out.some((o) => hits(s, o.box) || o.legs.some((l) => hits(s, l, 2))))) return null;
       const reach = path.slice(1).reduce((a, p, i) => a + Math.abs(p.x - path[i].x) + Math.abs(p.y - path[i].y), 0);
