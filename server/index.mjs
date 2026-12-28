@@ -13,7 +13,6 @@ import { createPool } from './pool.mjs';
 import { createStore, StoreError, revOf } from './store.mjs';
 import { createFolders } from './folders.mjs';
 import { assist } from './assist.mjs';
-import { countryCode } from '../web/js/rows.mjs';
 
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const gz = promisify(gzip);
@@ -30,8 +29,18 @@ const deny = (status, code, reason) => { throw new StoreError(status, code, reas
 
 /* ---------------------------------------------------------------- charts -- */
 
-// Laying out the same text twice gives the same drawing, so the last few are kept.
+// Laying out the same text twice gives the same drawing, so the last few are kept: 60 at
+// most, and no more than about 1,000 companies between them, which is some 4 MB.
 const cache = new Map();
+const sizeOf = (laid) => laid.model?.entities.length ?? 0;
+function keep(key, laid) {
+  cache.set(key, laid);
+  let held = [...cache.values()].reduce((n, x) => n + sizeOf(x), 0);
+  for (const [old, x] of cache) {
+    if (cache.size === 1 || (cache.size <= 60 && held <= 1000)) break;
+    cache.delete(old); held -= sizeOf(x);
+  }
+}
 async function layOut(name, input, text, layoutHint) {
   const key = `${name}|${revOf(input ?? text)}|${JSON.stringify(layoutHint ?? null)}`;
   if (cache.has(key)) {
@@ -40,8 +49,7 @@ async function layOut(name, input, text, layoutHint) {
     return hit;
   }
   const r = await pool.run('open', { name, text, bytes: input }, { layoutHint });
-  cache.set(key, r);
-  if (cache.size > 60) cache.delete(cache.keys().next().value);
+  keep(key, r);
   return r;
 }
 
@@ -105,9 +113,12 @@ async function adopt(source, title) {
   const tidy = {};
   if (name !== made.model.diagram?.title) tidy.diagram = { title: name };
   // Spreadsheets spell countries out, some rows one way and some another; cards show codes.
-  const countries = REGISTER.test(source.name) ? made.model.entities.map((e) => ({ id: e.id, jurisdiction: e.jurisdiction && countryCode(e.jurisdiction) }))
-    .filter((e, i) => e.jurisdiction && e.jurisdiction !== made.model.entities[i].jurisdiction) : [];
-  if (countries.length) tidy.entities = countries;
+  if (REGISTER.test(source.name)) {
+    const { countryCode } = await import('../web/js/rows.mjs');
+    const countries = made.model.entities.map((e) => ({ id: e.id, jurisdiction: e.jurisdiction && countryCode(e.jurisdiction) }))
+      .filter((e, i) => e.jurisdiction && e.jurisdiction !== made.model.entities[i].jurisdiction);
+    if (countries.length) tidy.entities = countries;
+  }
   if (Object.keys(tidy).length) {
     const r = await pool.run('edit', { name: 'new.yaml', text }, tidy);
     if (r.yaml) text = r.yaml;
