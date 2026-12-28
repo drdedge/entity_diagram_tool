@@ -14,6 +14,28 @@ readable, it says so in plain English.
 
 ## Run it
 
+### On a Windows computer
+
+Unzip `structchart-win-x64.zip`, then in PowerShell, in that folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It installs for you alone, needs no administrator rights and downloads nothing: Node is in
+the package. Open **structchart** from the Start menu. Run the installer of a newer package to
+upgrade, and remove it from *Installed apps*. Charts are kept apart from the program, in
+`%LOCALAPPDATA%\structchart`, and stay when it is removed. That folder is not backed up; use
+`-DataDir` to choose another.
+
+The app listens to that computer only and asks for a key kept in your own profile, so other
+people signed in to the same machine cannot open your charts. If your organisation limits
+which programs may run, IT needs to allow `node.exe`, signed by the OpenJS Foundation.
+
+`node desktop/build.mjs` builds the package, on any system.
+
+### In a container
+
 ```sh
 docker compose up --build
 ```
@@ -65,17 +87,44 @@ as a non-root user and works with a read-only root filesystem; only `/data` is w
 | `WORKERS` | up to 2 | Layout threads |
 | `JOB_TIMEOUT_MS` | `20000` | Longest a single layout may take |
 | `MAX_BODY_MB` | `25` | Largest upload |
+| `ACCESS_KEY` | unset | Ask for this key before letting a browser in; the desktop install sets it |
 | `ANTHROPIC_API_KEY` | unset | Turns on *Ask Claude*, below |
 
 **There is no login.** Anyone who can reach the port can read and change every chart. Put
 it behind your single sign-on proxy, set `ALLOWED_HOSTS` to the public name, and run one
 replica per data volume. `GET /healthz` reports health.
 
-*Ask Claude* suggests fixes for problems in a chart. It is the only feature that sends
+*Ask Claude* suggests fixes for problems in a chart. It is the only feature of the app that sends
 chart contents elsewhere (to Anthropic), and it doesn't exist in the interface unless you
 set the key.
 
-## Command line and AI agents
+## AI agents
+
+Claude Code, Codex and other agents can draw a chart, look at it, check it and hand it to you.
+On Windows, `structchart.cmd connect` in the install folder sets up whichever you have. From a
+copy of this repository:
+
+```sh
+claude mcp add --scope user structchart -- node /path/to/structchart/src/cli.mjs mcp
+codex mcp add structchart -- node /path/to/structchart/src/cli.mjs mcp
+```
+
+Then ask, for example, *"Draw the group in register.xlsx, check it against the file and open it
+in structchart."* What makes that dependable:
+
+- **render** returns a picture the agent can see, whole or close up on one company.
+- **facts** returns every owner and percentage as data, with what each ultimate owner holds
+  through every route, to compare with the source.
+- **export** reads the finished PowerPoint file back and compares it with the data. **verify**
+  does the same for any deck, so it also finds hand edits and slides that are out of date.
+- **open_in_app** puts the chart in the app. If either of you changes it, the other sees it.
+
+Agents can use only the folder they are started in, and the app's charts.
+[Their instructions](server/agent-guide.md) tell them never to adjust a figure to make a check
+pass. **An agent sends what it reads to the company that runs it**, so check that this is
+allowed for your charts.
+
+## Command line
 
 ```sh
 node src/cli.mjs export samples/holdco-stack.yaml --out chart.pptx
@@ -84,8 +133,7 @@ node src/cli.mjs diff --from june.yaml --to september.yaml --render --out change
 node src/cli.mjs help
 ```
 
-Every command prints one JSON object and exits 0 only on success. `node src/cli.mjs mcp`
-offers the same commands to an AI agent over MCP (stdio), limited to the folder it starts in.
+Every command prints one JSON object and exits 0 only on success.
 
 ## The chart file
 
@@ -111,6 +159,7 @@ footnotes:
     server/    the web server, layout workers, chart storage, MCP server
     web/       the browser client, plain ES modules with no build step
     samples/   the examples on the start screen; all names are fictional
+    desktop/   the Windows package: launcher, installer and build
     docs/      how charts are arranged (layout-rules.md) and what a screen may show (ui-principles.md)
     themes/  templates/  schemas/  test/
 
@@ -120,4 +169,5 @@ npm run audit            # draws 600 generated groups and reports anything that 
 node test/web.e2e.mjs    # drives the editor in a browser (needs Playwright)
 ```
 
-MIT licensed.
+MIT licensed. Pictures for agents are drawn by
+[resvg](https://github.com/linebender/resvg) (MPL-2.0) with the Liberation Sans font (OFL 1.1).

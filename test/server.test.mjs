@@ -6,6 +6,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 
 const data = mkdtempSync(join(tmpdir(), 'structchart-'));
 let child, base, port;
@@ -75,7 +76,7 @@ test('no request can reach outside the workspace', async () => {
 });
 
 test('a symlink in the workspace is not followed', async () => {
-  symlinkSync('/etc/hostname', join(data, 'charts', 'link.yaml'));
+  symlinkSync(fileURLToPath(new URL('../package.json', import.meta.url)), join(data, 'charts', 'link.yaml'));
   assert.equal((await post('/api/open', { path: 'charts/link.yaml' })).status, 400);
 });
 

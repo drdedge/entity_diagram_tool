@@ -18,7 +18,8 @@ import { createStore, StoreError } from './store.mjs';
 import { facts, verifyDeck } from '../src/verify.mjs';
 
 const APP = fileURLToPath(new URL('..', import.meta.url));
-const ROOT = realpathSync(resolve(process.env.STRUCTCHART_ROOT || process.cwd()));
+// The native form, because on Windows it alone spells out short names such as C:\Users\LONGNA~1.
+const ROOT = realpathSync.native(resolve(process.env.STRUCTCHART_ROOT || process.cwd()));
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_FILE = 50 * 1024 * 1024, MAX_LINE = 64 * 1024 * 1024;
 const READABLE = ['.yaml', '.yml', '.json', '.csv', '.tsv', '.xlsx', '.xlsm'];
