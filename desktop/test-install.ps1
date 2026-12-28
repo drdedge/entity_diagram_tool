@@ -58,7 +58,10 @@ Start-Sleep -Seconds 1
 Install @('-From', $zip, '-InstallDir', $root, '-NoOpen')
 Check 'upgrading while an agent runs works' ((Get-Item (Join-Path $root 'current')).Target -ne $old)
 $status = & $cmd status | ConvertFrom-Json
-Check 'charts stay where they were put' ($status.data -eq $data)
+# Windows PowerShell spells out short names such as RUNNER~1, so compare like with like.
+$wanted = [IO.Path]::GetFullPath($data)
+Write-Host "charts: $($status.data)  wanted: $wanted"
+Check 'charts stay where they were put' ($status.data -eq $wanted)
 Check 'the old server was stopped' (-not $status.running)
 $url = & $cmd start
 $list = Invoke-RestMethod "${url}api/bootstrap" -WebSession $session
