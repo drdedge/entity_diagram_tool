@@ -1,10 +1,11 @@
-// The Layouts panel: other arrangements of the same chart, each drawn by the engine.
-// Looking is free: nothing is saved until one is chosen, and leaving stops the search.
+// The Design panel: how the chart looks, then other arrangements of it, each drawn by the
+// engine. Looking is free: nothing is saved until one is chosen, and leaving stops the search.
 import { renderSVG } from '/engine/render/svg.mjs';
 import { S, on } from './state.mjs';
-import { $, h, render, parseSVG, icon } from './dom.mjs';
-import { post } from './api.mjs';
+import { $, h, render, parseSVG, icon, toast } from './dom.mjs';
+import { post, toBase64 } from './api.mjs';
 import { commit, settled } from './edits.mjs';
+import { text, field, pick, pills, tick, more, SPACING, spacingOf } from './details.mjs';
 
 const FIELDS = ['row_target', 'box_width', 'rank_gap', 'sib_gap', 'comb_row_gap', 'external_gap'];
 const CFG = { rowTarget: 'row_target', boxWidth: 'box_width', rankGap: 'rank_gap', sibGap: 'sib_gap', combRowGap: 'comb_row_gap', externalGap: 'external_gap' };
@@ -43,7 +44,7 @@ async function search() {
   const me = ++run;
   found = []; looking = true; forRev = S.doc?.rev;
   draw();
-  if (!await settled() || me !== run) return;
+  if (!await settled() || me !== run || !S.geometry) { if (me === run) stop(); return; }
   forRev = S.doc.rev;
   const seen = [look(S.geometry)], errors = (p) => [...(p.findings ?? []), ...(p.assertions ?? [])].filter((f) => (f.severity ?? 'error') === 'error').length;
   const now = errors(S.payload);
@@ -67,21 +68,51 @@ const thumb = (geo) => { const s = parseSVG(renderSVG(geo)); s.removeAttribute('
 const thumbs = new WeakMap();
 const picture = (geo) => { if (!thumbs.has(geo)) thumbs.set(geo, thumb(geo)); return thumbs.get(geo).cloneNode(true); };
 
+/* -------------------------------------------------------------- settings -- */
+async function useTemplate(file) {
+  toast('Reading the template…');
+  const r = await post('/api/template', { name: file.name, data: await toBase64(file) });
+  if (!r.ok) { toast(`That template could not be used. ${r.reason}`, { kind: 'error' }); return; }
+  if (!S.boot.themes.includes(r.theme)) S.boot.themes.push(r.theme);
+  if (await commit({ diagram: { theme: r.theme, target: { template: r.template } } })) toast('Your template’s colours and fonts are now used here and in the PowerPoint download.');
+}
+const themeName = (t) => { const n = t.split('@')[0]; return n === 'house-default' ? 'Standard' : n.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()); };
+const LABELS = [['show', 'Show'], ['grey-100', 'Grey'], ['suppress-100', 'Hide']];
+function settings() {
+  const d = S.model.diagram, set = (fields) => { commit({ diagram: fields }); return null; };
+  const widths = S.theme?.box?.width_ladder ?? [], size = S.model.layout_hint?.box_width, label = d.label_policy ?? 'grey-100', inCard = d.pct_position === 'box';
+  const upload = h('input', { type: 'file', accept: '.potx,.pptx', hidden: true, key: 'chart:file', onchange: (e) => { if (e.target.files[0]) useTemplate(e.target.files[0]); e.target.value = ''; } });
+  return [pills('chart:spacing', 'Spacing', SPACING, spacingOf(d.density) ?? 1, (v) => set({ density: v === 1 ? null : v })),
+    S.boot.themes.length > 1 ? field('Colours and fonts', pick('chart:theme', d.theme ?? 'house-default@1.0', S.boot.themes.map((t) => [t, themeName(t)]), (v) => {
+      const own = S.boot.templates.find((t) => t === `${v.split('@')[0]}.potx`);
+      set({ theme: v, target: { template: own ?? null } });
+    })) : null,
+    h('button.small', { type: 'button', key: 'chart:upload', onclick: () => $('pane-layouts').querySelector('[data-key="chart:file"]').click() }, icon('upload'), 'Use my PowerPoint template…'), upload,
+    more('chart:more', 'Percentages and card size', [
+      [label !== 'grey-100' && `100% labels: ${LABELS.find(([v]) => v === label)?.[1].toLowerCase()}`, pills('chart:labels', '100% labels', LABELS, label, (v) => set({ label_policy: v }))],
+      [inCard && '% in the card', pills('chart:pos', 'Show the %', [['line', 'On the line'], ['box', 'In the card']], inCard ? 'box' : 'line', (v) => set({ pct_position: v === 'line' ? null : v }))],
+      [d.dual_pct && 'voting %', tick('chart:dual', 'Show voting % beside the share', !!d.dual_pct, (v) => set({ dual_pct: v || null }))],
+      [[d.comb_max && `${d.comb_max} per row`, size && 'card width set'].filter(Boolean).join(', '), h('div.two', field('Most cards in a row', text('chart:max', d.comb_max, (t) => { if (t && !(Number.isInteger(+t) && +t >= 2)) return 'Enter a whole number, 2 or more.'; return set({ comb_max: t ? Number(t) : null }); }, { inputmode: 'numeric', placeholder: '6' })),
+        widths.length > 1 ? field('Card width', pick('chart:width', size ?? '', [['', 'Automatic'], ...widths.map((w, i) => [w, i === 0 ? 'Narrowest' : i === widths.length - 1 ? 'Widest' : `Size ${i + 1} of ${widths.length}`])], (v) => commit({ layout_hint: { box_width: v ? Number(v) : null, model_hash: null } }))) : null)]])];
+}
+
+/* ----------------------------------------------------------------- panel -- */
 function draw() {
-  if (S.tab !== 'layouts' || !S.geometry) return;
+  if (S.tab !== 'layouts' || !S.model) return;
   const hint = S.model.layout_hint, chosen = hint && FIELDS.some((f) => hint[f] !== undefined);
-  render($('pane-layouts'), h('p.hint', 'The same chart, arranged differently. Click one to use it.'),
+  render($('pane-layouts'), settings(), S.geometry ? [h('h3', 'Layout'),
     chosen ? h('button.small', { type: 'button', key: 'auto', onclick: () => commit({ layout_hint: null }) }, 'Go back to the automatic layout') : null,
     h('ul.layouts', h('li', { key: 'now' }, h('div.layout.now', picture(S.geometry), h('span', icon('check'), 'In use now'))),
       found.map((f) => h('li', { key: JSON.stringify(f.hint) }, h('button.layout', { type: 'button', onclick: () => {
         stop();
         commit({ layout_hint: { ...Object.fromEntries(FIELDS.map((k) => [k, null])), model_hash: null, ...f.hint } });
       } }, picture(f.geometry), h('span', wordsFor(f.geometry)))))),
-    looking ? h('p.looking', { key: 'busy' }, h('i.spinner'), 'Looking for other layouts…', h('button.link', { type: 'button', onclick: () => { stop(); draw(); } }, 'Stop'))
-      : !found.length ? h('p.hint', { key: 'none' }, 'This is the only arrangement that suits this chart. Spacing and Max per row, under Details, give finer control.') : null);
+    looking ? h('p.looking', { key: 'busy' }, h('i.spinner'), 'Looking for others…', h('button.link', { type: 'button', onclick: () => { stop(); draw(); } }, 'Stop'))
+      : !found.length ? h('p.hint', { key: 'none' }, 'No other layout suits this chart.') : null] : null);
 }
 export function mount() {
   on('tab', () => { if (S.tab === 'layouts' && S.doc) { if (forRev !== S.doc.rev || !found.length) search(); else draw(); } else stop(); });
-  on('doc', (e) => { if (S.tab === 'layouts' && !e?.optimistic && S.doc && forRev !== S.doc.rev) search(); });
+  on('doc', (e) => { if (S.tab === 'layouts' && !e?.optimistic && S.doc && forRev !== S.doc.rev) search(); else draw(); });
+  on('theme', draw);
   on('open', () => { stop(); found = []; forRev = null; });
 }

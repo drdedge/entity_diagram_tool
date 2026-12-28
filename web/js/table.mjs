@@ -75,7 +75,7 @@ function rowEl(row, r, isNew) {
   const about = (c) => (c === 'pct' && wrong ? { class: wrong.error ? 'off' : 'odd', title: wrong.message } : {});
   return h('tr', { key: isNew ? 'new' : `r:${at.id}:${at.owner ?? ''}`, class: isNew ? 'new' : S.sel.some((s) => s.id === at.id) ? 'on' : at.first ? null : 'more' },
     COLUMNS.map((c, i) => h(`td.${c}`, about(c), h('input', { type: 'text', key: `${isNew ? 'new' : `${at.id}:${at.owner}`}:${c}`, value: row[c], 'data-shown': row[c], 'data-r': r, 'data-c': i, autocomplete: 'off', spellcheck: 'false',
-      list: { owner: 'companyNames', role: 'roleNames', country: 'countries' }[c], placeholder: isNew && !i ? 'Add a company…' : null, inputmode: c === 'pct' ? 'decimal' : null,
+      list: { owner: 'companyNames', role: 'roleNames', country: 'countries' }[c], placeholder: isNew && !i ? 'Add or paste rows…' : null, inputmode: c === 'pct' ? 'decimal' : null,
       'aria-label': `${COLUMN_TITLES[c]}, row ${r + 1}`, onkeydown: key, onpaste: paste, onblur: (e) => save(e.target),
       onclick: (e) => { if (arrived === e.target && e.target.selectionStart === e.target.selectionEnd) e.target.select(); arrived = null; }, // the first click takes the whole cell
       onfocus: (e) => { const el = e.target; el.select(); arrived = el; if (at && last !== at.id) { last = at.id; select({ type: 'node', id: at.id }); if (!view.fitted) reveal('node', at.id); } } }))),
@@ -88,8 +88,7 @@ function draw() {
   if (S.tab !== 'table' || !S.model) return;
   const rows = rowsOf(S.model);
   render($('companyNames'), companies().map((e) => h('option', { key: e.id, value: e.name })));
-  render($('pane-table'), h('p.hint', 'One row for each company and owner. Paste rows straight from Excel.'),
-    h('div.grid', { key: 'grid' }, h('table', h('thead', h('tr', COLUMNS.map((c) => h(`th.${c}`, { scope: 'col' }, COLUMN_TITLES[c])), h('th.act', h('span.sr', 'Remove')))),
+  render($('pane-table'), h('div.grid', { key: 'grid' }, h('table', h('thead', h('tr', COLUMNS.map((c) => h(`th.${c}`, { scope: 'col' }, COLUMN_TITLES[c])), h('th.act', h('span.sr', 'Remove')))),
       h('tbody', rows.map((r, i) => rowEl(r, i, false)), rowEl(draft, rows.length, true)))),
     h('div.row', { key: 'copy' }, h('button.small', { type: 'button', onclick: copyAll }, icon('copy'), 'Copy the table')));
 }

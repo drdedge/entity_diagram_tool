@@ -1,4 +1,4 @@
-// The start screen: begin a chart three ways, or go back to a recent one.
+// The start screen: begin a chart, or go back to a recent one.
 import { renderSVG } from '/engine/render/svg.mjs';
 import { S, emit } from './state.mjs';
 import { summary } from './checks.mjs';
@@ -7,7 +7,8 @@ import { get, post, postForFile, saveBlob, toBase64 } from './api.mjs';
 import { parseCells, readColumns, toRegister, COLUMNS, COLUMN_TITLES, EXAMPLE_CSV } from './rows.mjs';
 
 let go = () => {}; // (view, options) → the editor
-let find = '';
+let find = '', all = false;
+const FEW = 8;
 
 /* ------------------------------------------------------------- thumbnails -- */
 const drawings = new Map(), waiting = [];
@@ -29,7 +30,7 @@ async function work() {
   working--;
   work();
 }
-const thumb = (chart) => h('span.thumb', { key: `t:${chart.path}|${chart.modified}`, 'data-path': chart.path }, icon('chart', 28));
+const thumb = (chart) => h('span.thumb', { key: `t:${chart.path}|${chart.modified}`, 'data-path': chart.path, 'aria-hidden': 'true' }, icon('chart', 28));
 function lookForThumbs() {
   watcher?.disconnect();
   const all = new Map([...S.boot.charts, ...S.boot.samples].map((c) => [c.path, c]));
@@ -65,29 +66,28 @@ async function importData(name, data, title) {
   const { counts, findings = [] } = v.imported ?? {};
   const notes = findings.filter((f) => /^register-/.test(f.code ?? ''));
   go(v);
-  const { kind, text } = summary();
-  if (kind !== 'ok') emit('show', { tab: 'checks' }); // a list of what to correct is the next thing wanted
-  toast(`Imported ${plural(counts?.entities ?? v.model.entities.length, 'company', 'companies')}${kind === 'ok' ? '' : `, with ${text}`}.${notes.length ? ` ${notes[0].message}` : ''}`, { kind: notes.length ? 'warn' : '' });
+  if (summary().kind !== 'ok') emit('show', { tab: 'checks' }); // a list of what to correct is the next thing wanted
+  toast(`Imported ${plural(counts?.entities ?? v.model.entities.length, 'company', 'companies')}.${notes.length ? ` ${notes[0].message}` : ''}`, { kind: notes.length ? 'warn' : '',
+    actions: notes.length > 1 ? [[`All ${notes.length} notes`, () => dialog('Notes on the import', () => h('ul.plain', notes.map((f) => h('li', f.message))))]] : [] });
 }
 function cannotRead(v) {
   const why = [...new Set((v.findings ?? []).filter((f) => f.severity !== 'warn').map((f) => f.message))];
   dialog('That could not be turned into a chart', (close) => [
     h('ul.plain', (why.length ? why : [v.reason]).slice(0, 6).map((m) => h('li', m)), why.length > 6 ? h('li', `…and ${why.length - 6} more.`) : null),
-    h('p.hint', 'The sheet needs a heading row with at least “Company” and “Owned by”, and one row for each company and owner. “%”, “Country” and “Role” are optional.'),
-    h('div.dialog-actions', h('button', { type: 'button', onclick: example }, 'Download an example'), h('button.primary', { type: 'button', autofocus: true, onclick: () => close() }, 'OK'))]);
+    h('div.dialog-actions', h('button', { type: 'button', onclick: example }, 'Download an example'), h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); browse(); } }, 'Choose another file'))]);
 }
 const example = () => saveBlob(new Blob([EXAMPLE_CSV], { type: 'text/csv' }), 'Structure chart example.csv');
 const browse = () => { const f = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.yaml,.yml,.json', onchange: () => f.files[0] && importFile(f.files[0]) }); f.click(); };
 
 export function pasteBox(given = '') {
   return dialog('Paste from Excel', (close) => {
-    const area = h('textarea.paste', { rows: 5, autofocus: true, 'aria-label': 'Rows copied from Excel', placeholder: 'Click here and press Ctrl+V', spellcheck: 'false' });
+    const area = h('textarea.paste', { rows: 5, autofocus: true, 'aria-label': 'Rows copied from Excel', placeholder: 'Paste here', spellcheck: 'false' });
     const out = h('div.preview'), make = h('button.primary', { type: 'button', disabled: true }, 'Make the chart');
     const look = () => {
       const rows = parseCells(area.value), { map, heading } = readColumns(rows), body = heading ? rows.slice(1) : rows;
       const cols = COLUMNS.filter((c) => map[c] !== undefined), good = map.name !== undefined && body.length > 0;
       make.disabled = !good;
-      render(out, !rows.length ? h('p.hint', 'Copy one row for each company and owner: Company, Owned by, %. Country and Role are optional.')
+      render(out, !rows.length ? h('p.hint', 'One row for each company and owner: Company, Owned by, %. Country and Role are optional.')
         : !good ? h('p.warn-text', 'No company names found in that.')
           : [h('p.hint', `${plural(body.length, 'row')} found. Check the columns are right:`), h('table', h('thead', h('tr', cols.map((c) => h('th', COLUMN_TITLES[c])))),
             h('tbody', body.slice(0, 5).map((r) => h('tr', cols.map((c) => h('td', r[map[c]] ?? ''))))))]);
@@ -124,7 +124,7 @@ const manage = (c) => [
     refresh();
   } },
   { label: 'Duplicate', icon: 'copy', run: async () => { const r = await post('/api/duplicate', { path: c.path, title: `${c.title} (copy)` }); if (!r.ok) toast(r.reason, { kind: 'error' }); refresh(); } },
-  { label: 'Compare with…', icon: 'compare', run: async () => (await import('./compare.mjs')).compareWith({ path: c.path, title: c.title }) },
+  { label: 'Compare with another version…', icon: 'compare', run: async () => (await import('./compare.mjs')).compareWith({ path: c.path, title: c.title }) },
   { label: 'Download PowerPoint', icon: 'download', run: async () => { const r = await postForFile('/api/export', { path: c.path, format: 'pptx' }); if (r.ok && r.blob) saveBlob(r.blob, r.name); else toast('This chart has things to fix first. Open it to see them.', { kind: 'warn' }); } },
   '-',
   { label: 'Delete…', icon: 'trash', danger: true, run: async () => {
@@ -140,23 +140,23 @@ const card = (c, twin) => h('li', { key: c.path }, h('button.chart-card', { type
 /** The same example can ship in two formats; show it once. */
 const samples = () => { const seen = new Set(); return [...S.boot.samples].sort((a, b) => Number(/\.csv$/.test(a.path)) - Number(/\.csv$/.test(b.path))).filter((s) => !seen.has(s.title) && seen.add(s.title)); };
 
+/** What an example shows, without its made-up project name. */
+const kindOf = (title) => title.replace(/^[^:]+: ./, (m) => m.at(-1).toUpperCase());
+
 export function draw() {
   const { charts } = S.boot, twins = twinsOf(charts), q = find.trim().toLowerCase();
-  const list = q ? charts.filter((c) => c.title.toLowerCase().includes(q)) : charts;
+  const hits = q ? charts.filter((c) => c.title.toLowerCase().includes(q)) : charts, list = q || all ? hits : hits.slice(0, FEW);
+  const way = (cls, pic, label, hint, run) => h(`button.way${cls}`, { type: 'button', onclick: run }, icon(pic, 22), h('span', label, hint ? h('small', hint) : null));
   render($('start'), h('header', icon('chart', 22), h('strong', 'structchart')),
     h('div.start-body',
-      h('h1', 'Ownership charts for your deck'),
-      h('p.lead', 'List who owns what. The chart is laid out for you and downloads as a PowerPoint slide you can edit.'),
-      h('div.ways',
-        h('section.way', icon('table', 26), h('h2', 'Import a spreadsheet'), h('p', 'Excel or CSV, one row for each company and owner. Drop a file anywhere on this page.'),
-          h('div.way-actions', h('button.primary', { type: 'button', onclick: browse }, 'Choose a file'), h('button', { type: 'button', onclick: () => pasteBox() }, 'Paste from Excel')),
-          h('button.link', { type: 'button', onclick: example }, 'Download an example')),
-        h('section.way', icon('plus', 26), h('h2', 'Start blank'), h('p', 'Type the top company, press Enter, and keep adding. No drawing needed.'),
-          h('div.way-actions', h('button.primary', { type: 'button', onclick: blank }, 'New chart'))),
-        h('section.way.templates', h('h2', 'Start from an example'), h('ul', samples().slice(0, 4).map((s) => h('li', { key: s.path }, h('button.chart-card', { type: 'button', onclick: () => useSample(s) }, thumb(s), h('span.name', s.title))))))),
-      charts.length ? h('div.recent-head', { key: 'rh' }, h('h2', 'Recent charts'), charts.length > 8 ? h('label.search', icon('search'), h('input', { type: 'search', key: 'find', placeholder: 'Find a chart', 'aria-label': 'Find a chart', value: find, oninput: (e) => { find = e.target.value; draw(); } })) : null) : null,
-      charts.length ? h('ul.recent', { key: 'rl' }, list.map((c) => card(c, twins(c)))) : null,
-      charts.length && !list.length ? h('p.hint', `No chart called “${find}”.`) : null));
+      h('h1', 'Make an ownership chart for PowerPoint'),
+      h('div.ways', way('.primary', 'table', 'Import a spreadsheet', 'Excel or CSV, or drop it here', browse), way('', 'copy', 'Paste from Excel', null, () => pasteBox()), way('', 'plus', 'Blank chart', null, blank)),
+      h('button.link', { type: 'button', onclick: example }, 'Download an example spreadsheet'),
+      charts.length ? [h('div.start-head', { key: 'rh' }, h('h2', 'Recent charts'), charts.length > FEW ? h('label.search', icon('search'), h('input', { type: 'search', key: 'find', placeholder: 'Find a chart', 'aria-label': 'Find a chart', value: find, oninput: (e) => { find = e.target.value; draw(); } })) : null),
+        h('ul.cards.recent', { key: 'rl' }, list.map((c) => card(c, twins(c)))),
+        !hits.length ? h('p.hint', `No chart called “${find}”.`) : list.length < hits.length ? h('button.small', { type: 'button', key: 'all', onclick: () => { all = true; draw(); } }, `Show all ${hits.length} charts`) : null] : null,
+      h('div.start-head', { key: 'eh' }, h('h2', 'Examples')),
+      h('ul.cards.templates', { key: 'el' }, samples().slice(0, 4).map((s) => h('li', { key: s.path }, h('button.chart-card', { type: 'button', title: s.title, onclick: () => useSample(s) }, thumb(s), h('span.name', kindOf(s.title))))))));
   lookForThumbs();
 }
 export async function show() { $('start').hidden = false; await refresh(); }

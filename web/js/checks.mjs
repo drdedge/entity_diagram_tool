@@ -7,7 +7,6 @@ import { commit, settled } from './edits.mjs';
 import { splitEqually, addOwner, resetPosition, toggleMember, setCompany, removeSelected } from './actions.mjs';
 import { reveal } from './canvas.mjs';
 import { editShare } from './inline.mjs';
-import { equalShares, pctText } from './words.mjs';
 
 let cached = { payload: null, model: null, list: [] };
 /** Positions are re-applied on every change, so being "out of date" is not news. */
@@ -40,9 +39,9 @@ function aboutOf(subject) {
 export const problemsOn = (id) => problems().filter((p) => p.about.includes(id));
 export function summary() {
   const list = problems(), must = list.filter((p) => p.error).length, may = list.length - must;
-  if (must) return { kind: 'bad', text: `${plural(must, 'thing')} to fix`, count: list.length };
+  if (must) return { kind: 'bad', text: `${plural(must, 'thing')} to fix`, count: must };
   if (may) return { kind: 'warn', text: `${plural(may, 'thing')} to check`, count: may };
-  return { kind: 'ok', text: 'Ready to export', count: 0 };
+  return { kind: 'ok', text: 'Ready to download', count: 0 };
 }
 
 /* ----------------------------------------------------------------- fixes -- */
@@ -54,7 +53,7 @@ function fixesFor(p) {
   if (code === 'ownership-sum-over' || code === 'ownership-sum-under') {
     if (owners.length === 1) out.push(['Set to 100%', () => splitEqually(id)]);
     else {
-      out.push([`Split equally (${equalShares(owners.length).map(pctText).join(' / ')})`, () => splitEqually(id)]);
+      out.push(['Edit the shares', to(id, 'pct')]); // which also offers an equal split
       out.push(['Scale to 100%', () => { // the last share takes the rounding
         const pcts = owners.map((x) => Math.round(((x.pct ?? 0) / sum) * 10000) / 100);
         pcts[pcts.length - 1] = Math.round((100 - pcts.slice(0, -1).reduce((a, b) => a + b, 0)) * 100) / 100;
@@ -118,7 +117,7 @@ async function ask(p) {
 
 /* ----------------------------------------------------------------- panel -- */
 let about = null;
-function focusOn(p) {
+export function focusOn(p) {
   const edge = holding(p.subject);
   if (edge) { select({ type: 'edge', id: edgeId(edge.parent, edge.child) }); reveal('edge', p.subject); }
   else if (p.about.length) { select(p.about.map((id) => ({ type: 'node', id }))); if (cardOf(p.about[0])) reveal('node', p.about[0]); }
@@ -137,21 +136,24 @@ export function draw() {
   const host = $('pane-checks');
   if (S.tab !== 'checks' || !S.model) return;
   const list = problems(), must = list.filter((p) => p.error), may = list.filter((p) => !p.error);
-  const section = (title, sub, items) => items.length > 0 && [h('h3', title), h('p.hint', sub), h('ul.checks', items.map(row))];
-  render(host, list.length ? [section('Fix before exporting', 'A draft can still be downloaded, with a watermark.', must),
-    section('Worth a look', 'These do not stop you exporting.', may)]
-    : h('div.empty', icon('check', 28), h('h3', 'Ready to export'), h('p', 'Ownership adds up and everything on the slide is readable.')));
+  const section = (title, items) => items.length > 0 && [h('h3', title), h('ul.checks', items.map(row))];
+  render(host, list.length ? [section('Fix before downloading', must), section('Worth a look, but optional', may)]
+    : h('div.empty', icon('check', 28), h('h3', 'Ready to download'), h('p', 'Ownership adds up and everything on the slide is readable.')));
 }
 export function mount() {
   const update = () => {
     if (!S.model) return;
     const s = summary(), chip = $('statusChip'), n = $('checksCount');
     chip.className = s.kind;
-    render(chip, icon(s.kind === 'ok' ? 'check' : 'alert'), h('span', s.text));
+    const [, number, words] = /^(\d*)(.*)$/.exec(s.text); // a phone has room for the number only
+    render(chip, icon(s.kind === 'ok' ? 'check' : 'alert'), h('span', number, h('span.words', words)));
     n.textContent = s.count || ''; n.className = `count ${s.kind}`;
+    tab();
     draw();
   };
+  // With nothing to check there is no tab for it: the chip in the top bar says so.
+  const tab = () => { $('tab-checks').hidden = !problems().length && S.tab !== 'checks'; };
   on('doc', update);
-  on('tab', draw);
+  on('tab', () => { tab(); draw(); });
   on('show', ({ about: id }) => { about = id ?? null; draw(); if (id) document.querySelector('.check.about')?.scrollIntoView({ block: 'nearest' }); });
 }

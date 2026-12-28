@@ -27,9 +27,8 @@ export async function compareWith(chart) {
       if (!READS.test(f.name)) { toast('Choose an Excel (.xlsx), CSV or chart file.', { kind: 'warn' }); return; }
       close({ version: { name: f.name, data: await toBase64(f) }, title: f.name });
     } });
-    return [h('p', `See what was added, removed and changed between “${chart.title}” and another version of it.`),
-      others.length ? [others.length > 7 ? h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Find a chart', 'aria-label': 'Find a chart', oninput: (e) => show(e.target.value) })) : null, list]
-        : h('p.hint', 'There are no other charts here yet. Before a round of changes, duplicate the chart from its ⋯ menu on the first screen, and you can compare the two later.'),
+    return [others.length ? [others.length > 7 ? h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Find a chart', 'aria-label': 'Find a chart', oninput: (e) => show(e.target.value) })) : null, list]
+        : h('p.hint', 'There are no other charts here yet. To keep a version to compare with, duplicate this one from its ⋯ menu under All charts.'),
       h('button.pick', { type: 'button', onclick: () => file.click() }, icon('file'), 'Choose a file: Excel, CSV or a chart file'), file];
   });
   if (picked) await result({ version: picked.version, title: picked.title }, { version: chart.path, title: chart.title });

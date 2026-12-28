@@ -5,7 +5,7 @@ import { $, h, menu, dialog, toast, icon } from './dom.mjs';
 import { postForFile, saveBlob, toBase64 } from './api.mjs';
 import { settled } from './edits.mjs';
 import { closeInline } from './inline.mjs';
-import { problems } from './checks.mjs';
+import { problems, focusOn } from './checks.mjs';
 
 export const fileNameFor = (title, ext) => `${title.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 100) || 'chart'}.${ext}`;
 const fileName = (ext) => fileNameFor(S.model.diagram.title, ext);
@@ -24,7 +24,7 @@ export async function download(options) {
     const r = await postForFile('/api/export', { path: S.doc.path, ...options });
     if (r.ok && r.blob) {
       saveBlob(r.blob, r.name);
-      toast(options.format === 'pptx' ? 'PowerPoint downloaded. Every box and line in it can be edited.' : 'Downloaded.');
+      toast(options.format === 'pptx' ? 'PowerPoint downloaded.' : 'Downloaded.');
     } else await refused(r, options);
   } finally { btn.classList.remove('working'); btn.disabled = false; }
 }
@@ -34,14 +34,12 @@ async function refused(r, options) {
   const must = problems().filter((p) => p.error);
   if (!must.length || r.code !== 'gate-failed') { toast(`The download did not work. ${r.reason ?? ''}`, { kind: 'error' }); return; }
   const canSplit = splitOffer() && options.format === 'pptx' && !options.split;
-  await dialog('Not ready to export yet', (close) => {
-    const show = h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); emit('show', { tab: 'checks' }); } }, 'Show me');
-    return [h('p', must.length === 1 ? 'One thing needs fixing first:' : `${must.length} things need fixing first:`),
-      h('ul.plain', must.slice(0, 5).map((p) => h('li', p.message))),
+  await dialog(must.length === 1 ? 'Fix this before downloading' : `Fix these ${must.length} things before downloading`, (close) => {
+    const show = h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); focusOn(must[0]); emit('show', { tab: 'checks', about: must[0].about[0] }); } }, 'Show me');
+    return [h('ul.plain', must.slice(0, 5).map((p) => h('li', p.message))),
       h('div.dialog-actions',
-        h('button', { type: 'button', onclick: () => { close(); download({ ...options, draft: true }); } }, 'Download a draft'),
-        canSplit ? h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); download({ ...options, split: true }); } }, 'Split into several slides') : show),
-      h('p.hint', 'A draft has a watermark across it.')];
+        h('button', { type: 'button', onclick: () => { close(); download({ ...options, draft: true }); } }, 'Download a watermarked draft'),
+        canSplit ? h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); download({ ...options, split: true }); } }, 'Split into several slides') : show)];
   });
 }
 
@@ -83,16 +81,16 @@ export function updateDeck(given) {
   return dialog('Update a chart in my existing deck', (close) => {
     const name = h('span', deck ? deck.name : 'Choose a deck (.pptx)…'), go = h('button.primary', { type: 'button', disabled: !deck }, 'Update and download');
     const file = h('input', { type: 'file', accept: '.pptx', hidden: true, onchange: () => { deck = file.files[0]; if (deck) { name.textContent = deck.name; go.disabled = false; } } });
-    const slide = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Find it for me' });
+    const slide = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Found automatically' });
     go.onclick = async () => {
       const n = slide.value.trim();
       if (n && !/^[1-9]\d*$/.test(n)) { slide.classList.add('bad'); slide.focus(); return; }
       close();
       await download({ format: 'pptx', into: await toBase64(deck), ...(n && { slide: Number(n) }) });
     };
-    return [h('p', 'The chart is redrawn on the slide that already has it. Everything else in the deck is left alone. You get an updated copy; the original file does not change.'),
+    return [h('p', 'Only the chart’s own slide is redrawn. You get a copy; your file is not changed.'),
       h('button.pick', { type: 'button', autofocus: true, onclick: () => file.click() }, icon('file'), name), file,
-      h('label.field', h('span', 'Slide number'), slide),
+      h('label.field', h('span', 'Slide number (optional)'), slide),
       h('div.dialog-actions', h('button', { type: 'button', onclick: () => close() }, 'Cancel'), go)];
   });
 }
@@ -105,14 +103,12 @@ export function mount() {
   on('split', () => download({ format: 'pptx', split: true }));
   $('btnExport').onclick = () => download({ format: 'pptx' });
   $('btnExportMore').onclick = (e) => menu(e.currentTarget, [
-    { label: 'PowerPoint', hint: 'Boxes and lines you can edit', icon: 'download', run: () => download({ format: 'pptx' }) },
     splitOffer() ? { label: 'PowerPoint, split into several slides', hint: S.payload.split.reason, icon: 'download', run: () => download({ format: 'pptx', split: true }) } : null,
-    problems().some((p) => p.error) ? { label: 'Draft PowerPoint', hint: 'As it is now, with a watermark', icon: 'download', run: () => download({ format: 'pptx', draft: true }) } : null,
-    { label: 'Update a chart in my existing deck…', icon: 'file', run: () => updateDeck() },
-    { label: 'Show what changed…', hint: 'Against another chart or a file', icon: 'compare', run: compareThis }, '-',
-    { label: 'Copy image', icon: 'copy', run: copyImage },
-    { label: 'Picture (PNG)', hint: 'For documents and email', icon: 'image', run: () => png(2) }, { label: 'Large picture (PNG)', hint: 'For print', icon: 'image', run: () => png(4) },
+    problems().some((p) => p.error) ? { label: 'Draft PowerPoint', hint: 'With a watermark', icon: 'download', run: () => download({ format: 'pptx', draft: true }) } : null,
+    { label: 'Update a chart in my existing deck…', icon: 'file', run: () => updateDeck() }, '-',
+    { label: 'Copy as a picture', icon: 'copy', run: copyImage },
+    { label: 'Picture (PNG)', icon: 'image', run: () => png(2) }, { label: 'Large picture for print (PNG)', icon: 'image', run: () => png(4) },
     { label: 'Drawing (SVG)', icon: 'image', run: () => download({ format: 'svg', draft: problems().some((p) => p.error) }) }, '-',
-    { label: 'Chart file (YAML)', hint: 'To keep, or to open here later', icon: 'file', run: () => download({ format: 'yaml' }) },
+    { label: 'Chart file, to open here later (YAML)', icon: 'file', run: () => download({ format: 'yaml' }) },
   ]);
 }

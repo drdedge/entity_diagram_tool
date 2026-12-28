@@ -1,9 +1,9 @@
 // Small controls over the canvas: "+" buttons on the card under the pointer, and a bar
 // of actions for whatever is selected.
-import { S, on, emit, select, selectedCompanies, onlySelected, company, nameOf, holding, groups, perimeters, cardOf } from './state.mjs';
+import { S, on, emit, select, selectedCompanies, onlySelected, company, companies, nameOf, holding, groups, perimeters, cardOf } from './state.mjs';
 import { $, h, icon, iconButton, menu, render, plural } from './dom.mjs';
 import { screenBox, textSize } from './canvas.mjs';
-import { newSubsidiary, newOwner, editName, editShare } from './inline.mjs';
+import { newSubsidiary, newOwner, editShare } from './inline.mjs';
 import { setRole, removeSelected, createOutline, setOutline, align, resetPosition, isMoved, rowOf, moveAlong } from './actions.mjs';
 import { ROLES, roleOf, roleWord, roleSwatch, pctText } from './words.mjs';
 
@@ -28,8 +28,10 @@ function placePlus() {
   if (!b) return;
   host.dataset.id = id;
   const [up, down] = host.children;
-  const out = b.h < 80 ? 11 : 0; // on a small card they sit outside, clear of the name and of the % beside the line
-  up.style.left = down.style.left = `${b.x + b.w / 2 - out}px`;
+  const named = companies().length < 2; // on the first card, say what each of them does
+  const out = b.h < 80 || named ? 11 : 0; // on a small card they sit outside, clear of the name and of the % beside the line
+  host.classList.toggle('named', named);
+  up.style.left = down.style.left = `${b.x + b.w / 2 - (named ? 0 : out)}px`;
   up.style.top = `${b.y - out}px`;
   down.style.top = `${b.y + b.h + out}px`;
   up.title = `Add an owner of ${nameOf(id)}`; down.title = `Add a subsidiary of ${nameOf(id)}`;
@@ -54,14 +56,14 @@ function drawBar() {
   const rule = () => h('i.rule');
   const del = iconButton('trash', 'Delete', () => removeSelected(), { class: 'danger' });
   const along = () => (rowOf(ids).length ? [iconButton('left', 'Move left (Shift + ←)', () => moveAlong(ids, -1)), iconButton('right', 'Move right (Shift + →)', () => moveAlong(ids, 1))] : []);
-  const details = h('button.only-narrow', { type: 'button', onclick: () => emit('show', { tab: 'details' }) }, 'Edit');
+  const details = h('button.to-details', { type: 'button', onclick: () => emit('show', { tab: 'details' }) }, 'Edit');
   let items;
   if (ids.length === 1 && S.sel.length === 1) {
-    const [id] = ids;
-    items = [b('Subsidiary', 'plus', () => newSubsidiary(id)), b('Owner', 'plus', () => newOwner(id)), rule(), b('Rename', null, () => editName(id)), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), along(),
+    const [id] = ids, row = along();
+    items = [b('Subsidiary', 'plus', () => newSubsidiary(id)), b('Owner', 'plus', () => newOwner(id)), row.length ? [rule(), row] : null,
       isMoved(id) ? b('Reset position', null, () => resetPosition(ids)) : null, details, rule(), del];
   } else if (ids.length > 1) {
-    items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group box', 'group', (e) => outlineMenu(e, 'group', ids)), b('Outline', 'ring', (e) => outlineMenu(e, 'overlay', ids)),
+    items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group box', 'group', (e) => outlineMenu(e, 'group', ids)), b('Guarantor outline', 'ring', (e) => outlineMenu(e, 'overlay', ids)),
       b('Line up', 'down', (e) => menu(e, [{ label: 'In one row', run: () => align('row') }, { label: 'On one centre line', run: () => align('centre') },
         ids.length > 2 ? { label: 'Space evenly', run: () => align('spread') } : null, ids.some(isMoved) ? { label: 'Reset positions', run: () => resetPosition(ids) } : null]), '.flip'), along(), details, rule(), del];
   } else {
@@ -75,6 +77,7 @@ function drawBar() {
 
 export function mount() {
   $('plus').append(iconButton('plus', 'Add an owner', () => newOwner($('plus').dataset.id), { tabindex: -1 }), iconButton('plus', 'Add a subsidiary', () => newSubsidiary($('plus').dataset.id), { tabindex: -1 }));
+  for (const [i, words] of ['Owner', 'Subsidiary'].entries()) $('plus').children[i].append(h('span', words));
   $('plus').addEventListener('pointerenter', () => clearTimeout(hideTimer));
   $('plus').addEventListener('pointerover', () => clearTimeout(hideTimer));
   on('hover', (id) => {

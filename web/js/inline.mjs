@@ -81,7 +81,7 @@ export function editName(id, { fresh = false, starter = false, near, link } = {}
   if (!fresh) reveal('node', id);
   start({ type: 'node', id, near, value: fresh || starter ? '' : e.name, label: 'Company name', placeholder: starter ? 'Top company' : fresh ? 'Company name' : '',
     save: Object.assign((name) => (fresh && useExisting(id, name, link)) || commit({ entities: [{ id, name }] }, { amend: fresh }), { check: (t) => (t ? null : 'A company needs a name.') }),
-    hint: fresh || starter ? [h('kbd', 'Enter'), ' to finish', h('kbd', 'Tab'), ' to add another beside it', fresh ? [h('kbd', 'Esc'), ' to cancel'] : null] : null,
+    hint: fresh ? [h('kbd', 'Enter'), ' to finish', h('kbd', 'Tab'), ' to add another beside it', h('kbd', 'Esc'), ' to cancel'] : starter ? [h('kbd', 'Enter'), ' to finish'] : null,
     cancel: fresh ? undo : null,
     next: () => startNew(addSibling(id), id, 'beside', linkOf(id)) });
 }
