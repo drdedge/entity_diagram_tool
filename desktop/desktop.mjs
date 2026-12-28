@@ -103,8 +103,10 @@ function browse(url) {
 async function stop() {
   const { port, running } = await find();
   if (!running) return console.log('structchart is not running.');
-  await ask(port, '/api/quit', { method: 'POST', body: '{}' });
-  for (let i = 0; i < 80 && await who(port) === 'ours'; i++) await pause(100);
+  const { pid } = await (await ask(port, '/api/quit', { method: 'POST', body: '{}' })).json();
+  // Until the program itself has gone Windows keeps its files locked, which an upgrade would trip over.
+  const there = async () => { if (!pid) return await who(port) === 'ours'; try { return process.kill(pid, 0); } catch { return false; } };
+  for (let i = 0; i < 80 && await there(); i++) await pause(100);
   return console.log('structchart has stopped.');
 }
 

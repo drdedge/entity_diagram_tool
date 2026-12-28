@@ -498,4 +498,4 @@ function stop() {
 }
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop);
 // Windows has no polite signal, so the desktop launcher asks instead.
-if (config.accessKey) POST['/api/quit'] = async () => { setTimeout(stop, 100); return { ok: true }; };
+if (config.accessKey) POST['/api/quit'] = async () => { setTimeout(stop, 100); return { ok: true, pid: process.pid }; };
