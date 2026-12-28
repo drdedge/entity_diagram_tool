@@ -1,5 +1,7 @@
-// Model layer: load, schema-validate, hash, build the ownership graph, lint.
-// FR-15/17, R8, R11 (hashing is over a canonical form so it is order-independent).
+// The model layer: parse, check against the schema, hash, build the ownership graph, lint.
+// Finding messages are read by people who know their deal, not this code: they name
+// companies, say what is wrong and what to do. The machine-readable part is `code`,
+// `severity` and `subject` (an id, "parent->child", or a setting name).
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
@@ -7,12 +9,12 @@ import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { resolveBadges } from './theme.mjs';
 
-const SCHEMA = JSON.parse(readFileSync(new URL('../../schemas/model.schema.json', import.meta.url), 'utf8'));
-const ajv = new Ajv({ allErrors: true, strict: false });
+export const MODEL_SCHEMA = JSON.parse(readFileSync(new URL('../../schemas/model.schema.json', import.meta.url), 'utf8'));
+const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
 addFormats(ajv);
-const validate = ajv.compile(SCHEMA);
+const validate = ajv.compile(MODEL_SCHEMA);
 
-/** Canonical JSON: keys sorted recursively, so the hash is stable (R11.4). */
+/** JSON with keys sorted at every level, so equal content gives equal text. */
 export function canonical(v) {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
   if (v && typeof v === 'object') {
@@ -20,23 +22,17 @@ export function canonical(v) {
   }
   return JSON.stringify(v === undefined ? null : v);
 }
+
+/** Identity of the chart's content. Comments and hand placement are left out: a nudged
+ * box is still the same chart, and refreshing it in a deck must recognise it. */
 export function modelHash(model) {
-  // Review comments, pins, route hints and the layout hint do not change the
-  // chart identity: a comment, a nudged box, a nudged bus bar or a pick among
-  // the search's own legal layouts is the same chart (and in-place refresh
-  // stays stable across all four). Everything else — including diagram.density
-  // and diagram.pct_position — is identity.
   const { annotations, pins, routes, layout_hint, ...rest } = model;
   return 'sha256:' + createHash('sha256').update(canonical(rest)).digest('hex');
 }
 
-/* ------------------------------------------------------------------ *
- * FR-28 density — the one place named values map to numbers.          *
- * ------------------------------------------------------------------ */
 export const DENSITY_NAMES = { comfortable: 1, compact: 0.6, dense: 0.25 };
 
-/** Resolve a model density value (name or number 0..1) to a number, or null when
- * absent/unusable. 1 = comfortable = today's behaviour exactly. */
+/** A density name or number as a number from 0 to 1, or null when absent or unusable. */
 export function resolveDensity(v) {
   if (v === undefined || v === null) return null;
   if (typeof v === 'string') return DENSITY_NAMES[v] ?? null;
@@ -44,37 +40,113 @@ export function resolveDensity(v) {
   return null;
 }
 
-/** Canonical composite key for a route hint (upsert/remove identity). */
+/** Identity of a route hint: one per parent and wrapped row. */
 export const routeKey = (r) => `${r.parent}:${r.row ?? 0}`;
 
-export function parseModel(text) {
-  const raw = YAML.parse(text);
-  return raw;
+export const parseModel = (text) => YAML.parse(text);
+
+export const loadModel = (path) => parseModel(readFileSync(path, 'utf8'));
+
+/* ---------------------------------------------------------------- schema -- */
+
+const show = (v) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t?.length > 40 ? `${t.slice(0, 40)}…` : t; };
+const quote = (v) => `"${show(v)}"`;
+const SECTION = { entities: 'companies', holdings: 'holdings', groups: 'groups', overlays: 'perimeters', footnotes: 'footnotes', callouts: 'callouts' };
+const TYPE = { number: 'a number', integer: 'a whole number', string: 'text', boolean: 'true or false', array: 'a list', object: 'a set of fields' };
+
+/** Where a schema error is, as a reader would say it. */
+function placeOf(path, doc) {
+  const [section, index] = path;
+  if (section === undefined) return 'the chart';
+  if (section === 'diagram') return 'the chart settings';
+  const item = Array.isArray(doc?.[section]) ? doc[section][index] : undefined;
+  if (index === undefined || item === undefined) return `the "${section}" section`;
+  const n = Number(index) + 1;
+  const nameOf = (id) => (Array.isArray(doc.entities) && doc.entities.find((e) => e?.id === id)?.name) || id || '?';
+  if (section === 'entities') return item?.name ? quote(item.name) : `company ${n}`;
+  if (section === 'holdings') return `the holding ${show(nameOf(item?.parent))} → ${show(nameOf(item?.child))}`;
+  const one = SECTION[section]?.replace(/s$/, '') ?? section;
+  return item?.label ? `the ${one} ${quote(item.label)}` : `${one} ${n}`;
 }
 
-export function loadModel(path) {
-  return parseModel(readFileSync(path, 'utf8'));
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+function sentenceFor(e, doc) {
+  const path = e.instancePath.split('/').slice(1);
+  const field = path.filter((x) => !/^\d+$/.test(x)).pop();
+  const at = placeOf(path, doc);
+  const the = field && path.length > 1 ? `"${field}" on ${at}` : cap(at);
+  const got = `it is ${quote(e.data)}`;
+  switch (e.keyword) {
+    case 'required': return `${cap(at)} ${path.length ? 'is missing' : 'has no'} "${e.params.missingProperty}"${path.length ? '' : ' section'}.`;
+    case 'additionalProperties': return `${cap(at)} has a field called "${e.params.additionalProperty}", which is not recognised. Check the spelling or remove it.`;
+    case 'type':
+      if (/pct$/.test(field) && typeof e.data === 'string') return `${the} must be a plain number, but ${got}. Write ${parseFloat(e.data) || 75}, without quotes or a % sign.`;
+      return `${the} must be ${TYPE[[e.params.type].flat()[0]] ?? e.params.type}, but ${e.data === null ? 'it is empty' : got}.`;
+    case 'enum': return `${the} must be one of ${e.params.allowedValues.join(', ')}, but ${got}.`;
+    case 'minimum': case 'maximum': return `${the} must be ${e.keyword === 'minimum' ? 'at least' : 'at most'} ${e.params.limit}, but ${got}.`;
+    case 'minLength': return `${the} is empty.`;
+    case 'maxLength': return `${the} is too long: the limit is ${e.params.limit} characters.`;
+    case 'minItems': return field === 'entities' ? 'The chart has no companies yet. Add at least one.' : `${the} needs at least ${e.params.limit} ${e.params.limit === 1 ? 'entry' : 'entries'}.`;
+    case 'maxItems': return `The chart has ${e.data.length.toLocaleString('en')} ${SECTION[field] ?? field}; the limit is ${e.params.limit.toLocaleString('en')}.`;
+    case 'pattern': return field === 'theme' ? `${the} must be a theme name and version such as house-default@1.0, but ${got}.`
+      : `${the} may only use letters, digits, dots, hyphens and underscores, and must start with a letter or digit, but ${got}.`;
+    case 'format': return `${the} must be a date such as 2026-06-30, but ${got}.`;
+    case 'oneOf': return field === 'density' ? `${the} must be comfortable, compact, dense, or a number from 0 to 1, but ${got}.` : `${the} is not in a form that is recognised.`;
+    default: return `${the} ${e.message}.`;
+  }
 }
 
-/** Structural (schema) validation. Duplicate ids survive YAML parsing as list items. */
-export function schemaErrors(raw) {
-  if (validate(raw)) return [];
-  return validate.errors.map((e) => ({
-    code: 'schema',
-    severity: 'error',
-    subject: (e.instancePath || '/').slice(1) || '(root)',
-    message: `${e.instancePath || '/'} ${e.message}`,
-  }));
+/** Validator errors as findings. `subject` is the path of the offending value. */
+export function explainSchemaErrors(errors, doc, code = 'schema') {
+  const seen = new Set();
+  return errors.filter((e) => !/\/(oneOf|anyOf)\/\d/.test(e.schemaPath)).map((e) => ({
+    code, severity: 'error', subject: e.instancePath.slice(1) || '(root)', message: sentenceFor(e, doc),
+  })).filter((f) => !seen.has(f.message) && seen.add(f.message));
 }
 
-/** Build the derived graph: maps, parents/children, ranks, roots. */
+export const schemaErrors = (raw) => (validate(raw) ? [] : explainSchemaErrors(validate.errors, raw));
+
+/* ----------------------------------------------------------------- graph -- */
+
+/** One ownership loop among the holdings not in `skip`, as a list of holdings, or null. */
+function findLoop(ids, children, skip) {
+  const state = new Map();
+  const trail = [];
+  const visit = (id) => {
+    state.set(id, 1);
+    for (const h of children.get(id)) {
+      if (skip.has(h)) continue;
+      if (state.get(h.child) === 1) {
+        const from = trail.findIndex((x) => x.parent === h.child);
+        return [...(from < 0 ? [] : trail.slice(from)), h];
+      }
+      if (state.has(h.child)) continue;
+      trail.push(h);
+      const found = visit(h.child);
+      if (found) return found;
+      trail.pop();
+    }
+    state.set(id, 2);
+    return null;
+  };
+  for (const id of ids) {
+    const found = state.has(id) ? null : visit(id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * The derived graph. In a loop of cross-holdings the smallest stake is taken as the one
+ * that points back up (`back` holds those holdings), so the main line of ownership still
+ * runs down the page. `cycle` lists the ids in any loop.
+ */
 export function buildGraph(raw) {
-  const entities = raw.entities || [];
   const byId = new Map();
-  for (const e of entities) if (!byId.has(e.id)) byId.set(e.id, e);
+  for (const e of raw.entities || []) if (!byId.has(e.id)) byId.set(e.id, e);
 
-  const children = new Map();
-  const parents = new Map();
+  const children = new Map(), parents = new Map();
   for (const id of byId.keys()) { children.set(id, []); parents.set(id, []); }
 
   const holdings = (raw.holdings || []).map((h, i) => ({ ...h, __i: i, id: `${h.parent}->${h.child}` }));
@@ -85,274 +157,254 @@ export function buildGraph(raw) {
     }
   }
 
-  // Longest-path rank so a child always sits strictly below every parent (DL-1).
+  const back = new Set(), cycle = [];
+  const tops = [...byId.keys()].filter((id) => !parents.get(id).length);
+  const start = [...tops, ...byId.keys()];
+  for (let loop; (loop = findLoop(start, children, back));) {
+    cycle.push(...loop.map((h) => h.parent));
+    back.add(loop.reduce((least, h) => ((h.pct ?? 100) <= (least.pct ?? 100) ? h : least)));
+  }
+
+  // Longest-path rank, so a company always sits below every one of its owners.
   const rank = new Map();
-  const cycle = [];
-  const state = new Map();
-  const depth = (id, stack) => {
-    if (state.get(id) === 2) return rank.get(id);
-    if (state.get(id) === 1) {
-      // Record the WHOLE loop, not just the node the walk came back to: the lint says
-      // "circular ownership involving: …", and it has to be able to list them.
-      const i = stack.indexOf(id);
-      for (const x of (i === -1 ? [id] : stack.slice(i))) cycle.push(x);
-      return 0;
-    }
-    state.set(id, 1);
-    stack.push(id);
+  const depth = (id) => {
+    if (rank.has(id)) return rank.get(id);
     let r = 0;
-    for (const h of parents.get(id) || []) {
-      const e = byId.get(h.parent);
-      if (e && e.external) continue; // externals are placed relative to their child
-      r = Math.max(r, depth(h.parent, stack) + 1);
+    for (const h of parents.get(id)) {
+      if (back.has(h) || byId.get(h.parent).external) continue; // third parties are placed relative to what they own
+      r = Math.max(r, depth(h.parent) + 1);
     }
-    stack.pop();
-    state.set(id, 2);
     rank.set(id, r);
     return r;
   };
-  for (const id of [...byId.keys()]) depth(id, []);
+  for (const id of byId.keys()) depth(id);
 
-  // DL-10: external parties sit one level above their shallowest child, side-anchored.
+  // A third party sits one row above the highest company it owns.
   for (const [id, e] of byId) {
     if (!e.external) continue;
-    const kids = children.get(id) || [];
-    const r = kids.length ? Math.min(...kids.map((h) => rank.get(h.child) ?? 1)) - 1 : 0;
-    rank.set(id, Math.max(0, r));
+    const kids = children.get(id).filter((h) => !back.has(h));
+    rank.set(id, Math.max(0, kids.length ? Math.min(...kids.map((h) => rank.get(h.child))) - 1 : 0));
   }
   for (const [id, e] of byId) if (e.rank_hint !== undefined) rank.set(id, e.rank_hint);
 
-  return { entities: [...byId.values()], byId, children, parents, holdings, rank, cycle };
+  return { entities: [...byId.values()], byId, children, parents, holdings, rank, cycle, back };
 }
 
-const OTHER_RE = /^other\s+shareholders?$/i;
+/* ------------------------------------------------------------------ lint -- */
 
-/** FR-15 / FR-17 lints. Returns a flat array of findings. */
+const OTHER_RE = /^other\s+shareholders?$/i;
+const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
+
+/** Ids of groups whose `parent` leads back to themselves. */
+function circularGroups(groups) {
+  const parentOf = new Map(groups.map((g) => [g.id, g.parent]));
+  return groups.filter((g) => {
+    const seen = new Set();
+    for (let id = g.parent; id !== undefined && !seen.has(id); id = parentOf.get(id)) {
+      if (id === g.id) return true;
+      seen.add(id);
+    }
+    return false;
+  }).map((g) => g.id);
+}
+
+/** A model the layout can draw even though lint has errors: nesting it cannot follow is dropped. */
+export function drawable(raw) {
+  const groups = raw.groups || [];
+  const known = new Set(groups.map((g) => g.id)), loops = new Set(circularGroups(groups));
+  const bad = (g) => g.parent !== undefined && (!known.has(g.parent) || loops.has(g.id));
+  if (!groups.some(bad)) return raw;
+  return { ...raw, groups: groups.map((g) => { if (!bad(g)) return g; const { parent, ...rest } = g; return rest; }) };
+}
+
 export function lintModel(raw, g, opts = {}) {
   const out = [];
   const add = (code, severity, subject, message) => out.push({ code, severity, subject, message });
+  const entities = raw.entities || [], holdings = raw.holdings || [], groups = raw.groups || [], overlays = raw.overlays || [];
 
-  // duplicate ids (schema cannot see these — they are distinct list items)
+  const nameCount = new Map();
+  for (const e of entities) nameCount.set(e.name, (nameCount.get(e.name) || 0) + 1);
+  const nm = (id) => {
+    const e = g.byId.get(id);
+    if (!e) return `"${id}"`;
+    return nameCount.get(e.name) > 1 ? `${e.name} (${id})` : e.name;
+  };
+  const stake = (h) => (typeof h.pct === 'number' ? `${h.pct}%` : h.label ? `"${h.label}"` : 'no percentage');
+
+  /* ids */
   const seen = new Set();
-  for (const e of raw.entities || []) {
-    if (seen.has(e.id)) add('duplicate-id', 'error', e.id, `entity id "${e.id}" declared more than once`);
+  for (const e of entities) {
+    if (seen.has(e.id)) add('duplicate-id', 'error', e.id, `Two companies share the id "${e.id}" (${list(entities.filter((x) => x.id === e.id).map((x) => x.name))}). Give each its own id, or remove one.`);
     seen.add(e.id);
   }
-  for (const grp of raw.groups || []) {
-    if (seen.has(grp.id)) add('duplicate-id', 'error', grp.id, `group id "${grp.id}" collides with an entity id`);
+  for (const [items, what] of [[groups, 'groups'], [overlays, 'perimeters']]) {
+    const ids = new Set();
+    for (const x of items) {
+      if (ids.has(x.id)) add('duplicate-id', 'error', x.id, `Two ${what} share the id "${x.id}". Give each its own id.`);
+      else if (what === 'groups' && seen.has(x.id)) add('duplicate-id', 'error', x.id, `The group "${x.label}" has the same id as ${nm(x.id)}. Give the group a different id.`);
+      ids.add(x.id);
+    }
   }
 
-  // unknown refs
-  for (const h of raw.holdings || []) {
+  /* references to companies that are not there */
+  for (const h of holdings) {
     for (const side of ['parent', 'child']) {
-      if (!g.byId.has(h[side])) add('unknown-entity-ref', 'error', h[side], `holding ${h.parent}->${h.child} references unknown entity "${h[side]}"`);
+      if (g.byId.has(h[side])) continue;
+      const other = side === 'parent' ? h.child : h.parent;
+      add('unknown-entity-ref', 'error', h[side], side === 'parent'
+        ? `${nm(other)} is shown as owned by "${h.parent}", but no company has that id. Add the company or remove the holding.`
+        : `${nm(other)} is shown as owning "${h.child}", but no company has that id. Add the company or remove the holding.`);
     }
   }
-  for (const grp of raw.groups || []) {
-    for (const m of grp.members || []) if (!g.byId.has(m)) add('unknown-group-member', 'error', m, `group "${grp.id}" references unknown member "${m}"`);
-  }
-  for (const ov of raw.overlays || []) {
-    for (const m of ov.members || []) if (!g.byId.has(m)) add('unknown-group-member', 'error', m, `overlay "${ov.id}" references unknown member "${m}"`);
-  }
-  for (const c of raw.collapse || []) {
-    for (const m of c.members || []) if (!g.byId.has(m)) add('unknown-group-member', 'error', m, `collapse "${c.label}" references unknown member "${m}"`);
-  }
-
-  // cycles
-  if (g.cycle.length) {
-    const uniq = [...new Set(g.cycle)].sort();
-    add('ownership-cycle', 'error', uniq[0], `circular ownership involving: ${uniq.join(', ')}`);
-  }
-
-  // ownership sums
-  for (const [id, hs] of g.parents) {
-    if (!hs.length) continue;
-    const withPct = hs.filter((h) => typeof h.pct === 'number');
-    if (!withPct.length) continue;
-    const sum = Math.round(withPct.reduce((a, h) => a + h.pct, 0) * 1000) / 1000;
-    if (sum > 100 + 1e-9) add('ownership-sum-over', 'error', id, `ownership of "${id}" sums to ${sum}% (>100%)`);
-    else if (sum < 100 - 1e-9) {
-      const hasOther = hs.some((h) => OTHER_RE.test(g.byId.get(h.parent)?.name || ''));
-      const declared = !!g.byId.get(id)?.other_holders;
-      if (!hasOther && !declared) add('ownership-sum-under', 'warn', id, `ownership of "${id}" sums to ${sum}% with no "Other shareholders" entity and no other_holders declaration`);
-    }
-  }
-
-  // orphans
-  for (const [id] of g.byId) {
-    const kids = (g.children.get(id) || []).length;
-    const pars = (g.parents.get(id) || []).length;
-    if (!kids && !pars) add('orphan-entity', 'warn', id, `entity "${id}" has no ownership relationships`);
-  }
-
-  // footnotes
-  const fnIds = new Set((raw.footnotes || []).map((f) => f.id));
-  for (const e of raw.entities || []) {
-    for (const fn of e.footnotes || []) if (!fnIds.has(fn)) add('dangling-footnote', 'error', e.id, `entity "${e.id}" cites undefined footnote ${fn}`);
-  }
-  const cited = new Set((raw.entities || []).flatMap((e) => e.footnotes || []));
-  for (const f of raw.footnotes || []) if (!cited.has(f.id)) add('uncited-footnote', 'warn', String(f.id), `footnote ${f.id} is defined but never cited`);
-
-  // unlabeled edges
-  for (const h of raw.holdings || []) {
-    if (typeof h.pct !== 'number' && !h.label) add('unlabeled-edge', 'warn', `${h.parent}->${h.child}`, `holding ${h.parent}->${h.child} carries no percentage`);
-  }
-
-  // FR-17 role coherence
-  const overlayMembers = new Set((raw.overlays || []).filter((o) => /guarant/i.test(o.label || o.id)).flatMap((o) => o.members));
-  const hasGuarantorOverlay = (raw.overlays || []).some((o) => /guarant/i.test(o.label || o.id));
-  if (hasGuarantorOverlay) {
-    for (const e of raw.entities || []) {
-      if ((e.tags || []).includes('Guarantor') && !overlayMembers.has(e.id)) {
-        add('guarantor-outside-perimeter', 'warn', e.id, `"${e.id}" is tagged Guarantor but sits outside every guarantor perimeter`);
+  for (const [items, what] of [[groups, 'group'], [overlays, 'perimeter'], [raw.collapse || [], 'collapsed set']]) {
+    for (const x of items) {
+      for (const m of x.members || []) {
+        if (!g.byId.has(m)) add('unknown-group-member', 'error', m, `The ${what} "${x.label}" includes "${m}", but no company has that id. Remove it from the ${what} or add the company.`);
       }
     }
   }
-  const borrowers = (raw.entities || []).filter((e) => (e.tags || []).includes('Borrower'));
-  if (borrowers.length > 1) {
-    const noNotes = borrowers.filter((e) => !(e.footnotes || []).length);
-    if (noNotes.length) {
-      add('multiple-borrowers-no-facility-note', 'warn', borrowers.map((e) => e.id).sort().join(','),
-        `${borrowers.length} entities tagged Borrower; ${noNotes.map((e) => e.id).join(', ')} carry no facility footnote`);
+  for (const x of groups) {
+    if (x.parent !== undefined && !groups.some((y) => y.id === x.parent)) {
+      add('unknown-group-parent', 'error', x.id, `The group "${x.label}" is placed inside "${x.parent}", but there is no such group. Choose an existing group or clear the setting.`);
+    }
+  }
+  const nested = circularGroups(groups);
+  if (nested.length) {
+    add('circular-group', 'error', nested[0], `These groups are placed inside each other in a circle: ${list(nested.map((id) => `"${groups.find((x) => x.id === id).label}"`))}. Take one of them out of the other.`);
+  }
+
+  /* the same stake twice: neither figure can be trusted, and only one would be drawn */
+  const firstOf = new Map(), repeated = new Map();
+  for (const h of holdings) {
+    const key = `${h.parent}->${h.child}`;
+    if (h.parent === h.child) add('self-holding', 'error', key, `${nm(h.parent)} is shown as owning itself. Remove that holding.`);
+    if (firstOf.has(key)) repeated.set(key, [...(repeated.get(key) || [firstOf.get(key)]), h]);
+    else firstOf.set(key, h);
+  }
+  for (const [key, hs] of repeated) {
+    const pcts = hs.map((h) => h.pct), sum = pcts.reduce((a, b) => a + (b ?? NaN), 0);
+    add('duplicate-holding', 'error', key, `${nm(hs[0].parent)} is listed ${hs.length === 2 ? 'twice' : `${hs.length} times`} as an owner of ${nm(hs[0].child)} (${list(hs.map(stake))}). `
+      + (sum <= 100 ? `Keep one holding: ${sum}% if these are separate stakes, or the correct figure if not.` : 'Keep the correct one and remove the rest.'));
+  }
+
+  const loops = [...new Set(g.cycle)].filter((id) => !firstOf.has(`${id}->${id}`));
+  if (loops.length) {
+    add('ownership-cycle', 'warn', loops[0], `${some(loops.map(nm))} own shares in each other. That is drawn as it stands; check it is a real cross-holding and not a holding entered the wrong way round.`);
+  }
+
+  /* totals. Published percentages are rounded, so a little either way is not a finding. */
+  for (const [id, hs] of g.parents) {
+    const withPct = hs.filter((h) => typeof h.pct === 'number');
+    if (!withPct.length || [...repeated.values()].some((r) => r[0].child === id)) continue;
+    const sum = Math.round(withPct.reduce((a, h) => a + h.pct, 0) * 1000) / 1000;
+    const slack = Math.min(0.5, 0.05 * withPct.length) + 1e-9;
+    if (sum > 100 + slack) {
+      add('ownership-sum-over', 'error', id, `The owners of ${nm(id)} add up to ${sum}%, which is more than 100% (${some(withPct.map((h) => `${nm(h.parent)} ${h.pct}%`))}). Correct one of them.`);
+    } else if (sum < 100 - slack && withPct.length === hs.length) {
+      const declared = g.byId.get(id).other_holders || hs.some((h) => OTHER_RE.test(g.byId.get(h.parent)?.name || ''));
+      if (!declared) add('ownership-sum-under', 'warn', id, `The owners of ${nm(id)} add up to ${sum}%. Add the missing owner, or note who holds the other ${Math.round((100 - sum) * 1000) / 1000}%.`);
     }
   }
 
-  // pins (FR-8). A pin whose target does not exist can never be applied, so it is
-  // refused by name rather than dropped; staleness is a warning because the pin is
-  // still applied (the analyst is told the revision moved under it).
+  const linked = new Set(holdings.flatMap((h) => [h.parent, h.child]));
+  for (const id of g.byId.keys()) {
+    if (!linked.has(id)) add('orphan-entity', 'warn', id, `${nm(id)} is not connected to anything. Add its owner or what it owns, or remove it.`);
+  }
+
+  /* footnotes */
+  const notes = new Set((raw.footnotes || []).map((f) => f.id));
+  for (const e of entities) {
+    for (const fn of e.footnotes || []) if (!notes.has(fn)) add('dangling-footnote', 'error', e.id, `${nm(e.id)} refers to footnote ${fn}, which does not exist. Write the footnote or remove the reference.`);
+  }
+  const cited = new Set(entities.flatMap((e) => e.footnotes || []));
+  for (const f of raw.footnotes || []) if (!cited.has(f.id)) add('uncited-footnote', 'warn', String(f.id), `Footnote ${f.id} is not attached to any company.`);
+
+  for (const h of holdings) {
+    if (typeof h.pct !== 'number' && !h.label && h.parent !== h.child) add('unlabeled-edge', 'warn', `${h.parent}->${h.child}`, `The holding of ${nm(h.parent)} in ${nm(h.child)} has no percentage.`);
+  }
+
+  /* credit roles */
+  const perimeters = overlays.filter((o) => /guarant/i.test(o.label || o.id));
+  const inside = new Set(perimeters.flatMap((o) => o.members));
+  if (perimeters.length) {
+    for (const e of entities) {
+      if ((e.tags || []).includes('Guarantor') && !inside.has(e.id)) {
+        add('guarantor-outside-perimeter', 'warn', e.id, `${nm(e.id)} is marked as a guarantor but is outside the "${perimeters[0].label}" perimeter.`);
+      }
+    }
+  }
+  const borrowers = entities.filter((e) => (e.tags || []).includes('Borrower'));
+  const noNotes = borrowers.filter((e) => !(e.footnotes || []).length);
+  if (borrowers.length > 1 && noNotes.length) {
+    add('multiple-borrowers-no-facility-note', 'warn', borrowers.map((e) => e.id).sort().join(','),
+      `There are ${borrowers.length} borrowers. Add a footnote to ${some(noNotes.map((e) => nm(e.id)))} saying which facility each one borrows.`);
+  }
+
+  /* Hand placement. A nudge from an earlier version still applies, but may no longer suit. */
+  const stale = (x) => x.model_hash && opts.hash && x.model_hash !== opts.hash;
   for (const p of raw.pins || []) {
-    if (!g.byId.has(p.id)) {
-      add('unknown-pin-target', 'error', p.id, `pin references unknown entity "${p.id}"`);
-      continue;
-    }
-    if (p.model_hash && opts.hash && p.model_hash !== opts.hash) {
-      add('stale-pin', 'warn', p.id, `pin on "${p.id}" was taken against a different model revision `
-        + `(${String(p.model_hash).slice(0, 19)}…, current ${String(opts.hash).slice(0, 19)}…); it is still applied`);
-    }
+    if (!g.byId.has(p.id)) add('unknown-pin-target', 'error', p.id, `A saved position refers to "${p.id}", which is no longer on the chart. Remove the saved position.`);
+    else if (stale(p)) add('stale-pin', 'warn', p.id, `${nm(p.id)} was moved by hand before the chart last changed. Check it still sits where you want it.`);
   }
-
-  // routes (bus route hints). Mirrors the pins lints: an unaddressable hint is
-  // refused by name, a stale one is applied and warned about, an off-grid shift
-  // is an error even though the schema already enforces integers (an in-process
-  // caller can hand the engine an unvalidated model).
   for (const r of raw.routes || []) {
     if (!r || typeof r.parent !== 'string') continue;
     const key = `route:${r.parent}${(r.row ?? 0) !== 0 ? `:${r.row}` : ''}`;
     if (!g.byId.has(r.parent)) {
-      add('unknown-route-parent', 'error', key,
-        `route hint names parent "${r.parent}", which is not an entity id`);
+      add('unknown-route-parent', 'error', key, `A moved line refers to "${r.parent}", which is no longer on the chart. Remove the moved line.`);
       continue;
     }
     if (r.bar_shift !== undefined && !Number.isInteger(r.bar_shift)) {
-      add('route-off-grid', 'error', key,
-        `route hint on "${r.parent}" row ${r.row ?? 0} has bar_shift ${r.bar_shift}, which is not a `
-        + `whole number of grid units; the bar can only sit on the grid, so the shift is not applied`);
+      add('route-off-grid', 'error', key, `The line below ${nm(r.parent)} is moved by ${r.bar_shift} grid steps. Use a whole number.`);
     }
-    if (r.model_hash && opts.hash && r.model_hash !== opts.hash) {
-      add('stale-route', 'warn', key, `route hint on "${r.parent}" row ${r.row ?? 0} was taken against a `
-        + `different model revision (${String(r.model_hash).slice(0, 19)}…, current `
-        + `${String(opts.hash).slice(0, 19)}…); it is still applied`);
-    }
+    if (stale(r)) add('stale-route', 'warn', key, `The line below ${nm(r.parent)} was moved by hand before the chart last changed. Check it still looks right.`);
+  }
+  if (raw.layout_hint && stale(raw.layout_hint)) {
+    add('stale-layout-hint', 'warn', 'layout_hint', 'The layout was chosen before the chart last changed. Check it still suits, or go back to the automatic layout.');
   }
 
-  // layout hint (Alternatives panel). Staleness mirrors stale-pin: the hint is
-  // still applied, the analyst is told the revision moved under it.
-  if (raw.layout_hint?.model_hash && opts.hash && raw.layout_hint.model_hash !== opts.hash) {
-    add('stale-layout-hint', 'warn', 'layout_hint',
-      `layout_hint was taken against a different model revision `
-      + `(${String(raw.layout_hint.model_hash).slice(0, 19)}…, current ${String(opts.hash).slice(0, 19)}…); `
-      + `it is still applied`);
-  }
-
-  // FR-30 R17.5: in box mode a multi-parent child cannot carry two ambiguous %
-  // chips on one card, so ALL of that child's holdings fall back to on-line
-  // labels — per entity, reported here, never silent.
+  /* Everything accepted but not drawn as written is said out loud. */
   if (raw.diagram?.pct_position === 'box') {
-    for (const [id, hs] of [...g.parents.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      if (hs.length < 2) continue;
-      const labelled = hs.filter((h) => typeof h.pct === 'number' || h.label);
-      if (!labelled.length) continue;
-      add('pct-box-fallback', 'warn', id,
-        `"${id}" has ${hs.length} parents, so a % chip on its card would be ambiguous in `
-        + `pct_position: box; its ${labelled.length} labelled holding${labelled.length > 1 ? 's' : ''} `
-        + `(${labelled.map((h) => `${h.parent}->${id}`).join(', ')}) fall back to on-line labels`);
+    for (const [id, hs] of [...g.parents].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+      if (hs.length > 1 && hs.some((h) => typeof h.pct === 'number' || h.label)) {
+        add('pct-box-fallback', 'warn', id, `${nm(id)} has ${hs.length} owners, so its percentages are shown on the lines and not inside its box.`);
+      }
     }
   }
-
-  // callouts (DL-13). v1 anchors a callout to an entity box; a target that is not
-  // an entity is refused by name rather than dropped.
   for (const c of raw.callouts || []) {
-    if (!g.byId.has(c.target)) {
-      add('unknown-callout-target', 'error', c.target,
-        `callout "${String(c.text).slice(0, 40)}" targets "${c.target}", which is not an entity id`);
-    }
+    if (!g.byId.has(c.target)) add('unknown-callout-target', 'error', c.target, `The callout "${show(String(c.text))}" points at "${c.target}", which is not on the chart. Point it at a company or remove it.`);
   }
-
-  // collapse (DL-11) is v1.1 scope (spec §9). Accepting it and rendering nothing is
-  // the failure mode this code exists to prevent, so it is refused by name.
   for (const c of raw.collapse || []) {
-    add('collapse-is-v1.1-scope', 'error', c.id || c.label,
-      `collapse block "${c.id || c.label}" (${(c.members || []).length} members) is v1.1 scope (FR-14): `
-      + `v1 has no stacked-box glyph and no appendix page, so it is refused rather than accepted and ignored. `
-      + `Remove the block, or move those members to their own page`);
+    add('collapse-not-supported', 'error', c.id || c.label, `"${c.label}" asks for ${(c.members || []).length} companies to be drawn as one stacked box, which is not available. Remove it, and split the chart over several slides if space is short.`);
   }
-
-  /* ---- fields the schema accepts that v1 does not put on the slide ----------
-   * Each is named here rather than dropped. Every one of these was silently
-   * discarded before; the guard in harness/ext-discards.mjs fails if a populated
-   * model element neither reaches the geometry nor produces a finding naming it.
-   */
-  // A tag that produces no role chip is either misspelled or lost to the two-badge
-  // cap. Asked of the renderer's own badge function, so this cannot drift from it.
-  const ROLE_SHORT = {
-    Borrower: 'Borrower', Issuer: 'Issuer', Guarantor: 'Guarantor', 'Non-Guarantor': 'Non-Guarantor',
-    Sponsor: 'Sponsor', Management: 'Mgmt', 'JV Partner': 'JV Partner',
-  };
-  for (const e of raw.entities || []) {
+  const CHIP = { Management: 'Mgmt' };
+  const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
+  for (const e of entities) {
     if (!(e.tags || []).length) continue;
     const shown = resolveBadges(e);
-    const missing = (e.tags || []).filter((t) => !(ROLE_SHORT[t] && shown.includes(ROLE_SHORT[t])));
+    const missing = e.tags.filter((t) => !(ROLES.includes(t) && shown.includes(CHIP[t] ?? t)));
     if (missing.length) {
-      add('tag-not-rendered', 'warn', e.id,
-        `tag${missing.length > 1 ? 's' : ''} ${missing.map((t) => `"${t}"`).join(', ')} on "${e.id}" `
-        + `${missing.length > 1 ? 'are' : 'is'} not drawn: the box shows `
-        + `${shown.length ? shown.map((s) => `"${s}"`).join(' + ') : 'no role chip'}. Recognised role tags are `
-        + `${Object.keys(ROLE_SHORT).join(', ')}, one chip per box (a tag may still drive a fill or a lint)`);
+      add('tag-not-rendered', 'warn', e.id, `${list(missing.map((t) => `"${t}"`))} on ${nm(e.id)} ${missing.length > 1 ? 'are' : 'is'} not shown: `
+        + (missing.some((t) => ROLES.includes(t)) ? `a box shows one role, here ${list(shown.map((x) => `"${x}"`))}.` : `the roles that can be shown are ${list(ROLES)}.`));
     }
   }
   if (raw.diagram?.subtitle) {
-    add('subtitle-not-rendered', 'warn', 'diagram.subtitle',
-      `diagram.subtitle "${raw.diagram.subtitle}" is not painted: v1 furniture has a title band, `
-      + `an as-at line, footnotes, a source line and a legend, and no subtitle band `
-      + `(schemas/geometry.schema.json furniture). Fold it into the title or drop it`);
+    add('subtitle-not-rendered', 'warn', 'diagram.subtitle', `The subtitle "${show(raw.diagram.subtitle)}" is not printed. Put it in the title if it matters.`);
   }
   const region = raw.diagram?.target?.region;
   if (region && region !== 'content') {
-    add('target-region-ignored', 'warn', 'diagram.target.region',
-      `target.region "${region}" is not honoured: the chart region comes from the pinned theme's `
-      + `slide.region token and the exporter draws in canvas coordinates, so naming a different `
-      + `template placeholder has no effect`);
+    add('target-region-ignored', 'warn', 'diagram.target.region', `The chart is always placed in the template's chart area, so the region "${region}" has no effect.`);
   }
-  for (const h of raw.holdings || []) {
-    const eid = `${h.parent}->${h.child}`;
-    if (h.note) {
-      add('holding-note-not-rendered', 'warn', eid,
-        `holding ${eid} carries note "${String(h.note).slice(0, 40)}" and v1 has nowhere to paint it; `
-        + `use a footnote on an entity, or a callout, if it must appear on the slide`);
-    }
+  for (const h of holdings) {
+    const id = `${h.parent}->${h.child}`, who = `The holding of ${nm(h.parent)} in ${nm(h.child)}`;
+    if (h.note) add('holding-note-not-rendered', 'warn', id, `${who} has a note, "${show(String(h.note))}", which is not printed. Use a footnote if it should be.`);
     if (h.voting_pct !== undefined && h.voting_pct !== h.pct && !raw.diagram?.dual_pct) {
-      add('voting-pct-not-displayed', 'warn', eid,
-        `holding ${eid} declares voting_pct ${h.voting_pct}% alongside pct ${h.pct}%, but `
-        + `diagram.dual_pct is off, so only the economic figure is labelled. Set dual_pct: true to `
-        + `render "${h.pct}% (${h.voting_pct}% voting)"`);
+      add('voting-pct-not-displayed', 'warn', id, `${who} carries ${h.voting_pct}% of the votes, but only the economic stake is shown. Turn on voting percentages to show both.`);
     }
-    if (h.label && (raw.diagram?.label_policy || 'grey-100') === 'suppress-100' && h.pct === 100) {
-      add('label-override-suppressed', 'warn', eid,
-        `holding ${eid} carries an explicit label "${h.label}" but label_policy suppress-100 removes `
-        + `the label on a 100% holding; the override is not painted`);
+    if (h.label && raw.diagram?.label_policy === 'suppress-100' && h.pct === 100) {
+      add('label-override-suppressed', 'warn', id, `${who} has the label "${h.label}", which is hidden because labels on 100% holdings are turned off.`);
     }
   }
-
   return out;
 }
 

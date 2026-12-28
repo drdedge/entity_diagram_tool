@@ -1,0 +1,27 @@
+name: ci
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npx --yes playwright@1 install --with-deps chromium
+      - run: npm i --no-save playwright@1 && node test/web.e2e.mjs
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t structchart .
+      - run: |
+          docker run -d --name sc -p 8321:8321 --read-only --cap-drop ALL structchart
+          for i in $(seq 20); do curl -fs localhost:8321/healthz && exit 0; sleep 0.5; done
+          docker logs sc; exit 1

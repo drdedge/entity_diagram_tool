@@ -1,0 +1,12 @@
+{
+ "diagram": {"title":"Lender owns the top company","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"l","name":"Outside Investor Inc.","jurisdiction":"US","external":true},
+  {"id":"t","name":"Topco Limited","jurisdiction":"GB"},
+  {"id":"a","name":"Trading Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"l","child":"t","pct":20},
+  {"parent":"t","child":"a","pct":100}
+ ]
+}

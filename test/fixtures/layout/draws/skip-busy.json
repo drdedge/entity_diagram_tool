@@ -1,0 +1,25 @@
+{
+ "diagram": {"title":"Minority stake that skips two levels","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Topco plc","jurisdiction":"GB"},
+  {"id":"a","name":"Division A Limited","jurisdiction":"GB"},
+  {"id":"b","name":"Division B Limited","jurisdiction":"GB"},
+  {"id":"a1","name":"A Holdings Limited","jurisdiction":"GB"},
+  {"id":"a2","name":"A Services Limited","jurisdiction":"GB"},
+  {"id":"b1","name":"B Holdings Limited","jurisdiction":"GB"},
+  {"id":"x","name":"Operating Company X Limited","jurisdiction":"GB"},
+  {"id":"y","name":"Operating Company Y Limited","jurisdiction":"GB"},
+  {"id":"z","name":"Operating Company Z Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"a","pct":100},
+  {"parent":"g","child":"b","pct":100},
+  {"parent":"a","child":"a1","pct":100},
+  {"parent":"a","child":"a2","pct":100},
+  {"parent":"b","child":"b1","pct":100},
+  {"parent":"a1","child":"x","pct":90},
+  {"parent":"a1","child":"y","pct":100},
+  {"parent":"b1","child":"z","pct":100},
+  {"parent":"g","child":"x","pct":10}
+ ]
+}

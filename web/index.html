@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>structchart</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 2.5h4v3H6zM2 10.5h4v3H2zM10 10.5h4v3h-4zM8 5.5V8M4 10.5V8h8v2.5' fill='none' stroke='%23245a8d' stroke-width='1.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="modulepreload" href="/engine/render/svg.mjs">
+</head>
+<body class="starting">
+  <main id="start" hidden></main>
+
+  <div id="editor" hidden>
+    <header id="topbar">
+      <button id="btnHome" class="icon-btn" type="button" aria-label="All charts" title="All charts"></button>
+      <div id="titleBox"></div>
+      <span id="saveState" role="status"></span>
+      <div class="cluster">
+        <button id="btnUndo" class="icon-btn" type="button" aria-label="Undo" title="Undo (Ctrl+Z)"></button>
+        <button id="btnRedo" class="icon-btn" type="button" aria-label="Redo" title="Redo (Ctrl+Y)"></button>
+      </div>
+      <button id="btnAdd" type="button" title="Add a company (N)"></button>
+      <span class="grow"></span>
+      <button id="statusChip" type="button" title="Open the checks"></button>
+      <button id="btnPanel" class="icon-btn" type="button" aria-label="Side panel" title="Show or hide the side panel" aria-controls="panel"></button>
+      <div class="split-btn">
+        <button id="btnExport" class="primary" type="button"></button>
+        <button id="btnExportMore" class="primary" type="button" aria-label="More ways to download" title="More ways to download" aria-haspopup="menu" aria-expanded="false"></button>
+      </div>
+    </header>
+    <div id="banner" class="banner" role="alert" hidden></div>
+    <div id="work">
+      <section id="viewport" aria-label="Chart">
+        <div id="stage"><div id="paper"></div><svg id="overlay" role="group" aria-label="Companies on the chart. Use the arrow keys to move between them."></svg></div>
+        <div id="undrawn" class="canvas-ui" hidden><strong>The chart cannot be drawn like this</strong><span id="undrawnWhy"></span></div>
+        <div id="plus" class="canvas-ui" hidden></div>
+        <div id="dragTip" hidden></div>
+        <div id="inlineHint" hidden></div>
+        <i id="menuAnchor"></i>
+        <div id="selbar" class="canvas-ui" role="toolbar" aria-label="Selection" hidden></div>
+        <div id="zoom" class="canvas-ui" role="toolbar" aria-label="Zoom">
+          <button id="zoomOut" class="icon-btn" type="button" aria-label="Zoom out" title="Zoom out (Ctrl −)"></button>
+          <button id="zoomLevel" type="button" title="Zoom to 100%">100%</button>
+          <button id="zoomIn" class="icon-btn" type="button" aria-label="Zoom in" title="Zoom in (Ctrl +)"></button>
+          <button id="zoomFit" class="icon-btn" type="button" aria-label="Fit the slide" title="Fit the slide (Ctrl 0)"></button>
+          <button id="btnHelp" class="icon-btn" type="button" aria-label="Shortcuts" title="Shortcuts (?)"></button>
+        </div>
+      </section>
+      <aside id="panel" aria-label="Side panel">
+        <div id="tabs" role="tablist" aria-label="Side panel">
+          <button type="button" role="tab" id="tab-details" aria-controls="pane-details">Details</button>
+          <button type="button" role="tab" id="tab-table" aria-controls="pane-table">Table</button>
+          <button type="button" role="tab" id="tab-layouts" aria-controls="pane-layouts">Layouts</button>
+          <button type="button" role="tab" id="tab-checks" aria-controls="pane-checks">Checks <span id="checksCount" class="count"></span></button>
+          <button type="button" id="btnClosePanel" class="icon-btn" aria-label="Close the side panel" title="Close"></button>
+        </div>
+        <div id="pane-details" class="pane" role="tabpanel" aria-labelledby="tab-details"></div>
+        <div id="pane-table" class="pane" role="tabpanel" aria-labelledby="tab-table" hidden></div>
+        <div id="pane-layouts" class="pane" role="tabpanel" aria-labelledby="tab-layouts" hidden></div>
+        <div id="pane-checks" class="pane" role="tabpanel" aria-labelledby="tab-checks" hidden></div>
+      </aside>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="dropHere" hidden><span>Drop to import</span></div>
+  <div id="live" class="sr" aria-live="polite"></div>
+  <datalist id="companyNames"></datalist><datalist id="countries"></datalist><datalist id="roleNames"></datalist>
+  <noscript>This page needs JavaScript.</noscript>
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

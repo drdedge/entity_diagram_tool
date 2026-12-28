@@ -1,0 +1,18 @@
+{
+ "diagram": {"title":"JV","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"Alder Partner A Limited"},
+  {"id":"b","name":"Kestrel Partner B GmbH"},
+  {"id":"c","name":"Sable Partner C B.V."},
+  {"id":"jv","name":"Harbour JV Limited","kind":"jv"},
+  {"id":"o","name":"Harbour Opco Limited"},
+  {"id":"p","name":"Harbour Propco Limited"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"jv","pct":40},
+  {"parent":"b","child":"jv","pct":35},
+  {"parent":"c","child":"jv","pct":25},
+  {"parent":"jv","child":"o","pct":100},
+  {"parent":"jv","child":"p","pct":100}
+ ]
+}

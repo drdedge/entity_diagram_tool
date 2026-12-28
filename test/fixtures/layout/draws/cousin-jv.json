@@ -1,0 +1,27 @@
+{
+ "diagram": {"title":"Joint venture between cousins","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Alder Group plc","jurisdiction":"GB"},
+  {"id":"a","name":"Alder Energy Limited","jurisdiction":"GB"},
+  {"id":"b","name":"Alder Infrastructure B.V.","jurisdiction":"NL"},
+  {"id":"c","name":"Alder Finance Limited","jurisdiction":"GB"},
+  {"id":"a1","name":"Alder Wind Limited","jurisdiction":"GB"},
+  {"id":"a2","name":"Alder Solar Limited","jurisdiction":"GB"},
+  {"id":"b1","name":"Alder Grid B.V.","jurisdiction":"NL"},
+  {"id":"b2","name":"Alder Storage B.V.","jurisdiction":"NL"},
+  {"id":"jv","name":"Harbour Offshore JV Limited","jurisdiction":"GB","kind":"jv"},
+  {"id":"jo","name":"Harbour Opco Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"a","pct":100},
+  {"parent":"g","child":"c","pct":100},
+  {"parent":"g","child":"b","pct":100},
+  {"parent":"a","child":"a1","pct":100},
+  {"parent":"a","child":"a2","pct":100},
+  {"parent":"b","child":"b1","pct":100},
+  {"parent":"b","child":"b2","pct":100},
+  {"parent":"a2","child":"jv","pct":50},
+  {"parent":"b1","child":"jv","pct":50},
+  {"parent":"jv","child":"jo","pct":100}
+ ]
+}

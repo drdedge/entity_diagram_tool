@@ -1,0 +1,24 @@
+{
+ "diagram": {"title":"Master-feeder","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"us","name":"US Taxable Investors"},
+  {"id":"nus","name":"Non-US / Tax-Exempt Investors"},
+  {"id":"f1","name":"Feeder (Delaware) LP","jurisdiction":"US"},
+  {"id":"f2","name":"Feeder (Cayman) Ltd","jurisdiction":"KY"},
+  {"id":"gp","name":"Fund GP Ltd","jurisdiction":"KY"},
+  {"id":"m","name":"Master Fund LP","jurisdiction":"KY"},
+  {"id":"im","name":"Investment Manager LLP","jurisdiction":"GB","external":true},
+  {"id":"b1","name":"US Blocker Inc","jurisdiction":"US"},
+  {"id":"s","name":"EU SPV S.à r.l.","jurisdiction":"LU"}
+ ],
+ "holdings": [
+  {"parent":"us","child":"f1","label":"LP"},
+  {"parent":"nus","child":"f2","label":"Shares"},
+  {"parent":"f1","child":"m","pct":60},
+  {"parent":"f2","child":"m","pct":40},
+  {"parent":"gp","child":"m","label":"GP"},
+  {"parent":"im","child":"m","label":"IMA","style":"dashed"},
+  {"parent":"m","child":"b1","pct":100},
+  {"parent":"m","child":"s","pct":100}
+ ]
+}

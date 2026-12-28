@@ -1,0 +1,14 @@
+{
+ "diagram": {"title":"Cross","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"g","name":"Topco plc"},
+  {"id":"a","name":"A Limited"},
+  {"id":"b","name":"B Limited"}
+ ],
+ "holdings": [
+  {"parent":"g","child":"a","pct":90},
+  {"parent":"a","child":"b","pct":90},
+  {"parent":"b","child":"a","pct":10},
+  {"parent":"g","child":"b","pct":10}
+ ]
+}

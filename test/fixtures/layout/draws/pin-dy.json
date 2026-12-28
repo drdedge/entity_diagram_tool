@@ -1,0 +1,25 @@
+{
+ "diagram": {"title":"Project Falcon","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"f","name":"Example Credit Fund IV SCSp","jurisdiction":"LU","kind":"sponsor"},
+  {"id":"mg","name":"Management","kind":"management"},
+  {"id":"t","name":"Falcon Topco Limited","jurisdiction":"JE"},
+  {"id":"m","name":"Falcon Midco Limited","jurisdiction":"GB"},
+  {"id":"b","name":"Falcon Bidco Limited","jurisdiction":"GB","tags":["Borrower"]},
+  {"id":"o1","name":"Falcon Trading Limited","jurisdiction":"GB","tags":["Guarantor"]},
+  {"id":"o2","name":"Falcon Services GmbH","jurisdiction":"DE","tags":["Guarantor"]},
+  {"id":"o3","name":"Falcon Property SAS","jurisdiction":"FR","tags":["Non-Guarantor"]}
+ ],
+ "holdings": [
+  {"parent":"f","child":"t","pct":85},
+  {"parent":"mg","child":"t","pct":15},
+  {"parent":"t","child":"m","pct":100},
+  {"parent":"m","child":"b","pct":100},
+  {"parent":"b","child":"o1","pct":100},
+  {"parent":"b","child":"o2","pct":100},
+  {"parent":"b","child":"o3","pct":80}
+ ],
+ "pins": [
+  {"id":"mg","dy":12}
+ ]
+}

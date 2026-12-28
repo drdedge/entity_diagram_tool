@@ -1,0 +1,16 @@
+{
+ "diagram": {"title":"Cross-shareholding","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"h","name":"Kestrel Holdings plc","jurisdiction":"GB"},
+  {"id":"a","name":"Kestrel Insurance AG","jurisdiction":"DE"},
+  {"id":"b","name":"Kestrel Bank AG","jurisdiction":"DE"},
+  {"id":"c","name":"Kestrel Leasing GmbH","jurisdiction":"DE"}
+ ],
+ "holdings": [
+  {"parent":"h","child":"a","pct":85},
+  {"parent":"h","child":"b","pct":100},
+  {"parent":"a","child":"c","pct":60},
+  {"parent":"b","child":"c","pct":40},
+  {"parent":"c","child":"a","pct":15}
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "diagram": {"title":"99/1 holdings across six property companies","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"t","name":"Topco Limited","jurisdiction":"GB"},
+  {"id":"n1","name":"Nominee One Limited","jurisdiction":"GB"},
+  {"id":"n2","name":"Nominee Two Limited","jurisdiction":"GB"},
+  {"id":"s1","name":"Property 1 LLP","jurisdiction":"GB"},
+  {"id":"s2","name":"Property 2 LLP","jurisdiction":"GB"},
+  {"id":"s3","name":"Property 3 LLP","jurisdiction":"GB"},
+  {"id":"s4","name":"Property 4 LLP","jurisdiction":"GB"},
+  {"id":"s5","name":"Property 5 LLP","jurisdiction":"GB"},
+  {"id":"s6","name":"Property 6 LLP","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"t","child":"n1","pct":100},
+  {"parent":"t","child":"n2","pct":100},
+  {"parent":"n1","child":"s1","pct":99},
+  {"parent":"n2","child":"s1","pct":1},
+  {"parent":"n1","child":"s2","pct":99},
+  {"parent":"n2","child":"s2","pct":1},
+  {"parent":"n1","child":"s3","pct":99},
+  {"parent":"n2","child":"s3","pct":1},
+  {"parent":"n1","child":"s4","pct":99},
+  {"parent":"n2","child":"s4","pct":1},
+  {"parent":"n1","child":"s5","pct":99},
+  {"parent":"n2","child":"s5","pct":1},
+  {"parent":"n1","child":"s6","pct":99},
+  {"parent":"n2","child":"s6","pct":1}
+ ]
+}

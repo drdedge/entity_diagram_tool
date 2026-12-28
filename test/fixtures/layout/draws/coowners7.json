@@ -1,0 +1,24 @@
+{
+ "diagram": {"title":"Seven co-owners","theme":"house-default@1.0"},
+ "entities": [
+  {"id":"a","name":"Investor A LP"},
+  {"id":"b","name":"Investor B LP"},
+  {"id":"c","name":"Investor C LP"},
+  {"id":"d","name":"Investor D LP"},
+  {"id":"e","name":"Investor E LP"},
+  {"id":"f","name":"Investor F LP"},
+  {"id":"g","name":"Investor G LP"},
+  {"id":"t","name":"Topco Limited"},
+  {"id":"o","name":"Opco Limited"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"t","pct":14.3},
+  {"parent":"b","child":"t","pct":14.3},
+  {"parent":"c","child":"t","pct":14.3},
+  {"parent":"d","child":"t","pct":14.3},
+  {"parent":"e","child":"t","pct":14.3},
+  {"parent":"f","child":"t","pct":14.3},
+  {"parent":"g","child":"t","pct":14.2},
+  {"parent":"t","child":"o","pct":100}
+ ]
+}

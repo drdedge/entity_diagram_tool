@@ -1,0 +1,14 @@
+{
+ "diagram": {"title":"Thirds","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"A Ltd"},
+  {"id":"b","name":"B Ltd"},
+  {"id":"d","name":"D Ltd"},
+  {"id":"c","name":"C Ltd"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"c","pct":33.33},
+  {"parent":"b","child":"c","pct":33.33},
+  {"parent":"d","child":"c","pct":33.33}
+ ]
+}

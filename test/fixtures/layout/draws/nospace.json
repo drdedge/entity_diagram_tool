@@ -1,0 +1,10 @@
+{
+ "diagram": {"title":"NoSpace","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"ACMEHOLDINGSINTERNATIONALLIMITED"},
+  {"id":"b","name":"Project_Falcon_BidCo_Limited"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"b","pct":100}
+ ]
+}

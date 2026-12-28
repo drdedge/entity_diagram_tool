@@ -1,0 +1,22 @@
+{
+ "diagram": {"title":"Investors, feeders and master","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"us","name":"US Taxable Investors"},
+  {"id":"nus","name":"Non-US Investors"},
+  {"id":"f1","name":"Onshore Feeder LP","jurisdiction":"US"},
+  {"id":"f2","name":"Offshore Feeder Ltd","jurisdiction":"KY"},
+  {"id":"gp","name":"Fund GP Ltd","jurisdiction":"KY"},
+  {"id":"m","name":"Master Fund LP","jurisdiction":"KY"},
+  {"id":"h1","name":"Master Holdings I S.à r.l.","jurisdiction":"LU"},
+  {"id":"h2","name":"Master Holdings II S.à r.l.","jurisdiction":"LU"}
+ ],
+ "holdings": [
+  {"parent":"us","child":"f1","pct":100},
+  {"parent":"nus","child":"f2","pct":100},
+  {"parent":"f1","child":"m","pct":60},
+  {"parent":"f2","child":"m","pct":39.9},
+  {"parent":"gp","child":"m","pct":0.1},
+  {"parent":"m","child":"h1","pct":100},
+  {"parent":"m","child":"h2","pct":100}
+ ]
+}

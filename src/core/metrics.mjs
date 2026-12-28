@@ -1,9 +1,9 @@
-// Deterministic font metrics + text fitting (FR-9, FR-10, R4).
+// Deterministic font metrics and text fitting.
 // Widths are the standard Adobe AFM advance widths for Helvetica / Helvetica-Bold
 // in 1/1000 em. Arial is metric-compatible with Helvetica, and LibreOffice
 // substitutes Liberation Sans (also metric-compatible), so the SVG master, the
 // PPTX text frames and the headless render all agree on measurement.
-// No font files are read at runtime (NFR-1: no network, no I/O surprises).
+// No font files are read at runtime.
 
 const R = {
   ' ': 278, '!': 278, '"': 355, '#': 556, $: 556, '%': 889, '&': 667, "'": 191,
@@ -55,20 +55,29 @@ const FOLD = {
   'Š': 'S', 'Ž': 'Z', 'Č': 'C', 'Ł': 'L', 'ß': 'b',
 };
 
-/** Advance width of `s` in points at `size` pt. */
-export function measure(s, size, bold = false) {
+// Scripts the tables do not cover. Ideographs, kana, hangul and full-width forms are
+// one em wide; combining marks take no room; the rest are close to an average letter.
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]|[\u{1F000}-\u{3FFFF}]/u;
+const MARK = /\p{M}/u;
+const LETTER = /\p{Lu}/u;
+
+const cache = [new Map(), new Map()];
+function advance(ch, bold) {
+  const known = cache[+bold].get(ch);
+  if (known !== undefined) return known;
   const T = bold ? B : R;
-  let u = 0;
-  for (const ch of s) {
-    const key = T[ch] !== undefined ? ch : (FOLD[ch] !== undefined ? FOLD[ch] : null);
-    u += key === null ? (bold ? 611 : 556) : T[key];
-  }
-  return (u * size) / 1000;
+  const u = T[ch] ?? T[FOLD[ch]] ?? (WIDE.test(ch) || (ch >= '\u2190' && ch <= '\u21FF') ? 1000 : MARK.test(ch) ? 0
+    : T[ch.normalize('NFD')[0]] ?? (LETTER.test(ch) ? 740 : bold ? 611 : 580));
+  cache[+bold].set(ch, u);
+  return u;
 }
 
-/** Cap height / ascent-descent box used for vertical fitting. */
-export const LINE_ASCENT = 0.905;
-export const LINE_DESCENT = 0.212;
+/** Advance width of `s` in points at `size` pt. */
+export function measure(s, size, bold = false) {
+  let u = 0;
+  for (const ch of String(s)) u += advance(ch, bold);
+  return (u * size) / 1000;
+}
 
 const SUFFIXES = new Set([
   'Ltd', 'Ltd.', 'Limited', 'plc', 'PLC', 'LLC', 'L.L.C.', 'Inc', 'Inc.', 'Corp', 'Corp.',
@@ -79,83 +88,111 @@ const SUFFIXES = new Set([
   'Unipessoal', 'Co.,', 'Co.', 'Company', 'S.', 'de', 'R.L.', 'Ltda.', 'S.A.C.', 'AŞ',
 ]);
 
-/** R4.4 widow rule: a final line must not be only a legal suffix or a ≤3-char word. */
+// Legal forms written with a space inside must not be split across two lines.
+const GLUED = /\b(S\.?à|sp\. z|S\. de|Pte\.?|Pty\.?|Sdn\.?|Co\.,?|& Co\.?|mbH &|\(No\.|No\.) (?=\S)/giu;
+
+/** A last line holding only a legal suffix or a scrap of a word reads as a mistake. */
 export function isWidow(line) {
-  const toks = line.trim().split(/\s+/).filter(Boolean);
-  if (toks.length === 0) return true;
-  if (toks.length > 2) return false;
-  if (toks.every((t) => SUFFIXES.has(t))) return true;
-  if (toks.length === 1 && toks[0].length <= 3) return true;
-  return false;
+  if (WIDE.test(line)) return [...line.trim()].length < 2;
+  const words = line.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  if (words.length > 2) return false;
+  return words.every((w) => SUFFIXES.has(w)) || (words.length === 1 && words[0].length <= 3);
 }
 
 /**
- * Greedy word-boundary wrap. Never splits a token (R4.2).
- * Returns null when any single token cannot fit the available width.
+ * Text as breakable pieces, measured once at 1000pt so the same pieces can be wrapped
+ * at any size and width. A piece is a word, or a single ideograph.
  */
-export function wrap(text, maxW, size, bold = false) {
-  const toks = String(text).split(/\s+/).filter(Boolean);
-  if (!toks.length) return [];
-  for (const t of toks) if (measure(t, size, bold) > maxW) return null;
-  const lines = [];
-  let cur = toks[0];
-  for (let i = 1; i < toks.length; i++) {
-    const cand = cur + ' ' + toks[i];
-    if (measure(cand, size, bold) <= maxW) cur = cand;
-    else { lines.push(cur); cur = toks[i]; }
+const pieceCache = new Map();
+function pieces(text, bold) {
+  const key = `${+bold}${text}`;
+  const known = pieceCache.get(key);
+  if (known) return known;
+  const out = [];
+  const add = (t, space) => out.push({ t, space, w: measure(t, 1000, bold) });
+  for (const word of String(text).trim().replace(GLUED, '$1\u0000').split(/\s+/).filter(Boolean)) {
+    const w = word.replaceAll('\u0000', ' ');
+    if (!WIDE.test(w)) { add(w, true); continue; }
+    let run = '', first = true;
+    const flush = () => { if (run) { add(run, first); first = false; run = ''; } };
+    for (const ch of w) {
+      if (WIDE.test(ch)) { flush(); add(ch, first); first = false; } else run += ch;
+    }
+    flush();
   }
-  lines.push(cur);
+  if (pieceCache.size > 5000) pieceCache.clear();
+  pieceCache.set(key, out);
+  return out;
+}
+const SPACE = R[' '];
+
+/** Greedy lines at `room` (in 1/1000 em), or null when one piece is wider than that. */
+function greedy(ps, room) {
+  const lines = [];
+  let cur = '', used = 0;
+  for (const p of ps) {
+    if (p.w > room) return null;
+    const need = p.w + (cur && p.space ? SPACE : 0);
+    if (cur && used + need > room) { lines.push(cur); cur = p.t; used = p.w; } else {
+      cur += (cur && p.space ? ' ' : '') + p.t; used += need;
+    }
+  }
+  if (cur) lines.push(cur);
   return lines;
 }
 
-/**
- * Pull a word down from the penultimate line to cure a widow, if that keeps
- * both lines inside maxW. Returns a new array or null when it cannot be cured.
- */
-export function cureWidow(lines, maxW, size, bold = false) {
-  if (lines.length < 2 || !isWidow(lines[lines.length - 1])) return lines;
-  const out = lines.slice();
-  const i = out.length - 2;
-  const prev = out[i].split(' ');
-  if (prev.length < 2) return null;
-  const moved = prev.pop();
-  const newPrev = prev.join(' ');
-  const newLast = moved + ' ' + out[i + 1];
-  if (measure(newLast, size, bold) > maxW) return null;
-  if (isWidow(newLast)) return null;
-  out[i] = newPrev;
-  out[i + 1] = newLast;
-  return out;
+/** Break any piece that is wider than the line: after punctuation if it has some, else with a hyphen. */
+function split(ps, room, bold) {
+  const hyphen = R['-'];
+  return ps.flatMap((p) => {
+    if (p.w <= room) return [p];
+    const out = [];
+    let run = '', used = 0, space = p.space;
+    const cut = (t) => { out.push({ t, space, w: measure(t, 1000, bold) }); space = false; run = ''; used = 0; };
+    const chars = [...p.t];
+    chars.forEach((ch, i) => {
+      const w = measure(ch, 1000, bold);
+      const next = i + 1 < chars.length ? measure(chars[i + 1], 1000, bold) : 0;
+      run += ch; used += w;
+      if (i === chars.length - 1) cut(run);
+      else if (/[_/\-.&]/.test(ch) && used > room * 0.45) cut(run);
+      else if (used + next + hyphen > room) cut(/[\p{L}\p{N}]/u.test(ch) ? `${run}-` : run);
+    });
+    return out;
+  });
 }
 
-/**
- * FR-10 shrink-to-fit then short-name fallback.
- * Returns { lines, size, usedShort, ok } — never a silently truncated string.
- */
-export function fitText(full, short, box, theme) {
-  const { w, h } = box;
-  const t = theme.type;
-  const maxW = w - 2 * theme.box.padding_x;
-  const jurisH = box.hasJurisdiction ? t.jurisdiction_size * t.line_height : 0;
-  const maxH = h - 2 * theme.box.padding_y - jurisH;
-
-  const sizes = [];
-  for (let s = t.name_size_max; s >= t.name_size_min - 1e-9; s -= 0.5) sizes.push(Math.round(s * 100) / 100);
-
-  for (const candidate of [full, short].filter(Boolean)) {
-    for (const size of sizes) {
-      let lines = wrap(candidate, maxW, size);
-      if (!lines) continue;
-      const cured = cureWidow(lines, maxW, size);
-      if (cured === null) continue;
-      lines = cured;
-      const textH = lines.length * size * t.line_height;
-      if (textH <= maxH + 1e-9) {
-        return { lines, size, usedShort: candidate !== full, ok: true, fullName: full };
-      }
-    }
+/** Narrowest wrap with the same number of lines, so no line is much longer than the rest. */
+function balance(ps, room, lines) {
+  let best = lines, lo = room * 0.5, hi = room;
+  for (let i = 0; i < 6; i++) {
+    const mid = (lo + hi) / 2;
+    const t = greedy(ps, mid);
+    if (t && t.length === lines.length) { best = t; hi = mid; } else lo = mid;
   }
-  return { lines: wrap(short || full, maxW, t.name_size_min) || [String(short || full)], size: t.name_size_min, usedShort: !!short, ok: false, fullName: full };
+  return isWidow(best[best.length - 1]) && !isWidow(lines[lines.length - 1]) ? lines : best;
 }
 
-export const __suffixes = SUFFIXES;
+/** Wrap to `maxW`. Words too wide for a line are broken, so nothing ever overflows. */
+export function wrap(text, maxW, size, bold = false) {
+  const room = (maxW * 1000) / size;
+  const ps = pieces(text, bold);
+  return greedy(ps, room) ?? greedy(split(ps, room, bold), room) ?? [String(text)];
+}
+
+/** Balanced lines when every word fits whole at this size, else null. */
+export function wrapWhole(text, maxW, size) {
+  const room = (maxW * 1000) / size;
+  const ps = pieces(text, false);
+  const lines = greedy(ps, room);
+  return lines && lines.length > 1 ? balance(ps, room, lines) : lines;
+}
+
+/** Shorten to `maxW` with an ellipsis. */
+export function clip(text, maxW, size, bold = false) {
+  if (measure(text, size, bold) <= maxW) return text;
+  const chars = [...text];
+  while (chars.length > 1 && measure(`${chars.join('').trimEnd()}…`, size, bold) > maxW) chars.pop();
+  return `${chars.join('').trimEnd()}…`;
+}

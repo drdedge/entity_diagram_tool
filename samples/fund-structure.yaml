@@ -1,0 +1,35 @@
+diagram:
+  title: "Example Credit Fund II: feeder, master and lending vehicles"
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  source: "Illustrative example; all names are fictional."
+
+entities:
+  - { id: us, name: US Taxable Investors, kind: sponsor }
+  - { id: intl, name: International Investors, kind: sponsor }
+  - { id: house, name: Example Capital LLP, jurisdiction: GB, tags: [Sponsor], kind: sponsor }
+  - { id: us-feeder, name: Example Credit Fund II (US Feeder) LP, short: US Feeder LP, jurisdiction: US, footnotes: [1] }
+  - { id: lux-feeder, name: Example Credit Fund II (Lux Feeder) SCSp, short: Lux Feeder SCSp, jurisdiction: LU }
+  - { id: gp, name: Example Credit II GP S.à r.l., jurisdiction: LU }
+  - { id: master, name: Example Credit Fund II SCSp, jurisdiction: LU, footnotes: [2] }
+  - { id: holdco, name: Example Credit II Holdings S.à r.l., jurisdiction: LU }
+  - { id: ie, name: Example Lending I DAC, jurisdiction: IE, tags: [Borrower], footnotes: [3] }
+  - { id: lu, name: Example Lending II S.à r.l., jurisdiction: LU }
+  - { id: uk, name: Example Lending III Limited, jurisdiction: GB }
+
+holdings:
+  - { parent: us, child: us-feeder, label: LP interests }
+  - { parent: intl, child: lux-feeder, label: LP interests }
+  - { parent: house, child: gp, pct: 100 }
+  - { parent: us-feeder, child: master, pct: 45 }
+  - { parent: lux-feeder, child: master, pct: 55 }
+  - { parent: gp, child: master, label: General partner, style: dashed }
+  - { parent: master, child: holdco, pct: 100 }
+  - { parent: holdco, child: ie, pct: 100 }
+  - { parent: holdco, child: lu, pct: 100 }
+  - { parent: holdco, child: uk, pct: 100 }
+
+footnotes:
+  - { id: 1, text: "Files as a partnership for US tax purposes." }
+  - { id: 2, text: "Percentages are of total commitments of €900m. The general partner has no economic interest." }
+  - { id: 3, text: "Borrower of the €250m asset-backed facility, secured on the loans it holds." }

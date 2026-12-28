@@ -1,81 +1,45 @@
-// Sibling ordering. ELK layered supplies crossing minimisation on the ownership
-// DAG (the skeleton we inherit); the entity layer then enforces the deck
-// convention that group and overlay members must be contiguous, because a
-// perimeter can only be a clean orthogonal band if its members sit together.
-import ELK from 'elkjs/lib/elk.bundled.js';
+// Left-to-right order of siblings. The order in the model is the author's intent, so it
+// is kept, except that companies sharing a container or a perimeter are brought
+// together: a boundary can only be drawn cleanly round neighbours.
 
 /**
- * Returns Map<id, orderIndex> — a global left-to-right preference per rank.
- * Deterministic: nodes and edges are fed in sorted id order, layer sweep with a
- * fixed seed, and the result is only ever used as a sort key.
+ * `keysOf(item)` lists the item's memberships from outermost to innermost. Items with a
+ * key in common move up to the first of them; the rest stay where they are.
  */
-export async function elkOrder(g) {
-  const ids = [...g.byId.keys()].sort();
-  const elk = new ELK();
-  const graph = {
-    id: 'root',
-    layoutOptions: {
-      'elk.algorithm': 'layered',
-      'elk.direction': 'DOWN',
-      'elk.layered.layering.strategy': 'LONGEST_PATH',
-      'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
-      'elk.layered.crossingMinimization.semiInteractive': 'false',
-      'elk.randomSeed': '1',
-      'elk.layered.thoroughness': '10',
-      'elk.spacing.nodeNode': '20',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '40',
-    },
-    children: ids.map((id) => ({ id, width: 100, height: 40 })),
-    edges: g.holdings
-      .filter((h) => g.byId.has(h.parent) && g.byId.has(h.child))
-      .map((h, i) => ({ id: `e${i}`, sources: [h.parent], targets: [h.child] }))
-      .sort((a, b) => (a.sources[0] + a.targets[0]).localeCompare(b.sources[0] + b.targets[0])),
-  };
-  let res;
-  try {
-    res = await elk.layout(graph);
-  } catch {
-    return new Map(ids.map((id, i) => [id, i])); // deterministic fallback
+export function gather(items, keysOf, depth = 0) {
+  const slots = [], bucket = new Map();
+  for (const item of items) {
+    const key = keysOf(item)[depth];
+    if (key === undefined) { slots.push([item]); continue; }
+    if (!bucket.has(key)) { bucket.set(key, { list: [] }); slots.push(bucket.get(key)); }
+    bucket.get(key).list.push(item);
   }
-  const xs = new Map();
-  for (const c of res.children || []) xs.set(c.id, c.x ?? 0);
-  const sorted = ids.slice().sort((a, b) => (xs.get(a) ?? 0) - (xs.get(b) ?? 0) || a.localeCompare(b));
-  return new Map(sorted.map((id, i) => [id, i]));
+  return slots.flatMap((s) => (Array.isArray(s) ? s : gather(s.list, keysOf, depth + 1)));
 }
 
 /**
- * Contiguity key: entities in the same group (deepest-first) and the same
- * overlay membership set sort together, so bands and boxes stay rectangular.
+ * Split n boxes under one owner into rows. The owner's line runs down the middle of the
+ * block, so every row it passes needs an even number of boxes; the last row takes the
+ * remainder. Returns `rowCount` rows or fewer, or more when `maxPer` demands it.
  */
-export function contiguityKey(raw, g) {
-  const groupOf = new Map();
-  const depthOf = new Map();
-  const groups = raw.groups || [];
-  const byId = new Map(groups.map((x) => [x.id, x]));
-  const depth = (grp) => {
-    let d = 0, cur = grp;
-    const seen = new Set();
-    while (cur?.parent && byId.has(cur.parent) && !seen.has(cur.id)) { seen.add(cur.id); d++; cur = byId.get(cur.parent); }
-    return d;
-  };
-  for (const grp of groups) depthOf.set(grp.id, depth(grp));
-  // Signature of EVERY grouping a node belongs to — including brace and rule
-  // devices — so that each distinct membership set forms its own contiguous run.
-  // A single "deepest group wins" key would merge a brace's members back into
-  // their enclosing box and leave the brace spanning a broken run.
-  const ordered = [...groups].sort((a, b) => depthOf.get(a.id) - depthOf.get(b.id) || a.id.localeCompare(b.id));
-  for (const id of g.byId.keys()) {
-    groupOf.set(id, ordered.filter((grp) => (grp.members || []).includes(id)).map((grp) => grp.id).join('+') || '~');
-  }
-  const overlayIds = (raw.overlays || []).map((o) => o.id).sort();
-  const overlayMask = new Map();
-  for (const id of g.byId.keys()) {
-    let mask = '';
-    for (const oid of overlayIds) {
-      const ov = (raw.overlays || []).find((o) => o.id === oid);
-      mask += (ov.members || []).includes(id) ? '1' : '0';
+export function wrapRows(list, rowCount, maxPer) {
+  const n = list.length;
+  const cap = Math.max(1, Math.min(maxPer || n, n));
+  const cut = (sizes) => { let i = 0; return sizes.map((s) => list.slice(i, i += s)); };
+  const bestFor = (rows) => {
+    let best = null;
+    for (let even = 2; even <= Math.min(cap, n - 1); even += 2) {
+      const last = n - (rows - 1) * even;
+      if (last < 1 || last > cap) continue;
+      const key = Math.max(even, last) * 1e4 + Math.abs(even - last) * 100 - even;
+      if (!best || key < best.key) best = { key, sizes: [...Array(rows - 1).fill(even), last] };
     }
-    overlayMask.set(id, mask);
+    return best;
+  };
+  const wanted = Math.max(1, Math.min(rowCount, n));
+  for (let r = wanted; r > 1; r--) { const b = bestFor(r); if (b) return cut(b.sizes); }
+  if (maxPer && cap < n && rowCount > 1) {
+    for (let r = wanted + 1; r <= Math.ceil(n / 2); r++) { const b = bestFor(r); if (b) return cut(b.sizes); }
   }
-  return (id) => `${groupOf.get(id) ?? '~'}|${overlayMask.get(id)}`;
+  return [list.slice()];
 }

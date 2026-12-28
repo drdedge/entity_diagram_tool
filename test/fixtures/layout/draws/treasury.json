@@ -1,0 +1,17 @@
+{
+ "diagram": {"title":"Subsidiary holding shares in its parent","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"f","name":"Founder"},
+  {"id":"t","name":"Alder plc","jurisdiction":"GB"},
+  {"id":"a","name":"Alder Trading Limited","jurisdiction":"GB"},
+  {"id":"b","name":"Alder EBT Limited","jurisdiction":"JE"},
+  {"id":"c","name":"Alder IP Limited","jurisdiction":"GB"}
+ ],
+ "holdings": [
+  {"parent":"f","child":"t","pct":92},
+  {"parent":"t","child":"a","pct":100},
+  {"parent":"t","child":"b","pct":100},
+  {"parent":"t","child":"c","pct":100},
+  {"parent":"b","child":"t","pct":8}
+ ]
+}

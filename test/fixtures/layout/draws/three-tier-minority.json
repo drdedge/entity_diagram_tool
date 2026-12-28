@@ -1,0 +1,24 @@
+{
+ "diagram": {"title":"Minorities at every level","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"f","name":"Fund V LP","jurisdiction":"US","kind":"sponsor"},
+  {"id":"ci","name":"Co-Investors LP","jurisdiction":"US"},
+  {"id":"t","name":"Topco Inc.","jurisdiction":"US"},
+  {"id":"m1","name":"Management Vehicle LLC","jurisdiction":"US","kind":"management"},
+  {"id":"mid","name":"Midco LLC","jurisdiction":"US"},
+  {"id":"r","name":"Rollover Holders"},
+  {"id":"op","name":"Opco LLC","jurisdiction":"US"},
+  {"id":"s1","name":"Sub One LLC","jurisdiction":"US"},
+  {"id":"s2","name":"Sub Two LLC","jurisdiction":"US"}
+ ],
+ "holdings": [
+  {"parent":"f","child":"t","pct":70},
+  {"parent":"ci","child":"t","pct":30},
+  {"parent":"t","child":"mid","pct":92},
+  {"parent":"m1","child":"mid","pct":8},
+  {"parent":"mid","child":"op","pct":85},
+  {"parent":"r","child":"op","pct":15},
+  {"parent":"op","child":"s1","pct":100},
+  {"parent":"op","child":"s2","pct":100}
+ ]
+}

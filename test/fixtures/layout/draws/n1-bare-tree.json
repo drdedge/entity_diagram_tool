@@ -1,0 +1,16 @@
+{
+ "diagram": {"title":"Falcon TopCo S.à r.l."},
+ "entities": [
+  {"name":"Falcon TopCo S.à r.l.","jurisdiction":"LU","id":"falcon-topco-s-a-r-l"},
+  {"name":"Falcon BidCo Limited","tags":["Borrower"],"id":"falcon-bidco-limited"},
+  {"name":"Falcon Operations (UK) Ltd","tags":["Guarantor"],"id":"falcon-operations-uk-ltd"},
+  {"name":"Falcon-Nova JV B.V.","kind":"jv","id":"falcon-nova-jv-b-v"},
+  {"name":"Nova Holdings B.V.","external":true,"id":"nova-holdings-b-v"}
+ ],
+ "holdings": [
+  {"parent":"falcon-topco-s-a-r-l","child":"falcon-bidco-limited","pct":100},
+  {"parent":"falcon-bidco-limited","child":"falcon-operations-uk-ltd","pct":100},
+  {"parent":"falcon-bidco-limited","child":"falcon-nova-jv-b-v","pct":50},
+  {"parent":"nova-holdings-b-v","child":"falcon-nova-jv-b-v","pct":50}
+ ]
+}

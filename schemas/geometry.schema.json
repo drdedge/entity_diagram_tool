@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://structchart.dev/schemas/geometry.schema.json",
+  "$id": "urn:structchart:schema:geometry:1",
   "title": "structchart geometry JSON",
-  "description": "FROZEN internal contract (spec \u00a77). Emitted by the layout service; consumed by the SVG renderer, the React Flow canvas and the PPTX exporter. All coordinates are in POINTS (1pt = 12700 EMU), origin top-left, y increasing downward. No consumer may infer geometry not stated here.",
+  "description": "A drawn chart: everything a renderer or exporter needs, in points (1pt = 12700 EMU), origin top-left, y downward. Consumers draw exactly what is stated here and work out no geometry of their own.",
   "type": "object",
   "required": [
     "manifest",
@@ -19,7 +19,7 @@
   "properties": {
     "manifest": {
       "type": "object",
-      "description": "FR-22/NFR-5 provenance. Embedded verbatim in every export.",
+      "description": "What produced the drawing. Embedded in every export.",
       "required": [
         "engine",
         "model_hash",
@@ -30,7 +30,7 @@
       "properties": {
         "engine": {
           "type": "string",
-          "description": "e.g. structchart@1.0.0"
+          "description": "e.g. structchart@2.0.0"
         },
         "geometry_version": {
           "type": "string",
@@ -72,11 +72,11 @@
         },
         "grid": {
           "type": "number",
-          "description": "Snap unit in pt (DL-6)."
+          "description": "Unit, in pt, that manual nudges snap to."
         },
         "region": {
           "type": "object",
-          "description": "Target placeholder region the chart was compacted to fill (DL-7).",
+          "description": "The part of the slide the chart was fitted into.",
           "required": [
             "x",
             "y",
@@ -100,11 +100,11 @@
         },
         "fill_ratio": {
           "type": "number",
-          "description": "Chart bbox area / region area. Compactness metric."
+          "description": "Chart area divided by region area."
         },
         "transform": {
           "type": "object",
-          "description": "v1.1 (Ruling 9). Chart-space -> canvas-space affine the renderers and py/export.py apply: canvas = value * scale + d. Full precision; consumers must not round it (a 3dp rounding displaced every element by up to 0.19pt).",
+          "description": "Chart space to slide space: slide = value * scale + d. Full precision; do not round it, or lines and boxes drift apart.",
           "required": [
             "scale",
             "dx",
@@ -125,19 +125,19 @@
         },
         "aspect": {
           "type": "number",
-          "description": "v1.1 (Ruling 9). Chart bbox aspect w/h, measured after compaction (R3.3).",
+          "description": "Width divided by height of the drawn chart.",
           "exclusiveMinimum": 0
         },
         "region_aspect": {
           "type": "number",
-          "description": "v1.1 (Ruling 9). Target region aspect w/h. R3.3 compares aspect against this.",
+          "description": "Width divided by height of the region.",
           "exclusiveMinimum": 0
         }
       }
     },
     "ranks": {
       "type": "array",
-      "description": "DL-1. rank[i].top is the exact shared top edge of every node on that rank.",
+      "description": "Every row of boxes; top is the exact shared top edge of the boxes in it.",
       "items": {
         "type": "object",
         "required": [
@@ -157,11 +157,11 @@
           },
           "row": {
             "type": "integer",
-            "description": "Comb row within the rank (DL-5), 0-based."
+            "description": "Row within the level when siblings wrap onto several rows, from 0."
           },
           "level": {
             "type": "integer",
-            "description": "v1.1 (Ruling 9). Depth of the rank in the holding graph, independent of the comb-row wrapping that `index` counts."
+            "description": "Depth in the ownership graph, whatever the wrapping that `index` counts."
           }
         }
       }
@@ -206,11 +206,11 @@
           },
           "order": {
             "type": "integer",
-            "description": "Deterministic sibling order within rank/row."
+            "description": "Position from the left within its row."
           },
           "block": {
             "type": "object",
-            "description": "v1.1 (Ruling 9). Extent of the subtree block this node heads, in chart space. Ruling 2 measures sibling gutters (R2.4) and comb-row centring (R2.7) on these, not on the individual boxes. Open for extension: the layout may add further extents.",
+            "description": "Extent of this company and everything drawn below it, in chart space.",
             "properties": {
               "x": {
                 "type": "number"
@@ -228,11 +228,11 @@
           },
           "side_anchored": {
             "type": "boolean",
-            "description": "v1.1 (Ruling 9). True when this node's incoming route enters a flank rather than the top edge. Advisory: the exporter derives the actual connection site from the polyline, because a node can carry the flag and still be entered from the bottom-centre."
+            "description": "The line into this box enters at its side, not its top edge."
           },
           "roles": {
             "type": "array",
-            "description": "v1.1 (Ruling 9). DL-15 roles the entity carries (tag names), in model order. Drives the badge/dash pairing R5.4 requires alongside the fill.",
+            "description": "Roles the entity carries, in model order.",
             "items": {
               "type": "string"
             }
@@ -251,7 +251,7 @@
           },
           "collapsed": {
             "type": "object",
-            "description": "DL-11 stacked-box glyph.",
+            "description": "Set when the box stands for several companies that are not drawn.",
             "properties": {
               "count": {
                 "type": "integer"
@@ -297,13 +297,13 @@
               },
               "role": {
                 "type": "string",
-                "description": "DL-15 semantic role driving the fill."
+                "description": "Role that decides the fill."
               }
             }
           },
           "text": {
             "type": "object",
-            "description": "Resolved by the text engine (FR-9/10). Renderers must not re-wrap.",
+            "description": "Text already wrapped and sized. Renderers must not wrap it again.",
             "required": [
               "lines",
               "font_size",
@@ -334,7 +334,7 @@
               },
               "full_name": {
                 "type": "string",
-                "description": "Always present so no truncation is silent."
+                "description": "The whole name, even when a short form is drawn."
               },
               "jurisdiction": {
                 "type": "object",
@@ -357,7 +357,7 @@
           },
           "badges": {
             "type": "array",
-            "description": "DL-12 role-tag chips / DL-15 non-colour-only pairing.",
+            "description": "Small text chips naming a role, so that no role is shown by colour alone.",
             "items": {
               "type": "object",
               "required": [
@@ -400,7 +400,7 @@
     },
     "buses": {
       "type": "array",
-      "description": "DL-2. One bus per parent with >=1 child. trunk -> bar -> drops. Renderers draw exactly these segments; they never route.",
+      "description": "The connectors under each owner: trunk, bar, drops, and via for any further segments. Renderers draw exactly these segments.",
       "items": {
         "type": "object",
         "required": [
@@ -427,11 +427,11 @@
           },
           "row": {
             "type": "integer",
-            "description": "Comb row this bus serves (DL-5)."
+            "description": "Row of children this connector serves."
           },
           "trunk": {
             "type": "object",
-            "description": "Vertical from parent bottom-centre to the bar. x is the parent's centre-x.",
+            "description": "Vertical from the owner to the bar.",
             "required": [
               "x",
               "y0",
@@ -451,7 +451,7 @@
           },
           "bar": {
             "type": "object",
-            "description": "Horizontal bus. Degenerate (x0 === x1) for a single child.",
+            "description": "Horizontal. Zero length (x0 === x1) when owner and child are in line.",
             "required": [
               "y",
               "x0",
@@ -471,7 +471,7 @@
           },
           "drops": {
             "type": "array",
-            "description": "Perfectly vertical; x MUST equal the child's centre-x (DL-3).",
+            "description": "Verticals from the bar into each child.",
             "items": {
               "type": "object",
               "required": [
@@ -520,36 +520,70 @@
               "side",
               "secondary"
             ],
-            "description": "comb = a sibling run; merge = co-parents feeding one child; side = leaves the parent's flank; secondary = an extra parent dropping into the child's top edge."
+            "description": "comb = one owner, a run of children; merge = several owners meeting above one child; side = leaves the owner's side; secondary = a further owner's own line into a child."
           },
           "outside": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Children on this bus that are side-anchored, so excluded from gutter and centring measurement."
+            "description": "Children on this connector entered from the side."
           },
           "exits_groups": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Declared group borders this bus legitimately crosses (R1.5)."
+            "description": "Containers whose border this connector is meant to cross."
           },
           "routed": {
             "type": "boolean",
-            "description": "A routes[] hint moved this bus (bar_shift). Contract amendment recorded in CHECKPOINT-6 alongside Ruling 9's nine keys: the hint is a manual nudge like a pin, excluded from the model hash, and any breach it causes is an error naming route:<parent>."
+            "description": "The bar was moved by a manual route adjustment."
           },
           "route_stale": {
             "type": "boolean",
-            "description": "The applied route hint's model_hash is not this model's revision (stale-route, warned, still applied — the pin_stale pattern)."
+            "description": "That adjustment was made on an earlier revision of the model. Still applied."
+          },
+          "via": {
+            "type": "array",
+            "description": "Further segments between trunk, bar and drops, for lines that pass around other boxes.",
+            "items": {
+              "type": "object",
+              "required": [
+                "x1",
+                "y1",
+                "x2",
+                "y2"
+              ],
+              "properties": {
+                "x1": {
+                  "type": "number"
+                },
+                "y1": {
+                  "type": "number"
+                },
+                "x2": {
+                  "type": "number"
+                },
+                "y2": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every owner that shares this connector, when there is more than one."
           }
         }
       }
     },
     "edges": {
       "type": "array",
-      "description": "Logical holdings, each mapped onto bus segments. Orthogonal polyline for exporters that need explicit points; empty segments means 'use the bus'.",
+      "description": "One per holding, with its full path. Bus segments and edge points describe the same lines.",
       "items": {
         "type": "object",
         "required": [
@@ -590,7 +624,7 @@
           },
           "points": {
             "type": "array",
-            "description": "Orthogonal path parent-bottom-centre -> ... -> child-top-centre. Consecutive points share x or y.",
+            "description": "Path from owner to child. Consecutive points share x or y.",
             "items": {
               "type": "object",
               "required": [
@@ -624,14 +658,18 @@
           },
           "side_anchored": {
             "type": "boolean",
-            "description": "DL-10 external party routed to the side."
+            "description": "The line enters the child at its side."
+          },
+          "cross_holding": {
+            "type": "boolean",
+            "description": "A stake held back up the structure. Drawn dashed, with an arrowhead at the last point."
           }
         }
       }
     },
     "labels": {
       "type": "array",
-      "description": "DL-4. Anchored on the child's drop, upper third, right-of-line, knockout box.",
+      "description": "Percentages, each beside the line it belongs to.",
       "items": {
         "type": "object",
         "required": [
@@ -669,7 +707,7 @@
           },
           "anchor": {
             "type": "object",
-            "description": "The point on the drop this label is measured against (DL-4 within-2px rule).",
+            "description": "The point on the line this label sits beside.",
             "required": [
               "x",
               "y"
@@ -691,18 +729,25 @@
           },
           "knockout": {
             "type": "string",
-            "description": "Knockout fill, or 'none'."
+            "description": "Background fill, or 'none'."
           },
           "muted": {
             "type": "boolean",
-            "description": "grey-100 policy applied."
+            "description": "Drawn in grey, for 100% holdings."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every holding the label speaks for, when it is more than one."
           }
         }
       }
     },
     "groups": {
       "type": "array",
-      "description": "DL-8a/b containment boxes, auto-sized with token padding.",
+      "description": "Shaded containers around companies.",
       "items": {
         "type": "object",
         "required": [
@@ -738,7 +783,7 @@
           },
           "depth": {
             "type": "integer",
-            "description": "Nesting depth; drives the shading ladder."
+            "description": "Nesting depth, which decides the shade."
           },
           "members": {
             "type": "array",
@@ -791,7 +836,7 @@
     },
     "overlays": {
       "type": "array",
-      "description": "DL-8c perimeters as closed orthogonal polygons routed around member geometry.",
+      "description": "Dashed perimeters: closed orthogonal polygons around their members.",
       "items": {
         "type": "object",
         "required": [
@@ -859,7 +904,7 @@
     },
     "braces": {
       "type": "array",
-      "description": "DL-8d labelled brackets spanning a run of siblings.",
+      "description": "Labelled brackets beside a run of companies.",
       "items": {
         "type": "object",
         "required": [
@@ -914,7 +959,7 @@
     },
     "rules": {
       "type": "array",
-      "description": "DL-9 full-width dashed boundary rules with right-aligned labels.",
+      "description": "Dashed boundary lines across the chart, with a label at the right.",
       "items": {
         "type": "object",
         "required": [
@@ -952,7 +997,7 @@
     },
     "callouts": {
       "type": "array",
-      "description": "DL-13 side annotations with thin leader lines.",
+      "description": "Notes beside the chart, with a thin leader line.",
       "items": {
         "type": "object",
         "required": [
@@ -994,24 +1039,71 @@
     },
     "furniture": {
       "type": "object",
-      "description": "DL-14. Positions are canvas-absolute; the PPTX exporter maps title/as-at/footnote/source into template placeholders instead when bound (FR-21).",
+      "description": "Title, date, footnotes, source and key, in slide coordinates. An exporter may put them in template placeholders instead.",
       "additionalProperties": false,
       "properties": {
         "title": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The title as wrapped to stay clear of the date."
+            },
+            "line_height": {
+              "type": "number"
+            }
+          }
         },
         "as_at": {
           "type": "object"
         },
         "source": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The source as wrapped."
+            },
+            "line_height": {
+              "type": "number"
+            }
+          }
         },
         "footnotes": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The note as wrapped."
+                  }
+                }
+              }
+            }
+          }
         },
         "legend": {
           "type": "object",
-          "description": "Emitted only when >=2 styles are in use (DL-14).",
+          "description": "Present when the chart uses more than one style of box or line.",
           "properties": {
             "x": {
               "type": "number"
@@ -1048,14 +1140,14 @@
     },
     "appendix": {
       "type": "array",
-      "description": "FR-14 auto-generated expansion pages for collapsed sets; each item is a full geometry document.",
+      "description": "Pages for collapsed companies; each item is a whole drawing.",
       "items": {
         "type": "object"
       }
     },
     "diagnostics": {
       "type": "object",
-      "description": "Non-normative: assertion results and timings, for the harness.",
+      "description": "How the drawing was chosen and what was found. Not needed to draw it.",
       "properties": {
         "assertions": {
           "type": "array",
@@ -1084,6 +1176,31 @@
         "collapsed": {
           "type": "array",
           "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "crossings": {
+      "type": "array",
+      "description": "Where one line passes over another. Draw a small hop on `over`, so the two do not read as joined.",
+      "items": {
+        "type": "object",
+        "required": [
+          "x",
+          "y"
+        ],
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "over": {
+            "type": "string"
+          },
+          "under": {
             "type": "string"
           }
         }

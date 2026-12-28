@@ -1,0 +1,36 @@
+diagram:
+  title: "Project Heron: guarantor group and joint venture"
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  source: "Illustrative example; all names are fictional."
+
+entities:
+  - { id: parent, name: Heron Group Holdings Limited, jurisdiction: GB }
+  - { id: bidco, name: Heron Finance Limited, jurisdiction: GB, tags: [Borrower], footnotes: [1] }
+  - { id: europe, name: Heron Europe Holdings B.V., jurisdiction: NL, tags: [Guarantor] }
+  - { id: uk, name: Heron Services (UK) Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: de, name: Heron Logistik GmbH, jurisdiction: DE, tags: [Guarantor] }
+  - { id: pl, name: Heron Polska sp. z o.o., jurisdiction: PL, tags: [Non-Guarantor] }
+  - { id: es, name: Heron Ibérica S.L., jurisdiction: ES, tags: [Non-Guarantor], other_holders: 25% held by local management }
+  - { id: jv, name: Heron Example Terminals JV B.V., short: Terminals JV B.V., jurisdiction: NL, kind: jv, footnotes: [2] }
+  - { id: partner, name: Example Ports Holding B.V., jurisdiction: NL, external: true, tags: [JV Partner] }
+
+holdings:
+  - { parent: parent, child: bidco, pct: 100 }
+  - { parent: bidco, child: europe, pct: 100 }
+  - { parent: europe, child: uk, pct: 100 }
+  - { parent: europe, child: de, pct: 100 }
+  - { parent: europe, child: pl, pct: 100 }
+  - { parent: europe, child: es, pct: 75 }
+  - { parent: europe, child: jv, pct: 50 }
+  - { parent: partner, child: jv, pct: 50, style: dashed }
+
+groups:
+  - { id: restricted, label: Restricted Group, members: [bidco, europe, uk, de, pl, es] }
+
+overlays:
+  - { id: guarantors, label: Guarantor Group, members: [bidco, europe, uk, de], style: dashed-green }
+
+footnotes:
+  - { id: 1, text: "Borrower of the £220m term loan, guaranteed by the Guarantor Group (84% of group EBITDA)." }
+  - { id: 2, text: "50/50 joint venture, outside the Restricted Group." }

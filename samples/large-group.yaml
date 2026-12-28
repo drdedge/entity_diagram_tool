@@ -1,0 +1,109 @@
+diagram:
+  title: "Project Kestrel: full group structure"
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  source: "Illustrative example; all names are fictional."
+
+entities:
+  - { id: fund, name: Example Infrastructure Fund V SCSp, jurisdiction: LU, kind: sponsor, tags: [Sponsor] }
+  - { id: coinvest, name: Example Co-Investment LP, jurisdiction: GB, kind: sponsor, tags: [Sponsor] }
+  - { id: topco, name: Kestrel Group Holdings S.à r.l., jurisdiction: LU }
+  - { id: finance, name: Kestrel Finance plc, jurisdiction: GB, tags: [Issuer], footnotes: [1] }
+  - { id: bidco, name: Kestrel BidCo Limited, jurisdiction: GB, tags: [Borrower], footnotes: [2] }
+  - { id: uk, name: Kestrel UK Holdings Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: uk-01, name: Kestrel Water Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: uk-02, name: Kestrel Networks Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: uk-03, name: Kestrel Metering Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: uk-04, name: Kestrel Field Services Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: uk-05, name: Kestrel Scotland Limited, jurisdiction: GB, tags: [Guarantor] }
+  - { id: uk-06, name: Kestrel Wales Limited, jurisdiction: GB, tags: [Non-Guarantor] }
+  - { id: uk-07, name: Kestrel Pensions Trustee Limited, jurisdiction: GB, tags: [Non-Guarantor] }
+  - { id: uk-08, name: Kestrel Innovation Limited, jurisdiction: GB, tags: [Non-Guarantor], other_holders: 20% held by the founders }
+  - { id: uk-09, name: Kestrel Estates Limited, jurisdiction: GB, tags: [Non-Guarantor] }
+  - { id: eu, name: Kestrel Europe Holdings B.V., jurisdiction: NL, tags: [Guarantor] }
+  - { id: eu-01, name: Kestrel Nederland B.V., jurisdiction: NL, tags: [Guarantor] }
+  - { id: eu-02, name: Kestrel Deutschland GmbH, jurisdiction: DE, tags: [Guarantor] }
+  - { id: eu-03, name: Kestrel Netz GmbH, jurisdiction: DE, tags: [Non-Guarantor] }
+  - { id: eu-04, name: Kestrel Wärme GmbH, jurisdiction: DE, tags: [Non-Guarantor], other_holders: 25.1% held by the municipality }
+  - { id: eu-05, name: Kestrel France SAS, jurisdiction: FR, tags: [Guarantor] }
+  - { id: eu-06, name: Kestrel Belgium NV, jurisdiction: BE, tags: [Non-Guarantor] }
+  - { id: eu-07, name: Kestrel Italia S.r.l., jurisdiction: IT, tags: [Non-Guarantor] }
+  - { id: eu-08, name: Kestrel España S.L., jurisdiction: ES, tags: [Non-Guarantor] }
+  - { id: eu-09, name: Kestrel Polska sp. z o.o., jurisdiction: PL, tags: [Non-Guarantor] }
+  - { id: na, name: Kestrel North America Inc., jurisdiction: US, tags: [Guarantor] }
+  - { id: na-01, name: Kestrel Operations LLC, jurisdiction: US, tags: [Guarantor] }
+  - { id: na-02, name: Kestrel Texas LLC, jurisdiction: US, tags: [Guarantor] }
+  - { id: na-03, name: Kestrel Ohio LLC, jurisdiction: US, tags: [Guarantor] }
+  - { id: na-04, name: Kestrel Great Lakes LLC, jurisdiction: US, tags: [Non-Guarantor] }
+  - { id: na-05, name: Kestrel Canada ULC, jurisdiction: CA, tags: [Guarantor] }
+  - { id: na-06, name: Kestrel Ontario LP, jurisdiction: CA, tags: [Non-Guarantor] }
+  - { id: na-07, name: Kestrel Québec Inc., jurisdiction: CA, tags: [Non-Guarantor] }
+  - { id: na-08, name: Kestrel México S.A. de C.V., jurisdiction: MX, tags: [Non-Guarantor] }
+  - { id: ap, name: Kestrel Asia Pacific Pte. Ltd., jurisdiction: SG, tags: [Guarantor] }
+  - { id: ap-01, name: Kestrel Singapore Pte. Ltd., jurisdiction: SG, tags: [Guarantor] }
+  - { id: ap-02, name: Kestrel Australia Pty Ltd, jurisdiction: AU, tags: [Guarantor] }
+  - { id: ap-03, name: Kestrel Queensland Pty Ltd, jurisdiction: AU, tags: [Non-Guarantor] }
+  - { id: ap-04, name: Kestrel Victoria Pty Ltd, jurisdiction: AU, tags: [Non-Guarantor] }
+  - { id: ap-05, name: Kestrel New Zealand Limited, jurisdiction: NZ, tags: [Non-Guarantor] }
+  - { id: ap-06, name: Kestrel Japan K.K., jurisdiction: JP, tags: [Non-Guarantor] }
+  - { id: ap-07, name: Kestrel Hong Kong Limited, jurisdiction: HK, tags: [Non-Guarantor] }
+  - { id: ap-08, name: Kestrel Example Desalination JV Pte. Ltd., jurisdiction: SG, kind: jv, footnotes: [3], short: Desalination JV Pte. Ltd. }
+  - { id: partner, name: Example Water Partners Pte. Ltd., jurisdiction: SG, external: true, tags: [JV Partner] }
+
+holdings:
+  - { parent: fund, child: topco, pct: 82.5 }
+  - { parent: coinvest, child: topco, pct: 17.5 }
+  - { parent: topco, child: bidco, pct: 100 }
+  - { parent: bidco, child: finance, pct: 100 }
+  - { parent: bidco, child: uk, pct: 100 }
+  - { parent: uk, child: uk-01, pct: 100 }
+  - { parent: uk, child: uk-02, pct: 100 }
+  - { parent: uk, child: uk-03, pct: 100 }
+  - { parent: uk, child: uk-04, pct: 100 }
+  - { parent: uk, child: uk-05, pct: 100 }
+  - { parent: uk, child: uk-06, pct: 100 }
+  - { parent: uk, child: uk-07, pct: 100 }
+  - { parent: uk, child: uk-08, pct: 80 }
+  - { parent: uk, child: uk-09, pct: 100 }
+  - { parent: bidco, child: eu, pct: 100 }
+  - { parent: eu, child: eu-01, pct: 100 }
+  - { parent: eu, child: eu-02, pct: 100 }
+  - { parent: eu-02, child: eu-03, pct: 100 }
+  - { parent: eu-02, child: eu-04, pct: 74.9 }
+  - { parent: eu, child: eu-05, pct: 100 }
+  - { parent: eu, child: eu-06, pct: 100 }
+  - { parent: eu, child: eu-07, pct: 100 }
+  - { parent: eu, child: eu-08, pct: 100 }
+  - { parent: eu, child: eu-09, pct: 100 }
+  - { parent: bidco, child: na, pct: 100 }
+  - { parent: na, child: na-01, pct: 100 }
+  - { parent: na-01, child: na-02, pct: 100 }
+  - { parent: na-01, child: na-03, pct: 100 }
+  - { parent: na-01, child: na-04, pct: 100 }
+  - { parent: na, child: na-05, pct: 100 }
+  - { parent: na, child: na-06, pct: 100 }
+  - { parent: na, child: na-07, pct: 100 }
+  - { parent: na, child: na-08, pct: 100 }
+  - { parent: bidco, child: ap, pct: 100 }
+  - { parent: ap, child: ap-01, pct: 100 }
+  - { parent: ap, child: ap-02, pct: 100 }
+  - { parent: ap-02, child: ap-03, pct: 100 }
+  - { parent: ap-02, child: ap-04, pct: 100 }
+  - { parent: ap, child: ap-05, pct: 100 }
+  - { parent: ap, child: ap-06, pct: 100 }
+  - { parent: ap, child: ap-07, pct: 100 }
+  - { parent: ap, child: ap-08, pct: 50 }
+  - { parent: partner, child: ap-08, pct: 50, style: dashed }
+
+overlays:
+  - id: guarantors
+    label: Guarantor Group
+    style: dashed-green
+    members: [
+      bidco, finance, uk, uk-01, uk-02, uk-03, uk-04, uk-05, eu, eu-01, eu-02, eu-05, na, na-01,
+      na-02, na-03, na-05, ap, ap-01, ap-02 ]
+
+footnotes:
+  - { id: 1, text: "Issuer of the £400m senior secured notes due 2031; proceeds on-lent to Kestrel BidCo Limited." }
+  - { id: 2, text: "Borrower of the £250m term loan and the £75m revolving credit facility." }
+  - { id: 3, text: "50/50 joint venture. Not a member of the Guarantor Group." }

@@ -1,0 +1,17 @@
+services:
+  structchart:
+    build: .
+    image: structchart
+    ports: ["127.0.0.1:8321:8321"]
+    volumes: ["charts:/data"]
+    environment:
+      # Add the name people type in the browser if you publish this beyond this machine.
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 128
+    restart: unless-stopped
+volumes:
+  charts:

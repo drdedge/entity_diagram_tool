@@ -1,0 +1,25 @@
+{
+ "diagram": {"title":"Unrestricted subsidiary with its own subsidiaries","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"t","name":"Topco Limited","jurisdiction":"GB"},
+  {"id":"b","name":"Bidco Limited","jurisdiction":"GB","tags":["Borrower"]},
+  {"id":"o1","name":"Opco One Limited","jurisdiction":"GB"},
+  {"id":"o2","name":"Opco Two Limited","jurisdiction":"GB"},
+  {"id":"u","name":"Unrestricted Holdings Limited","jurisdiction":"GB"},
+  {"id":"u1","name":"Unrestricted Asset One Limited","jurisdiction":"GB"},
+  {"id":"u2","name":"Unrestricted Asset Two Limited","jurisdiction":"GB"},
+  {"id":"p","name":"Partner Bank plc","jurisdiction":"GB","external":true}
+ ],
+ "holdings": [
+  {"parent":"t","child":"b","pct":100},
+  {"parent":"b","child":"o1","pct":100},
+  {"parent":"b","child":"o2","pct":100},
+  {"parent":"b","child":"u","pct":60},
+  {"parent":"u","child":"u1","pct":100},
+  {"parent":"u","child":"u2","pct":100},
+  {"parent":"p","child":"u","pct":40}
+ ],
+ "groups": [
+  {"id":"rg","label":"Restricted Group","members":["b","o1","o2"]}
+ ]
+}

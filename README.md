@@ -1,162 +1,116 @@
 # structchart
 
-**Live:** https://dave-edgeley.uk/#playground/structure · **Write-up:** https://dave-edgeley.uk/#projects/structure · **Status:** active
+Corporate structure charts from ownership data, exported as editable PowerPoint.
 
-Model-first corporate group / holding-structure charts, generated from data,
-laid out to the conventions of the genre, exported as native editable
-PowerPoint shapes into a branded template — with a local canvas editor on top.
+Give it a list of companies and who owns them. It works out the layout, draws the
+percentages, guarantor groups, joint ventures and footnotes to the conventions of a
+finance deck, and exports native PowerPoint shapes: drag a box and its lines follow.
 
-![The canvas editor: a guarantor-perimeter and JV chart with the inspector open](media/editor-hero.png)
+![The editor](media/editor.png)
 
-Not a diagramming tool. It knows what an ownership chart is: ranks come from
-ownership depth, sibling edges bundle into one trunk-bus-drop, many children wrap
-into centred rows, guarantor perimeters route around member geometry, and a chart
-that cannot be made legible in its target slide region refuses to export and
-proposes a page split instead.
+**You don't draw; you describe.** Edit a name, a percentage or an owner and the chart
+lays itself out again. If something is wrong with the data or the chart won't be
+readable, it says so in plain English.
 
-**You never move a box.** You edit the model and re-render. The only manual
-placement anywhere is a *pin* (a recorded delta on a card) or a *route hint*
-(a recorded shift on a connector bundle) — both stored in the model, re-applied
-on every layout, and validated against the same bars as everything else.
-
-## Getting started
-
-Prerequisites: Node ≥ 20; Python ≥ 3.10 + `pip` only for PPTX export, XLSX
-register import, and MCP.
+## Run it
 
 ```sh
-git clone https://github.com/drdedge/entity_diagram_tool.git
-cd entity_diagram_tool
-
-npm install                        # 4 direct deps, 8 packages
-pip install -r py/requirements.txt # python-pptx + fastmcp (optional: export/MCP only)
+docker compose up --build
 ```
 
-### 1. Render your first chart
+Open <http://localhost:8321>. Charts are kept in the `charts` volume.
+
+Without Docker, with Node 20.11 or later:
 
 ```sh
-node src/cli.mjs lint    goldens/models/g1-holdco-stack.yaml
-node src/cli.mjs render  goldens/models/g1-holdco-stack.yaml --out out/g1.svg
-node src/cli.mjs export  goldens/models/g1-holdco-stack.yaml --out out/g1.pptx \
-    --template templates/house-deck.potx
+npm ci --omit=dev
+npm start
 ```
 
-Every command prints exactly one JSON payload; exit 0 means `ok: true`. A refused
-render is the tool working — read `findings` and fix the model, or pass
-`--allow-draft` for a watermarked draft.
+## Make a chart
 
-### 2. Run the canvas editor
+- **Start from a template**, such as a holding stack, guarantor group or fund structure.
+- **Import a spreadsheet.** Drop an Excel or CSV file, or paste cells from Excel. One row
+  per holding, with columns for the company, its owner and the percentage. Common column
+  names are recognised, and *Download an example* gives you a file to copy.
+- **Start blank** and build it on the canvas.
+
+Then **Download PowerPoint**. SVG, PNG and the chart file itself are in the same menu, and
+you can refresh a chart inside a deck you already have without touching its other slides.
+A group too big for one readable slide can be split across several.
+
+![Importing and starting](media/start.png)
+
+### Your own template
+
+Upload your PowerPoint template (`.potx`) in the chart settings. Its colours and fonts
+become a theme and charts export into it. Name a slide layout *Structure Chart*, with
+placeholders called *As At*, *Footnotes* and *Source*, to control where those go.
+
+## Deploying
+
+The image is Node on Alpine: no Python, no database, no outbound network calls. It runs
+as a non-root user and works with a read-only root filesystem; only `/data` is written.
+
+| Variable | Default | |
+|---|---|---|
+| `PORT`, `HOST` | `8321`, `0.0.0.0` in the image | Where to listen |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Host names people will use, comma separated |
+| `DATA_DIR` | `/data` in the image | Charts, and any templates you add |
+| `WORKERS` | up to 2 | Layout threads |
+| `JOB_TIMEOUT_MS` | `20000` | Longest a single layout may take |
+| `MAX_BODY_MB` | `25` | Largest upload |
+| `ANTHROPIC_API_KEY` | unset | Turns on *Ask Claude*, below |
+
+**There is no login.** Anyone who can reach the port can read and change every chart. Put
+it behind your single sign-on proxy, set `ALLOWED_HOSTS` to the public name, and run one
+replica per data volume. `GET /healthz` reports health.
+
+*Ask Claude* suggests fixes for problems in a chart. It is the only feature that sends
+chart contents elsewhere (to Anthropic), and it doesn't exist in the interface unless you
+set the key.
+
+## Command line and AI agents
 
 ```sh
-node editor/server.mjs                # → http://127.0.0.1:8321/
+node src/cli.mjs export samples/holdco-stack.yaml --out chart.pptx
+node src/cli.mjs create register.xlsx --out model.yaml
+node src/cli.mjs diff --from june.yaml --to september.yaml --render --out changes.svg
+node src/cli.mjs help
 ```
 
-Open a model from the picker (start with the goldens), or click **New** for a
-fresh one. Drag a card to pin it — the engine re-lays out and the card lands
-where the engine puts it. Ctrl-click, shift-click or marquee to multiselect;
-group a selection (Ctrl+G); press `n` to add an entity, `a` to draw an arrow;
-click a container for its form and Compression slider; click an arrow to select
-its whole bundle and shift it; the Findings panel shows every lint finding and
-drawing violation against the element it names, with one-click fixes where a
-safe one exists (set `ANTHROPIC_API_KEY` before starting the server to add
-"Ask Claude" fix suggestions).
+Every command prints one JSON object and exits 0 only on success. `node src/cli.mjs mcp`
+offers the same commands to an AI agent over MCP (stdio), limited to the folder it starts in.
 
-### 3. Write your own model
+## The chart file
 
-A chart is a YAML document validated by JSON Schema — an unknown key is an
-error, never a silent no-op:
+Charts are YAML, so they can be versioned and compared.
+[`schemas/model.schema.json`](schemas/model.schema.json) defines every field.
 
 ```yaml
-diagram:
-  title: Project Falcon — Group Structure
-  as_at: 2026-06-30
-  theme: house-default@1.0        # pinned; bumping the pin is what re-renders
-  label_policy: grey-100          # show | grey-100 | suppress-100
-  density: comfortable            # comfortable | compact | dense | 0..1
-
+diagram: { title: Project Falcon, as_at: 2026-06-30 }
 entities:
-  - { id: fund,  name: Example Credit Fund IV SCSp, short: Fund IV, jurisdiction: LU, tags: [Sponsor] }
+  - { id: fund,  name: Example Credit Fund IV SCSp, jurisdiction: LU, tags: [Sponsor] }
   - { id: bidco, name: Falcon BidCo Limited, jurisdiction: GB, tags: [Borrower], footnotes: [1] }
 holdings:
-  - { parent: fund, child: bidco, pct: 90 }
-groups:
-  - { id: restricted, label: Restricted Group, members: [bidco] }
+  - { parent: fund, child: bidco, pct: 100 }
 overlays:
-  - { id: guarantors, label: Guarantor Group, members: [bidco], style: dashed-green }
+  - { id: guarantors, label: Guarantor Group, members: [bidco] }
 footnotes:
-  - { id: 1, text: "€350m TLB and €60m RCF borrowed at BidCo level." }
+  - { id: 1, text: "€350m TLB borrowed at BidCo level." }
 ```
 
-Canonical JSON, nested-tree JSON and CSV/XLSX entity registers all import too —
-`schemas/model.schema.json` is the source of truth for every field, and the
-sample models under `goldens/models/` show the idioms.
+## Code
 
-### 4. Drive it from an agent (MCP)
+    src/       the engine: model and checks, layout, SVG, PowerPoint export, importers, CLI
+    server/    the web server, layout workers, chart storage, MCP server
+    web/       the browser client, plain ES modules with no build step
+    samples/   the templates on the start screen; all names are fictional
+    themes/  templates/  schemas/  test/
 
 ```sh
-python3 py/mcp_server.py     # stdio; six tools: create update lint render diff export
+npm test                 # engine, export, import, server
+node test/web.e2e.mjs    # drives the editor in a browser (needs Playwright)
 ```
 
-Configure any MCP host with
-`{"command": "python3", "args": ["py/mcp_server.py"], "cwd": "<repo root>"}`.
-Every tool shells out to `src/cli.mjs` and returns the CLI's own JSON payload
-unchanged, so the MCP surface cannot drift from the command line.
-
-## What it looks like
-
-**Deck-grade output, derived entirely from data.** Buses bundle sibling edges
-into one trunk-bar-drops device, guarantor perimeters route around member
-geometry, roles read as fills *and* chips, and the legend lists exactly the
-styles painted:
-
-![A rendered chart: guarantor perimeter, nested silos, a 50/50 JV, side-anchored third party](media/chart-g3.png)
-
-**Pick among the engine's own layouts.** The compaction search scores thousands
-of configurations; the Alternatives panel renders its top candidates for real
-and records your pick in the model:
-
-![The Alternatives panel: real engine-rendered thumbnails of the top layout candidates](media/layout-alternatives.png)
-
-**Compress containers hierarchically — honestly.** Each container has a
-compression slider (scoped density, innermost group wins); when a request can't
-be honoured without breaking legibility floors, the engine says so instead of
-pretending:
-
-![A division container selected, compression slider and the engine's honest scope notice](media/container-compression.png)
-
-**Reroute a whole bundle at once.** Selecting one arrow lights the entire
-parent→children bus; the Route section shifts the shared bar in grid steps,
-validated by the same connector bars as everything else:
-
-![An arrow selected with its whole bus bundle lit and the Route section open](media/route-section.png)
-
-**Violations are surfaced, never swallowed.** A drag that breaks an alignment
-bar still renders — with the error badged on the offending card, listed in
-Findings, and named in full:
-
-![A breaking pin: the chart still drawn, the violation badged and named](media/breaking-pin.png)
-
-**Built for real complexity.** A fictional credit manager, Quillfield Partners,
-split across pages: page 2 puts its private credit and special situations fund
-families in containers, with per-division compression and importance-driven sizing:
-
-![Page 2 of a fictional credit manager's structure, open in the editor](media/meridian-page2.png)
-
-## Layout of the repository
-
-    schemas/     model.schema.json (source of truth) + geometry.schema.json (the frozen v1.1 contract)
-    src/core/    model + lints, metrics/text engine, theme service, ordering, layout + compaction search
-    src/render/  headless SVG renderer — the vector master, also served unmodified to the editor canvas
-    editor/      the local canvas editor: zero-dependency node:http server + vanilla JS client
-    py/          PPTX exporter (native shapes, glued connectors, in-place refresh) + the FastMCP server
-    themes/      versioned design-token files; every chart pins one
-    goldens/     sample models (YAML, JSON, nested-tree, CSV/XLSX registers) for the picker
-    harness/     assertions.mjs — the drawing-rule assertions the CLI runs on every geometry
-
-## Licences and network
-
-MIT. Node runtime: four direct dependencies (`elkjs`, `yaml`, `ajv`,
-`ajv-formats`), eight packages total. Editor runtime: **zero** packages. Python
-runtime: `python-pptx` + `fastmcp`. No runtime network calls beyond the loopback
-the editor serves on — with one opt-in exception: setting `ANTHROPIC_API_KEY`
-enables the editor's "Ask Claude" finding-resolution calls to api.anthropic.com.
+MIT licensed.

@@ -1,0 +1,43 @@
+diagram:
+  title: "Project Osprey: property portfolio with fourteen owning companies"
+  as_at: 2026-06-30
+  theme: house-default@1.0
+  source: "Illustrative example; all names are fictional."
+
+entities:
+  - { id: fund, name: Example Real Estate Fund III, jurisdiction: LU, kind: sponsor, tags: [Sponsor] }
+  - { id: holdco, name: Osprey Property Holdings Limited, jurisdiction: JE, tags: [Borrower], footnotes: [1] }
+  - { id: p01, name: Osprey Quayside Limited, jurisdiction: GB }
+  - { id: p02, name: Osprey Station Road Limited, jurisdiction: GB }
+  - { id: p03, name: Osprey Mill Lane Limited, jurisdiction: GB }
+  - { id: p04, name: Osprey Northgate Limited, jurisdiction: GB }
+  - { id: p05, name: Osprey Riverside Limited, jurisdiction: GB }
+  - { id: p06, name: Osprey Market Street Limited, jurisdiction: GB }
+  - { id: p07, name: Osprey Canal Basin Limited, jurisdiction: GB }
+  - { id: p08, name: Osprey Hafen GmbH, jurisdiction: DE, other_holders: 5.1% held by an unrelated investor }
+  - { id: p09, name: Osprey Altstadt GmbH, jurisdiction: DE, other_holders: 5.1% held by an unrelated investor }
+  - { id: p10, name: Osprey Parkallee GmbH, jurisdiction: DE, other_holders: 5.1% held by an unrelated investor }
+  - { id: p11, name: Osprey Gracht B.V., jurisdiction: NL }
+  - { id: p12, name: Osprey Kade B.V., jurisdiction: NL }
+  - { id: p13, name: Osprey Dublin Docks Limited, jurisdiction: IE, other_holders: 10% held by the development manager }
+  - { id: p14, name: Osprey Grand Canal Limited, jurisdiction: IE }
+
+holdings:
+  - { parent: fund, child: holdco, pct: 100 }
+  - { parent: holdco, child: p01, pct: 100 }
+  - { parent: holdco, child: p02, pct: 100 }
+  - { parent: holdco, child: p03, pct: 100 }
+  - { parent: holdco, child: p04, pct: 100 }
+  - { parent: holdco, child: p05, pct: 100 }
+  - { parent: holdco, child: p06, pct: 100 }
+  - { parent: holdco, child: p07, pct: 100 }
+  - { parent: holdco, child: p08, pct: 94.9 }
+  - { parent: holdco, child: p09, pct: 94.9 }
+  - { parent: holdco, child: p10, pct: 94.9 }
+  - { parent: holdco, child: p11, pct: 100 }
+  - { parent: holdco, child: p12, pct: 100 }
+  - { parent: holdco, child: p13, pct: 90 }
+  - { parent: holdco, child: p14, pct: 100 }
+
+footnotes:
+  - { id: 1, text: "Borrower of the £180m portfolio loan. An unrelated investor holds 5.1% of each German company." }

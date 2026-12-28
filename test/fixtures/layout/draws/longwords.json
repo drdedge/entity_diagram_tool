@@ -1,0 +1,12 @@
+{
+ "diagram": {"title":"Companies with very long single words","as_at":"2026-06-30"},
+ "entities": [
+  {"id":"a","name":"Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft mbH","jurisdiction":"DE"},
+  {"id":"b","name":"Rechtsschutzversicherungsgesellschaften Beteiligungs GmbH","jurisdiction":"DE"},
+  {"id":"c","name":"東京海上日動火災保険株式会社ホールディングス","jurisdiction":"JP"}
+ ],
+ "holdings": [
+  {"parent":"a","child":"b","pct":100},
+  {"parent":"a","child":"c","pct":50}
+ ]
+}
