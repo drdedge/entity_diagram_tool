@@ -16,7 +16,7 @@ function start(t) {
   writeFileSync(join(outside, 'secret.yaml'), 'diagram: {title: secret}');
   symlinkSync(join(outside, 'secret.yaml'), join(root, 'link.yaml'));
   symlinkSync(outside, join(root, 'linkdir'));
-  const child = spawn(process.execPath, [join(REPO, 'src/cli.mjs'), 'mcp'], { env: { ...process.env, STRUCTCHART_ROOT: root }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawn(process.execPath, [join(REPO, 'src/cli.mjs'), 'mcp'], { env: { ...process.env, STRUCTCHART_ROOT: root, DATA_DIR: join(base, 'data'), STRUCTCHART_URL: 'http://127.0.0.1:9/' }, stdio: ['pipe', 'pipe', 'ignore'] });
   const waiting = [], lines = [];
   let text = '';
   child.stdout.on('data', (d) => {
@@ -44,7 +44,7 @@ test('handshake, listing and protocol errors', async (t) => {
   s.child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n\n'); // no reply is due
   assert.deepEqual((await s.rpc('ping')).result, {});
   const { tools } = (await s.rpc('tools/list')).result;
-  assert.deepEqual(tools.map((x) => x.name), ['lint', 'create', 'update', 'render', 'diff', 'export']);
+  assert.deepEqual(tools.map((x) => x.name), ['lint', 'guide', 'create', 'update', 'render', 'facts', 'diff', 'export', 'verify', 'open_in_app', 'list_app_charts']);
   for (const x of tools) assert.equal(x.inputSchema.type, 'object');
   assert.equal((await s.rpc('nope')).error.code, -32601);
   assert.equal((await s.rpc('tools/call', { name: 'nope' })).error.code, -32602);
@@ -99,4 +99,39 @@ test('bad arguments are explained', async (t) => {
     assert.match(r.structuredContent.reason, re);
   }
   assert.equal((await s.call('lint', { path: 'chart.yaml', sheet: null })).structuredContent.ok, true);
+});
+
+test('an agent can look at what it made', async (t) => {
+  const s = start(t);
+  const { content, structuredContent: seen } = await s.call('render', { path: 'chart.yaml' });
+  const png = Buffer.from(content[1].data, 'base64');
+  assert.deepEqual([content[1].type, content[1].mimeType, png.toString('latin1', 1, 4), png.readUInt32BE(16), png.readUInt32BE(20)], ['image', 'image/png', 'PNG', 1600, 900]);
+  assert.equal(content.length, 2);
+  assert.equal('image' in seen, false, 'the picture is not repeated in the text');
+  assert.equal((await s.call('render', { path: 'chart.yaml', image: false })).content.length, 1);
+  const close = await s.call('render', { path: 'chart.yaml', focus: 'falcon bidco limited' });
+  assert.notEqual(close.content[1].data, content[1].data);
+  assert.equal((await s.call('render', { path: 'chart.yaml', focus: 'Nobody' })).structuredContent.code, 'unknown-company');
+  assert.ok((await s.call('render', { path: 'chart.yaml', split: true })).content.length >= 2);
+});
+
+test('the example in the guide is a chart without problems', async (t) => {
+  const s = start(t);
+  const { guide } = (await s.call('guide', {})).structuredContent;
+  const [table, model] = [/## A spreadsheet[^]*?\n\n((?: {4}.*\n)+)/, /## A model\n\n((?: {4}.*\n)+)/].map((re) => re.exec(guide)[1].replace(/^ {4}/gm, ''));
+  const made = (await s.call('create', { text: model, out: 'm.yaml' })).structuredContent;
+  assert.deepEqual([made.ok, made.findings], [true, []]);
+  assert.equal((await s.call('create', { text: table })).structuredContent.counts.holdings, 3);
+  assert.equal((await s.call('create', {})).structuredContent.code, 'bad-arguments');
+});
+
+test('a chart can be handed to the user and picked up again', async (t) => {
+  const s = start(t);
+  const put = (await s.call('open_in_app', { path: 'chart.yaml', title: 'For review' })).structuredContent;
+  assert.deepEqual([put.chart, put.url, put.app_running], ['app:For review.yaml', 'http://127.0.0.1:9/#/charts/For%20review.yaml', false]);
+  assert.equal((await s.call('list_app_charts', {})).structuredContent.charts[0].chart, put.chart);
+  const patch = { entities: [{ id: 'bidco', name: 'Falcon Bidder Limited' }] };
+  assert.equal((await s.call('update', { path: put.chart, patch, in_place: true })).structuredContent.out, put.chart);
+  assert.ok((await s.call('facts', { path: put.chart })).structuredContent.companies.some((c) => c.name === 'Falcon Bidder Limited'));
+  assert.equal((await s.call('facts', { path: 'app:../../work/chart.yaml' })).structuredContent.code, 'bad-path');
 });

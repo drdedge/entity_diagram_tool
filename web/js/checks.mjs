@@ -52,14 +52,7 @@ function fixesFor(p) {
   const out = [];
   if (code === 'ownership-sum-over' || code === 'ownership-sum-under') {
     if (owners.length === 1) out.push(['Set to 100%', () => splitEqually(id)]);
-    else {
-      out.push(['Edit the shares', to(id, 'pct')]); // which also offers an equal split
-      out.push(['Scale to 100%', () => { // the last share takes the rounding
-        const pcts = owners.map((x) => Math.round(((x.pct ?? 0) / sum) * 10000) / 100);
-        pcts[pcts.length - 1] = Math.round((100 - pcts.slice(0, -1).reduce((a, b) => a + b, 0)) * 100) / 100;
-        return commit({ holdings: owners.map((x, i) => ({ parent: x.parent, child: id, pct: pcts[i] })) });
-      }]);
-    }
+    else out.push(['Edit the shares', to(id, 'pct')]); // which also offers an equal split
     if (code === 'ownership-sum-under') {
       const rest = Math.round((100 - sum) * 10000) / 10000;
       out.push([`Add “Other shareholders” (${rest}%)`, () => addOwner(id, { name: 'Other shareholders' })]);

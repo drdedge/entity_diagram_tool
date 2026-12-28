@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, extname, relative, sep } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { gzipSync, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { config, ROOT } from './config.mjs';
@@ -217,6 +217,7 @@ async function ask({ path, finding }) {
 
 const GET = {
   '/api/bootstrap': bootstrap,
+  '/api/rev': async (q) => ({ ok: true, rev: (await store.read(q.get('path'))).rev }),
   '/api/theme': async (q) => ({ ok: true, theme: await pool.run('theme', q.get('pin') || undefined) }),
 };
 const POST = {
@@ -325,11 +326,33 @@ function hostAllowed(host) {
   return config.allowedHosts.includes(String(host ?? '').toLowerCase().replace(/:\d+$/, ''));
 }
 
+const digest = (s) => createHash('sha256').update(String(s ?? '')).digest();
+const keyed = (given) => timingSafeEqual(digest(given), digest(config.accessKey));
+const COOKIE = 'structchart';
+/** With an access key set: true when the request carries it, as a cookie or once in the address. */
+function admitted(req, res, url) {
+  if (!config.accessKey) return true;
+  const cookie = (req.headers.cookie ?? '').split(/; */).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  if (cookie && keyed(cookie)) return true;
+  if (req.method === 'GET' && url.pathname === '/' && keyed(url.searchParams.get('key'))) {
+    // Swap the key for a cookie, and take it out of the address bar and the history.
+    res.writeHead(303, { ...HEADERS, location: '/', 'cache-control': 'no-store', 'set-cookie': `${COOKIE}=${config.accessKey}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000` });
+    res.end();
+    return false;
+  }
+  if (url.pathname.startsWith('/api/')) deny(401, 'no-access', 'open structchart from the Start menu');
+  const page = '<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>structchart</title><p>Open structchart from the Start menu.</p></html>';
+  res.writeHead(401, { ...HEADERS, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(page) });
+  res.end(page);
+  return false;
+}
+
 async function handle(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch { deny(400, 'bad-url', 'malformed address'); }
   if (url.pathname === '/healthz') return sendJson(req, res, 200, { ok: true, version: VERSION });
   if (!hostAllowed(req.headers.host)) deny(421, 'unknown-host', 'this server does not answer to that host name (see ALLOWED_HOSTS)');
+  if (!admitted(req, res, url)) return undefined;
 
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (GET[url.pathname]) return sendJson(req, res, 200, await GET[url.pathname](url.searchParams));
@@ -385,12 +408,13 @@ server.listen(config.port, config.host, () => {
 });
 
 let stopping = false;
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.on(signal, () => {
-    if (stopping) return;
-    stopping = true;
-    server.close(async () => { await pool.close(); process.exit(0); });
-    server.closeIdleConnections();
-    setTimeout(() => process.exit(0), 5000).unref();
-  });
+function stop() {
+  if (stopping) return;
+  stopping = true;
+  server.close(async () => { await pool.close(); process.exit(0); });
+  server.closeIdleConnections();
+  setTimeout(() => process.exit(0), 5000).unref();
 }
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop);
+// Windows has no polite signal, so the desktop launcher asks instead.
+if (config.accessKey) POST['/api/quit'] = async () => { setTimeout(stop, 100); return { ok: true }; };

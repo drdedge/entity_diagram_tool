@@ -17,6 +17,7 @@
     "audit": "node test/audit.mjs 600"
   },
   "dependencies": {
+    "@resvg/resvg-wasm": "^2.6.2",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
     "fflate": "^0.8.4",

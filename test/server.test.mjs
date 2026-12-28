@@ -163,3 +163,34 @@ test('countries spelled out in a spreadsheet become the codes cards show', async
   const made = (await post('/api/import', { name: 'countries.csv', data })).body;
   assert.deepEqual(made.model.entities.map((e) => e.jurisdiction), ['GB', 'FR', 'GB', 'Atlantis']);
 });
+
+test('with an access key, only a browser opened with it gets in', async (t) => {
+  const key = 'a'.repeat(64), dir = mkdtempSync(join(tmpdir(), 'structchart-'));
+  const own = spawn(process.execPath, ['server/index.mjs', '--port', '0', '--data', dir], { cwd: new URL('..', import.meta.url), env: { ...process.env, HOST: '127.0.0.1', ACCESS_KEY: key }, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { own.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
+  const { url } = JSON.parse((await once(own.stdout, 'data'))[0]);
+  const at = async (path, init) => fetch(new URL(path, url), { redirect: 'manual', ...init });
+  for (const path of ['/', '/app.mjs', '/api/bootstrap', '/?key=', `/?key=${'b'.repeat(64)}`, `/api/bootstrap?key=${key}`]) assert.equal((await at(path)).status, 401, path);
+  assert.equal((await at('/healthz')).status, 200);
+  const quit = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
+  assert.equal((await at('/api/quit', quit)).status, 401);
+  const let_in = await at(`/?key=${key}`), cookie = let_in.headers.get('set-cookie');
+  assert.deepEqual([let_in.status, let_in.headers.get('location')], [303, '/']);
+  assert.match(cookie, /HttpOnly; SameSite=Strict/);
+  const headers = { cookie: cookie.split(';')[0] };
+  assert.equal((await at('/', { headers })).status, 200);
+  assert.equal((await at('/api/quit', { ...quit, headers: { ...quit.headers, ...headers } })).status, 200);
+  assert.equal((await once(own, 'exit'))[0], 0);
+});
+
+test('without an access key the server cannot be asked to stop', async () => {
+  assert.equal((await post('/api/quit', {})).status, 404);
+});
+
+test('the version of a chart can be asked for on its own', async () => {
+  const doc = await copy('Version');
+  const rev = async () => (await (await fetch(`${base}/api/rev?path=${encodeURIComponent(doc.path)}`)).json()).rev;
+  assert.equal(await rev(), doc.rev);
+  const edited = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { diagram: { title: 'Newer' } } })).body;
+  assert.equal(await rev(), edited.rev);
+});

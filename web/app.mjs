@@ -146,7 +146,7 @@ on('doc', async () => {
   const r = await get(`/api/theme?pin=${encodeURIComponent(pin)}`);
   if (r.ok && S.theme.pin === pin) { S.theme = { ...r.theme, pin }; emit('theme'); }
 });
-on('elsewhere', () => banner('This chart was just changed in another tab or by someone else.'));
+on('elsewhere', () => banner('This chart was just changed somewhere else.'));
 on('conflict', async (r) => {
   const gone = r.status === 404;
   const text = gone ? 'This chart has been deleted, so your last change was not saved.' : 'This chart was changed in another tab or by someone else, so your last change was not saved.';

@@ -3,7 +3,7 @@
 import { applyPatch, sameThings } from './patch.mjs';
 import { wrap } from '/engine/core/metrics.mjs';
 import { S, emit, pruneSelection, edgeId } from './state.mjs';
-import { post } from './api.mjs';
+import { get, post } from './api.mjs';
 import { toast, hideToast } from './dom.mjs';
 
 const ops = [];
@@ -190,6 +190,19 @@ const refusal = (r) => (r.code === 'schema-invalid' ? 'Something in it is not al
 tabs?.addEventListener('message', ({ data }) => {
   if (S.doc && data.path === S.doc.path && data.rev !== S.doc.rev) emit('elsewhere', data);
 });
+/** An AI agent, or another browser, can change a chart that is open here. Look now and then,
+ * while the page is in view and nothing is waiting to be saved. */
+let told;
+async function lookForChanges() {
+  if (!S.doc || ops.length || S.status !== 'saved' || document.hidden) return;
+  const { doc } = S, { rev } = doc, r = await get(`/api/rev?path=${encodeURIComponent(doc.path)}`);
+  if (!r.ok || r.rev === rev || r.rev === told || S.doc !== doc || doc.rev !== rev || ops.length) return;
+  told = r.rev;
+  emit('elsewhere', { path: doc.path, rev: r.rev });
+}
+setInterval(lookForChanges, 4000);
+addEventListener('focus', lookForChanges);
+
 /** Drop what is waiting and show the version on the server. */
 export async function loadLatest() {
   ops.length = 0; running = null;
