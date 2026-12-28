@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { alignIds, fillIn, describe } from '../server/compare.mjs';
+import { diffGeometry } from '../src/render/diff.mjs';
+import { loadTheme } from '../src/core/theme.mjs';
 
 const chart = (names, held, more = {}) => ({ diagram: { title: 'T' }, entities: Object.entries(names).map(([id, name]) => ({ id, name })),
   holdings: held.map(([parent, child, pct]) => ({ parent, child, pct })), ...more });
@@ -44,4 +46,11 @@ test('what a spreadsheet cannot say does not count as removed', () => {
   const sheet = chart({ a: 'Top Limited', b: 'Mid Limited' }, [['a', 'b', 100]]);
   const rows = describe(full, fillIn(alignIds(full, sheet), full));
   assert.deepEqual(rows.map((r) => [r.type, r.title]), [['removed', 'Op GmbH']]);
+});
+
+test('the drawing marks the company whose ownership changed, not its owner', async () => {
+  const at = (pct, votes) => ({ diagram: { title: 'T' }, entities: ['a', 'b', 'c'].map((id) => ({ id, name: `${id.toUpperCase()} Limited` })),
+    holdings: [{ parent: 'a', child: 'b', pct }, { parent: 'a', child: 'c', pct: 100, voting_pct: votes }] });
+  const { status } = await diffGeometry(at(100, 100), at(80, 60), loadTheme('house-default@1.0'));
+  assert.deepEqual([...status], [['a', 'unchanged'], ['b', 'changed'], ['c', 'changed']]);
 });

@@ -35,9 +35,14 @@ npm start
   names are recognised, and *Download an example* gives you a file to copy.
 - **Start blank** and build it on the canvas.
 
+Drag a company between two others to change the order, or onto a company to change its
+owner. The layout keeps everything apart and in line as you go
+([the rules](docs/layout-rules.md)).
+
 Then **Download PowerPoint**. SVG, PNG and the chart file itself are in the same menu, and
 you can refresh a chart inside a deck you already have without touching its other slides.
-A group too big for one readable slide can be split across several.
+A group too big for one readable slide can be split across several. **Show what changed**
+compares the chart with an earlier version, as a list and a slide.
 
 ![Importing and starting](media/start.png)
 
