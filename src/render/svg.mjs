@@ -71,7 +71,7 @@ export function renderSVG(geo, opts = {}) {
     const d = ov.points.map((p, i) => `${i ? 'L' : 'M'}${n(p.x)} ${n(p.y)}`).join(' ') + ' Z';
     O.push(`<path d="${d}" fill="none" stroke="${esc(ov.style.stroke)}" stroke-width="${n(ov.style.stroke_width)}"${dashAttr(ov.style.dash)}/>`);
     const lb = ov.label_box;
-    O.push(`<text x="${n(lb.x)}" y="${n(lb.y + lb.font_size * 0.92)}" font-size="${n(lb.font_size)}" font-weight="bold" fill="${esc(ov.style.stroke)}">${esc(ov.label)}</text>`);
+    if (lb) O.push(`<text x="${n(lb.x)}" y="${n(lb.y + lb.font_size * 0.92)}" font-size="${n(lb.font_size)}" font-weight="bold" fill="${esc(ov.style.stroke)}">${esc(ov.label)}</text>`);
   }
 
   const hops = geo.crossings || [];

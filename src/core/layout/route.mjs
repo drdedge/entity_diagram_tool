@@ -72,7 +72,7 @@ function channel(cards, spines, from, to, wantsA, wantB, taken, boxes) {
 }
 
 /** Everything that does not depend on heights: channels, ports and the order of lanes. */
-export function planRoutes(st, arr, x, width) {
+export function planRoutes(st, arr, x, width, braceSpace, spanOf) {
   const { level, levels } = arr;
   const { bars, longs } = collect(st, arr);
   const cards = Array.from({ length: levels }, () => []);
@@ -91,12 +91,16 @@ export function planRoutes(st, arr, x, width) {
     }
   }
 
+  // A bracket and its words take up room on the rows they mark, as a card does.
+  for (const b of st.braces) {
+    const ms = [...b.members], room = braceSpace(b);
+    const x0 = Math.min(...ms.map((m) => x.get(m) - width(m) / 2)), x1 = Math.max(...ms.map((m) => x.get(m) + width(m) / 2));
+    for (let l = Math.min(...ms.map((m) => level.get(m))); l <= Math.max(...ms.map((m) => level.get(m))); l++) cards[l].push(b.side === 'left' ? { x0: x0 - room, x1: x0 } : { x0: x1, x1: x1 + room });
+  }
+
   /* -- channels for lines that pass a level -------------------------------- */
-  const boxesFor = (l) => st.groups.map((g) => {
-    const ms = [...g.members];
-    return { foreign: !g.members.has(l.parent) && !g.members.has(l.child), x0: Math.min(...ms.map((m) => x.get(m) - width(m) / 2)) - 14, x1: Math.max(...ms.map((m) => x.get(m) + width(m) / 2)) + 14,
-      l0: Math.min(...ms.map((m) => level.get(m))), l1: Math.max(...ms.map((m) => level.get(m))) };
-  });
+  const spans = st.groups.map((g) => ({ g, ...spanOf(g) }));
+  const boxesFor = (l) => spans.map(({ g, ...r }) => ({ ...r, foreign: !g.members.has(l.parent) && !g.members.has(l.child) }));
   const taken = [];
   longs.sort((a, b) => Math.abs(level.get(a.child) - level.get(a.parent)) - Math.abs(level.get(b.child) - level.get(b.parent)) || (a.id < b.id ? -1 : 1));
   const busy = new Set(bars.flatMap((b) => b.owners));
@@ -237,12 +241,13 @@ export function planRoutes(st, arr, x, width) {
 }
 
 /** Least height of each corridor for its lanes, labels and container borders. */
-export function corridorNeeds(plan, foot, head) {
+export function corridorNeeds(plan, { foot, head, over, under }) {
   return plan.corridors.map((list, k) => {
     const n = plan.lanes[k];
     const merge = list.some((h) => h.merge);
-    const top = Math.max(merge ? LABEL : k === plan.lanes.length - 1 ? 10 : 6, foot[k] ? foot[k] + 4 : 0);
-    const bottom = head[k] ? head[k] + (merge ? 8 : 6) : list.every((h) => h.merge) && merge ? 8 : LABEL;
+    const top = Math.max(merge ? LABEL : k === plan.lanes.length - 1 ? 10 : 6, foot[k] ? foot[k] + 4 : 0, under[k] ? under[k] + 4 : 0);
+    // An outline that closes above a row runs between the percentages and the line.
+    const bottom = head[k] ? head[k] + (merge ? 8 : 6) + (over[k] ? 6 : 0) : (list.every((h) => h.merge) && merge ? 8 : LABEL) + (over[k] && k < plan.lanes.length - 1 ? 6 : 0);
     return { top, bottom, merge, need: list.length ? top + Math.max(0, n - 1) * LANE + bottom : foot[k] + head[k] + 8 };
   });
 }

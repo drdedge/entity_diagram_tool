@@ -105,3 +105,15 @@ export function contrast(a, b) {
   const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (l1 + 0.05) / (l2 + 0.05);
 }
+
+/** How each outline is drawn. Two outlines never look alike: one that would match an
+ * earlier one gets a longer or shorter dash, so the legend can tell them apart. */
+export function outlineLooks(raw, theme) {
+  const seen = new Map();
+  return (raw.overlays || []).map((o) => {
+    const look = theme.colour.overlay[o.style || 'dashed-accent'] || theme.colour.overlay['dashed-accent'];
+    const n = seen.get(look.stroke) ?? 0;
+    seen.set(look.stroke, n + 1);
+    return n ? { ...look, dash: ['9 3', '1.5 2.5', '9 3 1.5 3'][(n - 1) % 3] } : look;
+  });
+}

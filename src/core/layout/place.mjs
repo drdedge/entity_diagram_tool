@@ -24,22 +24,24 @@ const xOf = (b, id) => { const i = b.ids.indexOf(id); return i < 0 ? null : b.xs
  * `gaps` answers sib(ids) for the space between neighbours, side() for the space before
  * a party standing outside the group. `size` gives card widths. Returns Map id -> centre.
  */
-export function placeX(st, arr, { width, gaps, pad, braceRoom }) {
+export function placeX(st, arr, { width, gaps, pad, braceRoom, spread }) {
   const { level } = arr, levels = arr.levels;
 
   // A container's box, and a brace with its label, claim their whole rectangle.
   const box = (grp, b) => {
-    let x0 = Infinity, x1 = -Infinity, l0 = Infinity, l1 = -Infinity;
+    let x0 = Infinity, x1 = -Infinity, l0 = Infinity, l1 = -Infinity, first = [];
     b.ids.forEach((id, i) => {
       if (!grp.members.has(id)) return;
       const w = width(id) / 2;
+      if (level.get(id) < l0) first = [];
+      if (level.get(id) <= l0) first.push(i);
       x0 = Math.min(x0, b.xs[i] - w); x1 = Math.max(x1, b.xs[i] + w);
       l0 = Math.min(l0, level.get(id)); l1 = Math.max(l1, level.get(id));
     });
     if (l1 < 0) return null;
     if (grp.brace) return grp.side === 'left' ? { x0: x0 - braceRoom(grp), x1, l0, l1 } : { x0, x1: x1 + braceRoom(grp), l0, l1 };
     for (const n of grp.nested) { const r = box(n, b); if (r) { x0 = Math.min(x0, r.x0); x1 = Math.max(x1, r.x1); l0 = Math.min(l0, r.l0); l1 = Math.max(l1, r.l1); } }
-    return { x0: x0 - pad, x1: x1 + pad, l0, l1 };
+    return { x0: x0 - pad - spread(grp, x0 - pad, x1 + pad, first.map((i) => b.ids[i]), first.map((i) => b.xs[i])), x1: x1 + pad, l0, l1 };
   };
   const claim = (grp, b, whole) => {
     const r = box(grp, b);
@@ -185,7 +187,7 @@ export function placeX(st, arr, { width, gaps, pad, braceRoom }) {
       const want = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : undefined;
       attachSide(build(s), s.side ?? 'right', st.external(s.id) ? gaps.side() : gaps.sib([]) + 8, want);
     }
-    if (t.type === 'top') for (const x of t.homeFor) claim(x, b);
+    for (const x of t.homeFor) if (t.type === 'top' || x.brace) claim(x, b);
     return b;
   };
 
