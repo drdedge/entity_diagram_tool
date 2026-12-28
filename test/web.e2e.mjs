@@ -474,6 +474,29 @@ const tests = {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scrolling at ${width}`);
     }
   },
+  async 'a drawing changed in place is the drawing the renderer makes'() {
+    await fresh(); await template('Heron');
+    const at = await page.evaluate(() => document.querySelector('script[type=module]').src.replace(/app\.mjs$/, ''));
+    /** What differs between the screen and a drawing made afresh, and whether it was redrawn whole. */
+    const look = () => page.evaluate(async (at) => {
+      const [{ S }, { parseSVG }, { renderSVG }] = await Promise.all(['js/state.mjs', 'js/dom.mjs'].map((f) => import(at + f)).concat(import(`${at}engine/render/svg.mjs`)));
+      const on = document.querySelector('#paper svg'), text = (e) => new XMLSerializer().serializeToString(e), whole = on !== window.lastDrawing;
+      window.lastDrawing = on;
+      return { same: text(on) === text(parseSVG(renderSVG(S.geometry))), whole };
+    }, at);
+    const settle = async () => { await saved(); await page.waitForTimeout(300); return look(); };
+    await settle();
+    await card('Heron Logistik').dblclick(); await type('Heron Logistica GmbH'); await press('Enter');
+    assert.deepEqual(await settle(), { same: true, whole: false });
+    for (const name of ['Smith & "Sons" <Holdings> Ltd', 'A Rather Longer Company Name That Has to Wrap Limited', 'B']) {
+      await page.locator('#overlay .card.on').dblclick(); await press('Control+A'); await type(name); await press('Enter');
+      assert.equal((await settle()).same, true, name);
+    }
+    await press('Control+Z', 'Control+Z');
+    assert.equal((await settle()).same, true);
+    await page.locator('#overlay .card').last().click(); await press('Delete');
+    assert.equal((await settle()).same, true);
+  },
 };
 
 /* ------------------------------------------------------------------- run -- */
