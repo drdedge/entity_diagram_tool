@@ -47,7 +47,8 @@ export function checkTheme(theme) {
   return theme;
 }
 
-const ROLE_ORDER = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
+/** The roles there are, the one that decides a company's colour first. */
+export const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
 const ROLE_KEY = {
   Borrower: 'borrower', Issuer: 'issuer', Guarantor: 'guarantor',
   'Non-Guarantor': 'non_guarantor', Sponsor: 'sponsor', Management: 'management',
@@ -77,7 +78,7 @@ function roleStyle(entity, theme) {
       radius: theme.box.radius, role: 'jv',
     };
   }
-  const tag = ROLE_ORDER.find((r) => (entity.tags || []).includes(r));
+  const tag = ROLES.find((r) => (entity.tags || []).includes(r));
   const key = tag ? ROLE_KEY[tag] || 'default' : 'default';
   return {
     fill: c.role[key] ?? c.role.default,
@@ -92,7 +93,7 @@ export function resolveBadges(entity) {
   const out = [];
   if (entity.external) out.push('External');
   else if (entity.kind === 'jv') out.push('JV');
-  const tag = ROLE_ORDER.find((r) => (entity.tags || []).includes(r));
+  const tag = ROLES.find((r) => (entity.tags || []).includes(r));
   if (tag) {
     const short = { Borrower: 'Borrower', Issuer: 'Issuer', Guarantor: 'Guarantor', 'Non-Guarantor': 'Non-Guarantor', Sponsor: 'Sponsor', Management: 'Mgmt', 'JV Partner': 'JV Partner' }[tag];
     if (short && !out.includes(short)) out.push(short);

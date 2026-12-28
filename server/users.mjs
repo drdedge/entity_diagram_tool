@@ -42,7 +42,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const key = randomBytes(24).toString('base64url');
     const again = Object.hasOwn(users, name);
     store(dataDir, { ...users, [name]: digest(key) });
-    console.log(`${again ? `${name} has a new link; the old one no longer works.` : `${name} can sign in.`} The link is shown only now:\n\n  ${process.env.PUBLIC_URL?.replace(/\/$/, '') ?? 'http://<this server>'}/?key=${key}\n`);
+    console.log(`${again ? `${name} has a new link; the old one no longer works.` : `${name} can sign in.`} The link is shown only now:\n\n  ${process.env.PUBLIC_URL?.replace(/\/$/, '') || 'http://<this server>'}/?key=${key}\n`);
   } else if (cmd === 'remove' && Object.hasOwn(users, name)) {
     const { [name]: gone, ...rest } = users;
     store(dataDir, rest);

@@ -7,6 +7,11 @@ services:
     environment:
       # Add the name people type in the browser if you publish this beyond this machine.
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # Separate charts for each person: the header in which your sign-in proxy names them. Only
+      # if that proxy is the one way in. Without a proxy, see "Several people" in the README.
+      USER_HEADER: ${USER_HEADER:-}
+      # The address people use, printed in the sign-in links you make for them.
+      PUBLIC_URL: ${PUBLIC_URL:-}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

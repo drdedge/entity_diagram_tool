@@ -10,13 +10,13 @@ import { createAssets } from '../server/assets.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const USAGE = [
   'structchart lint     <model.yaml | model.json | register.csv | register.xlsx> [--sheet name]',
-  'structchart create   <any input> --out model.yaml [--sheet name]',
+  'structchart create   <any input> --out model.yaml [--sheet name] [--no-yaml]',
   'structchart render   <model> --out chart.svg|chart.pdf [--page a4|a3|a2|a1|a0|slide] [--split] [--geometry g.json] [--allow-draft]',
   'structchart advise   <model>     how best to show a large group',
   'structchart verify   <deck.pptx> --against <model> [--slide N]',
   'structchart export   <model> --out chart.pptx [--template t.potx] [--into deck.pptx --slide N [--replace]] [--split] [--allow-draft]',
-  'structchart update   <model> --patch patch.json | --patch-json \'{...}\' [--out new.yaml | --in-place]',
-  'structchart diff     --from a.yaml --to b.yaml [--render --out diff.svg]',
+  'structchart update   <model> --patch patch.json | --patch-json \'{...}\' [--out new.yaml | --in-place] [--no-yaml]',
+  'structchart diff     --from a.yaml --to b.yaml [--render --out diff.svg] [--title t] [--theme id@1.0] [--geometry g.json] [--allow-draft]',
   'structchart geometry <model> --out geometry.json [--layout-hint \'{"row_target":2}\']',
   'structchart theme    extract --template t.potx --id house [--version 1.0] [--out themes]',
   'structchart theme    list',
@@ -149,7 +149,7 @@ const commands = {
 };
 
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
-  process.stdout.write(`structchart ${engine.VERSION}\n\n  ${USAGE.join('\n  ')}\n`);
+  process.stdout.write(`structchart ${engine.VERSION}\n\n  ${USAGE.join('\n  ')}\n\nEach command reads YAML, JSON, CSV or Excel and prints one JSON object;\n--sheet picks the sheet of a workbook, and --no-yaml leaves the model out of what is printed.\n`);
 } else if (cmd === 'mcp') {
   await import('../server/mcp.mjs');
 } else if (!Object.hasOwn(commands, cmd)) {

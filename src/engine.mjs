@@ -397,7 +397,7 @@ export const advise = (src, opts = {}) => guard('advise', async () => {
   if (pages > 1) options.push({ id: 'split', pages, text: `Split it over about ${pages} slides: an overview and a slide for each part` });
   // A3 is the largest sheet most offices can print, and a deck of more than twenty is not read.
   const recommend = ['page-slide', 'page-a4', 'page-a3', ...(pages <= 20 ? ['split'] : []), 'group-a3', 'group-slide', 'split'].find((id) => options.some((o) => o.id === id));
-  return { payload: { ok: true, stage: 'advise', format, model_hash: hash, companies, sheet, fits: false, largest_sheet_needed: fitting, options, recommend } };
+  return { payload: { ok: true, stage: 'advise', format, model_hash: hash, companies, sheet, fits: false, smallest_sheet: fitting, options, recommend } };
 });
 
 /**

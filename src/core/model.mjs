@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { resolveBadges } from './theme.mjs';
+import { ROLES, resolveBadges } from './theme.mjs';
 
 export const MODEL_SCHEMA = JSON.parse(readFileSync(new URL('../../schemas/model.schema.json', import.meta.url), 'utf8'));
 // The schemas ship with the code, and a test checks that they are valid, so that is not
@@ -193,8 +193,8 @@ export function buildGraph(raw) {
 /** What a line that is not ownership stands for, in a sentence. */
 const LINK_NAME = { loan: 'loan', security: 'grant of security', guarantee: 'guarantee', other: 'link' };
 const OTHER_RE = /^other\s+shareholders?$/i;
-const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
+export const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+export const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
 
 /** Ids of groups whose `parent` leads back to themselves. */
 function circularGroups(groups) {
@@ -375,7 +375,6 @@ export function lintModel(raw, g, opts = {}) {
     if (!g.byId.has(c.target)) add('unknown-callout-target', 'error', c.target, `The callout "${show(String(c.text))}" points at "${c.target}", which is not on the chart. Point it at a company or remove it.`);
   }
   const CHIP = { Management: 'Mgmt' };
-  const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
   for (const e of entities) {
     if (!(e.tags || []).length) continue;
     const shown = resolveBadges(e);

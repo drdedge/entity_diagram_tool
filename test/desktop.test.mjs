@@ -16,7 +16,7 @@ test('charts are kept in Documents, by the day they were made', { timeout: 60_00
   const home = mkdtempSync(join(tmpdir(), 'desktop-')), data = join(home, 'data'), env = { ...process.env, HOME: home, USERPROFILE: home, DATA_DIR: data, PORT: String(20000 + Math.floor(Math.random() * 20000)) };
   delete env.CHARTS_DIR;
   const app = async (...args) => (await run(process.execPath, [join(REPO, 'desktop/desktop.mjs'), ...args], { env })).stdout;
-  t.after(async () => { await app('stop').catch(() => {}); rmSync(home, { recursive: true, force: true }); });
+  t.after(async () => { await app('stop').catch(() => {}); rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 
   mkdirSync(join(data, 'charts'), { recursive: true });
   const old = join(data, 'charts', 'something.yaml'), made = new Date(2026, 2, 4, 12);
@@ -41,7 +41,7 @@ test('charts are kept in Documents, by the day they were made', { timeout: 60_00
 
 test('where Documents cannot be written to, charts are kept with the program and the app is told', { timeout: 60_000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'desktop-')), data = join(home, 'data');
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   writeFileSync(join(home, 'Documents'), 'a file, so no folder can be made in it');
   const { stdout } = await run(process.execPath, [join(REPO, 'desktop/desktop.mjs'), 'status'], { env: { ...process.env, HOME: home, USERPROFILE: home, DATA_DIR: data, CHARTS_DIR: '', PORT: '19871' } });
   assert.equal(JSON.parse(stdout).charts, join(data, 'charts'));

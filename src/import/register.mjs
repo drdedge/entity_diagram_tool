@@ -10,6 +10,8 @@
 // example "# title: Project Falcon". Output order follows the file, so the same register
 // always gives the same model.
 import YAML from 'yaml';
+import { ROLES } from '../core/theme.mjs';
+import { list, some } from '../core/model.mjs';
 import { deriveId } from './json.mjs';
 
 /* --------------------------------------------------------------- decoding -- */
@@ -254,7 +256,6 @@ function readPct(raw) {
     words: /\p{L}/u.test(m[6] ?? '') ? m[6] : '', text: raw.replace(/\s*\([^)]*\)$/, '').replace(/(\d)(\+?)$/, '$1%$2') };
 }
 
-const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
 const ROLE_OF = new Map([...ROLES.map((r) => [looseKey(r), r]), ['mgmt', 'Management'], ['jointventurepartner', 'JV Partner'], ['coborrower', 'Borrower']]);
 const KIND_OF = [[/\bjv\b|joint venture/i, 'jv'], [/\b(individual|natural person|person)\b/i, 'person'], [/^management( team)?$/i, 'management'],
   [/^sponsor$/i, 'sponsor'], [/\bbranch\b/i, 'branch'], [/\btrust\b(?! (co|ltd|limited))/i, 'trust'], [/^entity$/i, 'entity']];
@@ -276,8 +277,6 @@ function dateIn(line) {
 }
 
 const quote = (s) => `"${String(s).length > 60 ? `${String(s).slice(0, 60)}…` : s}"`;
-const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
 const round = (n) => Math.round(n * 1e8) / 1e8; // clears what binary arithmetic adds, and nothing else
 
 /** Whether two names are a slip of one or two letters apart. Different numbers never are. */
