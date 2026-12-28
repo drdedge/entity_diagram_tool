@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { clean, fileUnder, headOf, nameOf } from '../server/naming.mjs';
 import { createStore, moveIn, thin } from '../server/store.mjs';
 import { createWorkspaces } from '../server/workspace.mjs';
@@ -15,7 +16,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const model = (title, top = 'Acme Holdings Limited') => ({ diagram: { title }, entities: [{ id: 'b', name: 'Outside LP', external: true }, { id: 'a', name: top }, { id: 'c', name: 'Op GmbH' }, { id: 'd', name: 'Op 2 GmbH' }],
   holdings: [{ parent: 'a', child: 'c', pct: 100 }, { parent: 'b', child: 'c', pct: 0 }, { parent: 'a', child: 'd', pct: 100 }] });
 const text = (title) => JSON.stringify(model(title));
-const samplesDir = new URL('../samples', import.meta.url).pathname;
+const samplesDir = fileURLToPath(new URL('../samples', import.meta.url));
 const today = () => fileUnder(model('x'), 'date').folder;
 let n = 0;
 const make = async (filing = 'date') => { const at = join(root, String(++n)), dirs = { chartsDir: join(at, 'Org Charts'), keepDir: join(at, 'keep') }; return { ...dirs, store: await createStore({ ...dirs, samplesDir, filing }) }; };
