@@ -300,10 +300,10 @@ export function lintModel(raw, g, opts = {}) {
     const sum = Math.round(withPct.reduce((a, h) => a + h.pct, 0) * 1000) / 1000;
     const slack = Math.min(0.5, 0.05 * withPct.length) + 1e-9;
     if (sum > 100 + slack) {
-      add('ownership-sum-over', 'error', id, `The owners of ${nm(id)} add up to ${sum}%, which is more than 100% (${some(withPct.map((h) => `${nm(h.parent)} ${h.pct}%`))}). Correct one of them.`);
+      add('ownership-sum-over', 'error', id, `The owners of ${nm(id)} add up to ${sum}%: ${some(withPct.map((h) => `${nm(h.parent)} ${h.pct}%`))}.`);
     } else if (sum < 100 - slack && withPct.length === hs.length) {
       const declared = g.byId.get(id).other_holders || hs.some((h) => OTHER_RE.test(g.byId.get(h.parent)?.name || ''));
-      if (!declared) add('ownership-sum-under', 'warn', id, `The owners of ${nm(id)} add up to ${sum}%. Add the missing owner, or note who holds the other ${Math.round((100 - sum) * 1000) / 1000}%.`);
+      if (!declared) add('ownership-sum-under', 'warn', id, `The owners of ${nm(id)} add up to ${sum}%. Who holds the other ${Math.round((100 - sum) * 1000) / 1000}%?`);
     }
   }
 
