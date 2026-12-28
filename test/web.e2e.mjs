@@ -569,6 +569,17 @@ const tests = {
     await tab('Table'); await page.locator('#statusChip').click(); await page.getByRole('button', { name: 'All charts' }).click(); await page.locator('.recent .thumb.drawn').first().waitFor();
     assert.equal(await page.evaluate(() => window.pwned), undefined);
   },
+  async 'the first screen fits any width'() {
+    const own = files ? { base, stop() {} } : await serve(join(data, 'empty'));
+    try {
+      await fresh(undefined, {}, own.base);
+      for (const width of [1440, 900, 621, 390, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        const past = await page.evaluate(() => { const box = document.querySelector('.drop').getBoundingClientRect(); return [...document.querySelectorAll('.drop button')].filter((b) => b.getBoundingClientRect().right > box.right).map((b) => b.textContent); });
+        assert.deepEqual(past, [], `buttons inside their box at ${width}`);
+      }
+    } finally { own.stop(); }
+  },
   async 'a small laptop, a tablet and a phone'() {
     for (const [width, height] of [[1280, 720], [800, 900], [390, 844]]) {
       const touch = width < 500;
