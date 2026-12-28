@@ -59,8 +59,14 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
         const far = Math.max(side === 'right' ? right + gap - from : from - left + gap, stub + gap);
         const reach = [far];
         for (let d = stub + gap; d < far; d += 12) reach.push(d);
+        // Once a card or a line is in the way of a leader, it is in the way of every longer one.
+        const open = new Set(levels);
         for (const d of reach.sort((p, q) => p - q)) {
+          if (!open.size) break;
           for (const y of levels) {
+            if (!open.has(y)) continue;
+            const way = { x: dir > 0 ? from - 0.4 : from - d - 0.4, y: y - 0.4, w: d + 0.8, h: 0.8 };
+            if (cards.some((r) => r !== t && hits(way, r)) || (!rule.cross && connectors.some((r) => hits(way, r, -0.2)))) { open.delete(y); continue; }
             // The box may slide along its leader, so that notes on neighbours stack.
             for (const slide of [0, -0.4, 0.4]) {
               yield attempt(side, { x: boxAt(d), y: Math.round((y - h / 2 + slide * h) / 2) * 2, w: W, h }, [{ x: from, y }, { x: from + dir * d, y }], rule);

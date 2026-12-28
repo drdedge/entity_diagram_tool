@@ -264,6 +264,7 @@ export function nameOutlines({ outlines, theme, nodes, texts, lines, groups, top
     };
     let best = null;
     for (const [like, at] of seats) {
+      if (best && like >= best.c) continue;
       const s = { ...at, w, h }, c = cost(s) + like;
       if (!best || c < best.c - 1e-9) best = { c, s, like };
     }
