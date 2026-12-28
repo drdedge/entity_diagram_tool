@@ -1,6 +1,6 @@
 // Saving. Every change is a patch: applied to the copy on screen at once, sent to the
 // server in order, and replaced by the server's new drawing when it answers.
-import { applyPatch, sameThings } from './patch.mjs';
+import { applyPatch, sameThings } from '/engine/core/patch.mjs';
 import { wrap } from '/engine/core/metrics.mjs';
 import { S, emit, pruneSelection, edgeId } from './state.mjs';
 import { get, post } from './api.mjs';
@@ -13,7 +13,6 @@ const tabs = 'BroadcastChannel' in globalThis ? new BroadcastChannel('structchar
 
 export const canUndo = () => history.undo.length > 0 || ops.some((o) => o.kind === 'patch');
 export const canRedo = () => history.redo.length > 0;
-export const isPending = () => ops.length > 0;
 
 function setStatus(s) { if (S.status !== s) { S.status = s; emit('status'); } }
 
@@ -52,10 +51,13 @@ function adopt(view) {
   replayWaiting();
   pruneSelection();
 }
+/** The model with a change made. One that cannot be made yet, because the chart changed
+ * under it, is left for the server to answer. */
+function ahead(patch) { try { return applyPatch(S.model, patch).model; } catch { return S.model; } }
 /** Changes still queued stay visible over whatever the server last returned. */
 function replayWaiting() {
   for (const op of ops) if (op !== running && op.kind === 'patch') {
-    S.model = applyPatch(S.model, op.patch).model;
+    S.model = ahead(op.patch);
     S.geometry = foresee(S.geometry, op.patch);
   }
 }
@@ -97,7 +99,7 @@ function joined(a, b) {
 export function commit(patch, { amend = false } = {}) {
   if (!S.doc || !S.model) return Promise.resolve(false);
   if (!amend) hideToast(); // its Undo would now undo this instead
-  S.model = applyPatch(S.model, patch).model;
+  S.model = ahead(patch);
   S.geometry = foresee(S.geometry, patch);
   pruneSelection();
   const last = ops.at(-1);
@@ -232,7 +234,7 @@ function foresee(geo, patch) {
       if (!e) return n;
       const text = { ...n.text };
       if (e.name) text.lines = wrap(e.name, n.w - 8, text.font_size) ?? [e.name];
-      if (e.jurisdiction && text.jurisdiction) text.jurisdiction = { ...text.jurisdiction, text: [e.jurisdiction, ...text.jurisdiction.text.split('  ·  ').slice(1)].join('  ·  ') };
+      if (e.jurisdiction && text.small.length && company(n.id)?.jurisdiction) text.small = [{ ...text.small[0], text: [e.jurisdiction, ...text.small[0].text.split(' \u00b7 ').slice(1)].join(' \u00b7 ') }, ...text.small.slice(1)];
       return { ...n, text };
     }),
     labels: geo.labels.map((l) => (shares.has(l.edge) && !/voting/.test(l.text) ? { ...l, text: `${shares.get(l.edge)}%` } : l)),

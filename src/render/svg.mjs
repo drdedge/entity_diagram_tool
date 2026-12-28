@@ -1,6 +1,7 @@
 // Geometry to SVG. The same geometry always gives the same bytes: fixed decimal places,
 // fixed element order, no timestamps.
 import { measure } from '../core/metrics.mjs';
+import { outlineOf } from '../core/shapes.mjs';
 
 const n = (v) => {
   const r = Math.round((v + Number.EPSILON) * 1000) / 1000;
@@ -13,6 +14,22 @@ const esc = (s) => String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\u
 const dashAttr = (d) => (d && d !== 'none' ? ` stroke-dasharray="${esc(d)}"` : '');
 const DASH = { dashed: '4 3', dotted: '1 2', solid: 'none' };
 const HOP = 3; // radius of the bridge where two lines cross
+
+/** A card, or its likeness in the key: a rectangle unless its kind has a shape of its own. */
+function shape(b, st, kind) {
+  const pen = `fill="${esc(st.fill)}" stroke="${esc(st.stroke)}" stroke-width="${n(st.stroke_width)}"${dashAttr(st.dash)}`;
+  const { points, bars, open } = outlineOf(kind, b);
+  if (points) return `<path d="${points.map((p, i) => `${i ? 'L' : 'M'}${n(p.x)} ${n(p.y)}`).join(' ')}${open ? '' : ' Z'}" ${pen}/>`;
+  const box = `<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}"${kind === 'person' || st.radius ? ` rx="${n(kind === 'person' ? b.h / 2 : st.radius)}"` : ''} ${pen}/>`;
+  return bars ? box + bars.map((x) => `<line x1="${n(x)}" y1="${n(b.y)}" x2="${n(x)}" y2="${n(b.y + b.h)}" stroke="${esc(st.stroke)}" stroke-width="${n(st.stroke_width)}"/>`).join('') : box;
+}
+
+/** The point of an arrow at the end of a line. */
+function arrowHead(points) {
+  const z = points[points.length - 1], a = points[points.length - 2], d = { x: Math.sign(z.x - a.x), y: Math.sign(z.y - a.y) };
+  const at = (along, side) => ({ x: z.x - d.x * along + d.y * side, y: z.y - d.y * along + d.x * side });
+  return [at(6, 2.8), at(6, -2.8), at(0.3, 0)];
+}
 
 export function renderSVG(geo, opts = {}) {
   const { canvas, nodes, buses, labels, groups, overlays, braces, rules, callouts, furniture } = geo;
@@ -48,7 +65,7 @@ export function renderSVG(geo, opts = {}) {
     const fs = F.legend.font_size;
     for (const it of F.legend.items) {
       const sw = it.swatch_box, tx = it.text_box;
-      O.push(`<rect x="${n(sw.x)}" y="${n(sw.y)}" width="${n(sw.w)}" height="${n(sw.h)}" fill="${esc(it.swatch.fill === 'none' ? 'none' : it.swatch.fill)}" stroke="${esc(it.swatch.stroke)}" stroke-width="0.75"${dashAttr(it.dash)}/>`);
+      O.push(shape(sw, { ...it.swatch, stroke_width: 0.75, dash: it.dash }, it.shape));
       O.push(`<text x="${n(tx.x)}" y="${n(tx.y + fs * 0.86)}" font-size="${n(fs)}" fill="#5A5F66">${esc(it.label)}</text>`);
     }
   }
@@ -92,7 +109,7 @@ export function renderSVG(geo, opts = {}) {
       continue;
     }
     for (const v of b.via || []) if (!flat.includes(v)) line(v.x1, v.y1, v.x2, v.y2);
-    for (const v of flat) line(v.x1, v.y1, v.x2, v.y2);
+    for (const v of flat) line(v.x1, v.y1, v.x2, v.y2, DASH[v.style] ?? s.dash);
     line(b.trunk.x, b.trunk.y0, b.trunk.x, b.trunk.y1);
     line(b.bar.x0, b.bar.y, b.bar.x1, b.bar.y);
     for (const d of b.drops) line(d.x, d.y0, d.x, d.y1, DASH[d.style] ?? s.dash);
@@ -104,6 +121,15 @@ export function renderSVG(geo, opts = {}) {
     O.push(`<path d="M${n(p.x - 2.6)} ${n(p.y - 5.5)} L${n(p.x + 2.6)} ${n(p.y - 5.5)} L${n(p.x)} ${n(p.y - 0.4)} Z" fill="${esc(e.style.stroke)}"/>`);
   }
 
+  for (const l of geo.links || []) {
+    O.push(`<path d="${l.points.map((p, i) => `${i ? 'L' : 'M'}${n(p.x)} ${n(p.y)}`).join(' ')}" fill="none" stroke="${esc(l.style.stroke)}" stroke-width="${n(l.style.stroke_width)}"${dashAttr(l.style.dash)}/>`);
+    O.push(`<path d="${arrowHead(l.points).map((p, i) => `${i ? 'L' : 'M'}${n(p.x)} ${n(p.y)}`).join(' ')} Z" fill="${esc(l.style.stroke)}"/>`);
+    const b = l.label_box;
+    if (!b) continue;
+    O.push(`<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" fill="#FFFFFF"/>`);
+    O.push(`<text x="${n(b.x + b.w / 2)}" y="${n(b.y + b.h * 0.76)}" font-size="${n(b.font_size)}" fill="${esc(l.style.stroke)}" text-anchor="middle">${esc(b.text)}</text>`);
+  }
+
   for (const br of braces) {
     const dir = br.side === 'right' ? 1 : -1;
     const d = `M${n(br.x)} ${n(br.y0)} L${n(br.x + dir * br.depth)} ${n(br.y0)} L${n(br.x + dir * br.depth)} ${n(br.y1)} L${n(br.x)} ${n(br.y1)}`;
@@ -112,7 +138,7 @@ export function renderSVG(geo, opts = {}) {
   }
 
   for (const nd of nodes) {
-    O.push(`<rect x="${n(nd.x)}" y="${n(nd.y)}" width="${n(nd.w)}" height="${n(nd.h)}" rx="${n(nd.style.radius)}" fill="${esc(nd.style.fill)}" stroke="${esc(nd.style.stroke)}" stroke-width="${n(nd.style.stroke_width)}"${dashAttr(nd.style.dash)}/>`);
+    O.push(shape(nd, nd.style, nd.style.shape));
     const T = nd.text;
     const cx = nd.x + nd.w / 2;
     T.lines.forEach((ln, i) => {
@@ -124,9 +150,10 @@ export function renderSVG(geo, opts = {}) {
         O.push(`<text x="${n(cx + half + 0.6)}" y="${n(base - T.font_size * 0.36)}" font-size="${n(T.font_size * 0.68)}" fill="${esc(T.colour)}">${esc(T.footnote_marker)}</text>`);
       }
     });
-    if (T.jurisdiction) {
-      const jb = T.top + T.lines.length * T.font_size * T.line_height + T.jurisdiction.font_size * 0.86;
-      O.push(`<text x="${n(cx)}" y="${n(jb)}" font-size="${n(T.jurisdiction.font_size)}" fill="${esc(T.jurisdiction.colour)}" text-anchor="middle">${esc(T.jurisdiction.text)}</text>`);
+    let under = T.top + T.lines.length * T.font_size * T.line_height;
+    for (const s of T.small ?? []) {
+      O.push(`<text x="${n(cx)}" y="${n(under + s.font_size * 0.86)}" font-size="${n(s.font_size)}" fill="${esc(s.colour)}" text-anchor="middle">${esc(s.text)}</text>`);
+      under += s.font_size * T.line_height;
     }
     for (const b of (nd.badges || [])) {
       O.push(`<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="1.5" fill="#FFFFFF" stroke="${esc(b.colour)}" stroke-width="0.4"/>`);

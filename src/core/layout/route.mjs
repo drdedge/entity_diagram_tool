@@ -294,8 +294,7 @@ export function drawRoutes(st, arr, plan, nodes, tops, heights, needs, theme, ro
     .filter((p, i, a) => i === 0 || i === a.length - 1 || !((p.x === a[i - 1].x && p.x === a[i + 1].x) || (p.y === a[i - 1].y && p.y === a[i + 1].y)));
   const edge = (l, bus, points, drop) => {
     const e = { id: l.id, parent: l.parent, child: l.child, bus: bus.id, pct: l.hold.pct ?? null, voting_pct: l.hold.voting_pct ?? null,
-      points: clean(points), style: { ...line, dash: l.back ? '4 3' : dashOf(l.hold.style) },
-      side_anchored: !!(nodes.get(l.parent).side_anchored || nodes.get(l.child).side_anchored), ...(l.back ? { cross_holding: true } : {}) };
+      points: clean(points), style: { ...line, dash: l.back ? '4 3' : dashOf(l.hold.style) }, ...(l.back ? { cross_holding: true } : {}) };
     edges.push(e);
     drops.set(l.id, drop);
   };
@@ -335,7 +334,7 @@ export function drawRoutes(st, arr, plan, nodes, tops, heights, needs, theme, ro
       }
       const out = kids.filter((k) => st.nodes.get(k).excluded);
       if (out.length) bus.outside = out;
-      if (hint) { bus.routed = true; bus.hint = hint; }
+      if (hint) bus.routed = true;
       buses.push(bus);
       for (const o of b.owners) {
         for (const k of kids) {
@@ -370,7 +369,7 @@ export function drawRoutes(st, arr, plan, nodes, tops, heights, needs, theme, ro
     };
     buses.push(bus);
     edge(l, bus, [{ x: p.px, y: yA }, { x: p.px, y: y1 }, { x: p.cx, y: y1 }, { x: p.cx, y: y2 }, { x: p.port, y: y2 }, { x: p.port, y: yC }],
-      { ...drop, y0: Math.max(l.back ? -Infinity : drop.y0, drop.y0), port: plan.portOf(l.id, c), leg: false, key: l.id });
+      { ...drop, y0: drop.y0, port: plan.portOf(l.id, c), leg: false, key: l.id });
   }
   const byId = (a, b) => (a.id < b.id ? -1 : 1);
   return { buses: buses.sort(byId), edges: edges.sort(byId), drops };

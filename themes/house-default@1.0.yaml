@@ -44,7 +44,6 @@ bus:
 
 type:
   font: Arial
-  name_size: 10
   name_size_max: 12
   name_size_min: 8.5   # below this the `short` name is used
   line_height: 1.18
@@ -127,8 +126,3 @@ label:
 furniture:
   margin: 12
   legend_min_styles: 2 # no key for a chart with one style
-
-# Fonts and colours the brand permits.
-allow:
-  fonts: [Arial]
-  colours_extra: ["#FFFFFF", "#1A1A1A"]

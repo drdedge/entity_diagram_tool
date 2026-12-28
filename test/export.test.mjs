@@ -85,7 +85,7 @@ function checkChart(s, geo) {
     const card = s.named(`node:${n.id}`).find((x) => x.name === `structchart:node:${n.id}`);
     assert.equal(card.prst, 'roundRect');
     assert.ok(Math.abs(card.x - (n.x * t.scale + t.dx) * PT) <= 1 && Math.abs(card.cx - n.w * t.scale * PT) <= 1, `${n.id} is where the layout put it`);
-    const want = [...n.text.lines.map((l, i) => l + (i === n.text.lines.length - 1 ? n.text.footnote_marker ?? '' : '')), ...(n.text.jurisdiction ? [n.text.jurisdiction.text] : [])];
+    const want = [...n.text.lines.map((l, i) => l + (i === n.text.lines.length - 1 ? n.text.footnote_marker ?? '' : '')), ...n.text.small.map((x) => x.text)];
     assert.equal(card.text, want.map(stripIllegal).join('\n'));
   }
   // Every connected pair can still be walked through the glue.

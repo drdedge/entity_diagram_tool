@@ -5,6 +5,9 @@
 import { strokes } from './route.mjs';
 import { measure } from '../metrics.mjs';
 
+/** Height of everything written on a card. */
+export const textHeight = (T) => T.line_height * (T.lines.length * T.font_size + (T.small ?? []).reduce((a, s) => a + s.font_size, 0));
+
 const rect = (x1, y1, x2, y2) => ({ x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x1 - x2), h: Math.abs(y1 - y2) });
 const flat = (b) => b.w >= b.h;
 
@@ -29,7 +32,7 @@ export function inventory(geo) {
   const add = (kind, id, box, more = {}) => out.push({ kind, id, box: { x: box.x, y: box.y, w: box.w, h: box.h }, ...more });
   for (const n of geo.nodes) {
     add('card', n.id, n, { of: [n.id] });
-    const T = n.text, words = T.lines.length * T.font_size * T.line_height + (T.jurisdiction ? T.jurisdiction.font_size * T.line_height : 0);
+    const T = n.text, words = textHeight(T);
     const wide = Math.max(...T.lines.map((l) => measure(l, T.font_size)));
     add('name', n.id, { x: n.x + (n.w - wide) / 2, y: n.y + (n.h - words) / 2, w: wide, h: words }, { of: [n.id] });
     for (const b of n.badges || []) add('chip', n.id, b, { of: [n.id] });
@@ -58,6 +61,10 @@ export function inventory(geo) {
   for (const c of geo.callouts || []) {
     add('note', c.id, c.box, { of: [c.target], text: c.lines.join(' ') });
     c.leader.slice(1).forEach((p, i) => add('leader', c.id, rect(p.x, p.y, c.leader[i].x, c.leader[i].y), { of: [c.target] }));
+  }
+  for (const l of geo.links || []) {
+    l.points.slice(1).forEach((p, i) => add('link', l.id, rect(p.x, p.y, l.points[i].x, l.points[i].y), { of: [l.from, l.to], text: l.type }));
+    if (l.label_box) add('linkText', l.id, l.label_box, { of: [l.from, l.to], text: l.label_box.text });
   }
   return out;
 }
@@ -165,9 +172,34 @@ export const RULES = [
   ['leader', 'tag', { touch: 0, near: 0 }],
   ['leader', 'bracketText', { touch: 0, near: 0 }],
   ['leader', 'note', { touch: 0, near: 1, except: own }],
+
+  ['link', 'card', { code: 'R9.1', touch: 0, near: 2, except: attached }],
+  ['link', 'line', { code: 'R9.1', along: [1.5, 3] }],
+  ['link', 'link', { code: 'R9.1', along: [1.5, 3], except: own }],
+  ['link', 'outline', { along: [1.5, 2] }],
+  ['link', 'border', { along: [1.5, 2] }],
+  ['link', 'divider', { along: [1.5, 2] }],
+  ['link', 'leader', { along: [1.5, 2] }],
+  ...['percent', 'chip', 'heading', 'tag', 'note', 'bracket', 'bracketText', 'dividerText'].map((k) => ['link', k, { code: 'R9.1', touch: 0, near: 1 }]),
+  ['linkText', 'link', { code: 'R9.1', touch: 0, near: 1, except: own }],
+  ['linkText', 'linkText', { code: 'R9.1', touch: 0, near: 1 }],
+  ...['card', 'percent', 'chip', 'heading', 'tag', 'note', 'bracket', 'bracketText', 'dividerText'].map((k) => ['linkText', k, { code: 'R9.1', touch: 0, near: 1 }]),
+  ...['line', 'border', 'outline', 'divider', 'leader'].map((k) => ['linkText', k, { touch: 0, near: 0.5 }]),
 ];
 
-const EPS = 0.05;
+const EPS = 0.05, CELL = 160;
+
+/** Which of `items` could be within `reach` of a box. Short lists are simply gone through;
+ * long ones are sorted into squares first, or a chart of thousands would take minutes. */
+function finder(items, reach) {
+  if (items.length < 80) { const all = items.map((_, i) => i); return () => all; }
+  const squares = new Map();
+  const over = function* (b, m) {
+    for (let x = Math.floor((b.x - m) / CELL); x <= Math.floor((b.x + b.w + m) / CELL); x++) for (let y = Math.floor((b.y - m) / CELL); y <= Math.floor((b.y + b.h + m) / CELL); y++) yield `${x},${y}`;
+  };
+  items.forEach((it, i) => { for (const k of over(it.box, 0)) { if (!squares.has(k)) squares.set(k, []); squares.get(k).push(i); } });
+  return (box) => { const out = new Set(); for (const k of over(box, reach)) for (const i of squares.get(k) ?? []) out.add(i); return [...out].sort((a, b) => a - b); };
+}
 
 /** Every breach in a finished drawing: { rule, level: 'touch' | 'near', a, b, gap }. */
 export function clashes(geo, items = inventory(geo)) {
@@ -177,8 +209,10 @@ export function clashes(geo, items = inventory(geo)) {
   for (const [ka, kb, r] of RULES) {
     const A = by.get(ka) ?? [], B = by.get(kb) ?? [];
     const [touch, near] = r.along ?? [r.touch, r.near];
+    const nearby = finder(B, near);
     A.forEach((a, i) => {
-      for (let j = ka === kb ? i + 1 : 0; j < B.length; j++) {
+      for (const j of nearby(a.box)) {
+        if (ka === kb && j <= i) continue;
         const b = B[j];
         const gap = r.along ? alongside(a.box, b.box) : distance(a.box, b.box);
         if (gap >= near - EPS || r.except?.(a, b)) continue;

@@ -9,7 +9,7 @@
 //
 // The cut is estimated from box counts first; `fits` (a real layout) then confirms each
 // page, and a page that does not fit is cut again. Same model, same pages.
-import { buildGraph } from './model.mjs';
+import { ownershipTree } from './tree.mjs';
 
 const DEFAULTS = { maxEntities: 20, maxLevels: 6, maxLayouts: 40 };
 const SMALLEST_GROUP = 4; // boxes below which a sub-group is not worth a page of its own
@@ -29,29 +29,6 @@ function runs(items, n, weight) {
     done += weight(x);
   }
   return out.filter((r) => r.length);
-}
-
-/** Who sits under whom, as a tree: each company under its main owner. */
-function ownershipTree(model) {
-  const g = buildGraph(model);
-  const ids = [...g.byId.keys()];
-  const owners = new Map(ids.map((id) => [id, g.parents.get(id).filter((h) => h.parent !== id)]));
-  const lines = new Map(ids.map((id) => [id, owners.get(id).filter((h) => !g.back.has(h))]));
-  const inGroup = (id) => lines.get(id).length > 0 || g.children.get(id).length > 1;
-  // Main owner: one inside the group before an outside investor, then the larger stake.
-  const weight = (h) => (g.byId.get(h.parent).external ? 0 : 1000) + (inGroup(h.parent) ? 500 : 0) + (h.pct ?? 0);
-  const main = new Map(ids.map((id) => [id, lines.get(id).reduce((a, h) => (!a || weight(h) > weight(a) ? h : a), null)?.parent]));
-  const kids = new Map(ids.map((id) => [id, []]));
-  for (const h of g.holdings) if (main.get(h.child) === h.parent && !kids.get(h.parent).includes(h.child)) kids.get(h.parent).push(h.child);
-  // An investor that heads no branch of its own is drawn beside the first company it owns.
-  const beside = new Map(ids.map((id) => [id, []]));
-  const roots = [];
-  for (const id of ids) {
-    if (main.get(id)) continue;
-    const first = kids.get(id).length ? null : g.children.get(id).find((h) => h.child !== id);
-    if (first) beside.get(first.child).push(id); else roots.push(id);
-  }
-  return { g, owners, main, kids, beside, roots };
 }
 
 /** `fits(model)` says, by laying it out, whether a model works as one page. Returns pages as

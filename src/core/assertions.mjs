@@ -6,7 +6,8 @@ import { measure } from './metrics.mjs';
 import { contrast } from './theme.mjs';
 import { pctChipPlan, legibility } from './layout.mjs';
 import { strokes } from './layout/route.mjs';
-import { clashes } from './layout/clearance.mjs';
+import { linkStyle } from './layout/links.mjs';
+import { clashes, textHeight } from './layout/clearance.mjs';
 
 const EPS = 1e-6;
 const boxOf = (s) => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x1 - s.x2), h: Math.abs(s.y1 - s.y2) });
@@ -41,7 +42,7 @@ export function runAssertions(geo, theme, model) {
       if (Math.abs(a.x - b.x) > EPS && Math.abs(a.y - b.y) > EPS) fail('R1.1', e.id, `The line for ${holdingName(e)} is drawn at a slant.`);
     }
     const from = byId.get(e.parent), to = byId.get(e.child), a = e.points[0], z = e.points[e.points.length - 1];
-    if (Math.abs(a.y - from.y - from.h) > 0.01 || a.x < from.x || a.x > from.x + from.w || Math.abs(z.y - to.y) > 0.01 || z.x < to.x || z.x > to.x + to.w) {
+    if (Math.abs(a.y - from.y - from.h) > 0.01 || a.x < from.x || a.x > from.x + from.w || !(to.listed ? Math.abs(z.x - to.x) < 0.01 && z.y > to.y && z.y < to.y + to.h : false) && (Math.abs(z.y - to.y) > 0.01 || z.x < to.x || z.x > to.x + to.w)) {
       fail('R1.7', e.id, `The line for ${holdingName(e)} does not reach both companies.`);
     }
   }
@@ -58,6 +59,7 @@ export function runAssertions(geo, theme, model) {
     percent: (i) => `the percentage ${i.text} for ${name(i.of[1])}`, border: (i) => `the edge of “${i.text}”`, heading: (i) => `the heading “${i.text}”`,
     outline: (i) => `the outline of “${i.text}”`, tag: (i) => `the name “${i.text}”`, bracket: (i) => `the bracket for “${i.text}”`, bracketText: (i) => `the words “${i.text}”`,
     divider: (i) => `the dividing line “${i.text}”`, dividerText: (i) => `the words “${i.text}”`, note: (i) => `the note on ${name(i.of[0])}`, leader: (i) => `the line from the note on ${name(i.of[0])}`,
+    link: (i) => `the ${linkStyle(i.text).name.toLowerCase()} from ${name(i.of[0])} to ${name(i.of[1])}`, linkText: (i) => `the words “${i.text}”`,
   };
   const plated = new Set(geo.labels.filter((l) => l.knockout !== 'none').map((l) => l.edge));
   for (const c of clashes(geo)) {
@@ -68,24 +70,24 @@ export function runAssertions(geo, theme, model) {
       else if (c.gap < 4) warn('R1.6b', subject, `${A} runs very close to ${b}.`);
     } else if (c.level === 'touch') {
       const say = c.code && !(c.rule === 'percent/line' && plated.has(c.a.id)) ? fail : warn;
-      say(c.code ?? 'R8.1', subject, c.along ? `${A} is drawn along ${b}, so it looks broken.` : c.a.kind === 'line' || c.a.kind === 'outline' ? `${A} runs through ${b}.` : `${A} overlaps ${b}.`);
+      say(c.code ?? 'R8.1', subject, c.along ? `${A} is drawn along ${b}, so it looks broken.` : ['line', 'outline', 'link'].includes(c.a.kind) ? `${A} runs through ${b}.` : `${A} overlaps ${b}.`);
     }
   }
 
   /* ---- cards ---- */
-  const rows = new Map();
+  const rows = new Map(), columns = geo.diagnostics.arrangement === 'columns';
   for (const n of geo.nodes) {
-    if (n.pinned) continue;
+    if (n.pinned || n.listed) continue;
     const first = rows.get(n.rank * 1000 + n.row);
     if (!first) rows.set(n.rank * 1000 + n.row, n);
-    else if (Math.abs(first.y - n.y) > EPS || Math.abs(first.h - n.h) > EPS) fail('R2.1', n.id, `${name(n.id)} does not line up with ${name(first.id)}.`);
+    else if (Math.abs(first.y - n.y) > EPS || (!columns && Math.abs(first.h - n.h) > EPS)) fail('R2.1', n.id, `${name(n.id)} does not line up with ${name(first.id)}.`);
   }
   const bare = (s) => String(s).replace(/[\s-]+/g, '');
+  const written = new Map((model?.entities || []).map((e) => [e.id, e]));
   for (const n of geo.nodes) {
-    const T = n.text, given = (model?.entities || []).find((e) => e.id === n.id);
+    const T = n.text, given = written.get(n.id);
     if (T.lines.some((l) => measure(l, T.font_size) > n.w - 4)) fail('R4.1', n.id, `The name of ${T.full_name} is wider than its box.`);
-    const tall = T.lines.length * T.font_size * T.line_height + (T.jurisdiction ? T.jurisdiction.font_size * T.line_height : 0);
-    if (tall > n.h - 2) fail('R4.1', n.id, `The name of ${T.full_name} is taller than its box.`);
+    if (textHeight(T) > n.h - 2) fail('R4.1', n.id, `The name of ${T.full_name} is taller than its box.`);
     const said = bare(T.lines.join(' '));
     if (given && !said.endsWith('…') && said !== bare(T.used_short ? given.short : given.name)) fail('R4.2', n.id, `The box for ${T.full_name} does not show its full name.`);
     if (contrast(T.colour, n.style.fill) < 4.5) fail('R5.2', n.id, `The name of ${T.full_name} is hard to read against the colour of its box.`);
@@ -94,7 +96,7 @@ export function runAssertions(geo, theme, model) {
   /* ---- size in print ---- */
   const scale = geo.canvas.transform.scale, size = legibility(theme);
   const main = Math.min(...geo.nodes.map((n) => n.text.font_size)) * scale;
-  const small = Math.min(...geo.nodes.flatMap((n) => [n.text.jurisdiction?.font_size ?? Infinity, ...(n.badges || []).map((b) => b.font_size)]), ...geo.labels.map((l) => l.font_size)) * scale;
+  const small = Math.min(...geo.nodes.flatMap((n) => [...(n.text.small ?? []), ...(n.badges || [])].map((t) => t.font_size)), ...geo.labels.map((l) => l.font_size)) * scale;
   const pt = (v) => `${Math.max(1, Math.round(v * 2) / 2)}pt`;
   if (main < size.min - 0.05) fail('R5.1a', '(chart)', `Company names would print at about ${pt(main)}, which is too small to read. Split the chart or leave some companies out.`);
   else if (small < size.secondMin - 0.05) fail('R5.1b', '(chart)', `Percentages and other small print would come out at about ${pt(small)}, which is too small to read. Split the chart or leave some companies out.`);
@@ -107,13 +109,16 @@ export function runAssertions(geo, theme, model) {
   const labelled = new Map(geo.labels.flatMap((l) => (l.edges ?? [l.edge]).map((id) => [id, l])));
   for (const e of geo.edges) {
     if (e.pct === null || e.pct === undefined || (plan.policy === 'suppress-100' && e.pct === 100)) continue;
-    const chip = (byId.get(e.child).badges || []).some((b) => b.kind === 'pct' && b.edge === e.id);
+    const chip = (byId.get(e.child).badges || []).some((b) => b.kind === 'pct' && b.edge === e.id) || (byId.get(e.child).text.small ?? []).some((t) => t.text.startsWith('Held '));
     if (!labelled.has(e.id) && !chip) fail('R6.5', e.id, `The percentage for ${holdingName(e)} is missing from the chart.`);
   }
+  const edgeOf = new Map(geo.edges.map((e) => [e.id, e])), byBus = new Map();
+  for (const s of lines) byBus.set(s.bus.id, [...(byBus.get(s.bus.id) ?? []), s]);
   for (const l of geo.labels) {
     const who = `The percentage ${l.text} for ${name(l.edge.split('->')[1])}`;
-    const e = geo.edges.find((x) => x.id === l.edge);
-    const beside = lines.some((s) => s.bus.id === e?.bus && !flat(s) && Math.min(Math.abs(l.x - s.x1), Math.abs(l.x + l.w - s.x1)) < 7 && l.y + l.h > Math.min(s.y1, s.y2) && l.y < Math.max(s.y1, s.y2));
+    const e = edgeOf.get(l.edge);
+    const beside = (byBus.get(e?.bus) ?? []).some((s) => (flat(s) ? byId.get(e.child).listed && s.y1 - l.y - l.h < 3 && s.y1 >= l.y + l.h && l.x >= s.x1 && l.x + l.w <= s.x2
+      : Math.min(Math.abs(l.x - s.x1), Math.abs(l.x + l.w - s.x1)) < 7 && l.y + l.h > Math.min(s.y1, s.y2) && l.y < Math.max(s.y1, s.y2)));
     if (!beside) fail('R6.1', l.edge, `${who} is not beside its line.`);
   }
 

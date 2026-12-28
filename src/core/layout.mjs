@@ -5,10 +5,13 @@
 //
 // Everything is deterministic: candidates are enumerated in a fixed order, ties go to
 // the first, and nothing depends on the clock or on object identity.
-import { resolveDensity } from './model.mjs';
+import { resolveDensity, buildGraph } from './model.mjs';
 import { measure } from './metrics.mjs';
 import { resolveNodeStyle } from './theme.mjs';
-import { pctChipPlan } from './layout/percent.mjs';
+import { routeLinks, linkStyle } from './layout/links.mjs';
+import { layColumns } from './layout/columns.mjs';
+import { effectiveFrom } from './tree.mjs';
+import { pctChipPlan, fmtPct } from './layout/percent.mjs';
 import { buildStructure, arrange } from './layout/structure.mjs';
 import { placeX, settleOrder } from './layout/place.mjs';
 import { planRoutes, corridorNeeds, drawRoutes, strokes, crossingsOf } from './layout/route.mjs';
@@ -29,6 +32,17 @@ const X_HINTS = new Set(['row_target', 'box_width', 'sib_gap', 'external_gap']);
 const round = (v, d) => { const m = 10 ** d; return Math.round(v * m) / m; };
 const asBox = (l) => ({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x1 - l.x2), h: Math.abs(l.y1 - l.y2) });
 const armOf = (b) => ({ x: b.side === 'right' ? b.x : b.x - b.depth, y: b.y0, w: b.depth, h: b.y1 - b.y0 });
+/** Lines of small print the chart asks for on each box, beyond country, role and status. */
+function smallPrint(raw) {
+  const g = buildGraph(raw);
+  const notes = new Map(), d = raw.diagram ?? {};
+  const say = (id, text) => notes.set(id, [...(notes.get(id) ?? []), text]);
+  for (const e of g.byId.values()) if (e.hides) say(e.id, `+ ${e.hides} ${e.hides === 1 ? 'company' : 'companies'} below`);
+  if (d.show_numbers) for (const e of g.byId.values()) if (e.number) say(e.id, `No. ${e.number}`);
+  if (d.effective && g.byId.has(d.effective)) for (const [id, pct] of effectiveFrom(d.effective, g)) say(id, pct === null ? 'Effective: not known' : `Effective ${fmtPct(Math.round(pct * 100) / 100)}`);
+  return notes;
+}
+
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Type sizes as printed: `floor` is comfortable, `min` is the least that is allowed. */
@@ -56,12 +70,14 @@ export async function computeLayout(raw, theme, opts = {}) {
   const chipPlan = pctChipPlan(raw);
   const density = densityOf(raw, theme);
 
+  const notes = smallPrint(raw);
+
   /* ---- cards, per width and per tightness ---- */
   const ladder = [...new Set(theme.box.width_ladder || [theme.box.width])].sort((a, b) => b - a);
   const decks = new Map();
   const deck = (width, tight) => {
     const key = `${width}|${+tight}`;
-    if (!decks.has(key)) decks.set(key, buildCards(entities, theme, width, tight));
+    if (!decks.has(key)) decks.set(key, buildCards(entities, theme, width, tight, { extra: notes }));
     return decks.get(key);
   };
 
@@ -79,7 +95,8 @@ export async function computeLayout(raw, theme, opts = {}) {
     const key = [...arr.row].map(([id, j]) => `${id}${j}`).join();
     if (![...arrangements.values()].some((a) => a.key === key)) arrangements.set(rows, { arr, limit, key });
   }
-  const sibGaps = [12, 20, 28].filter((v) => v >= theme.gaps.sibling_min && v <= theme.gaps.sibling_max);
+  // Loans and the like run between the cards, so they need the wider gaps.
+  const sibGaps = [12, 20, 28].filter((v) => (v > 12 || !raw.links?.length) && v >= theme.gaps.sibling_min && v <= theme.gaps.sibling_max);
   // What stands in the way of a container's heading at a company on its first row: the
   // line coming in, or the whole card if an outline runs round it.
   const ringed = new Set((raw.overlays || []).flatMap((o) => o.members || []));
@@ -111,6 +128,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     for (const boxWidth of ladder) for (const sibGap of sibGaps) wide.push({ rowTarget: rows, arr, boxWidth, sibGap, externalGap: externalGap(sibGap) });
   }
   const enumerated = wide.length;
+  let satisfied = false, densityReport;
   const xMatches = wide.filter((c) => meets(c, X_HINTS));
 
   /* ---- vertical fit and score, by arithmetic ---- */
@@ -236,7 +254,7 @@ export async function computeLayout(raw, theme, opts = {}) {
       const l = arr.level.get(id), w = width(id), t = st.nodes.get(id);
       const pin = pins.get(id);
       nodes.set(id, { id, x: x.get(id) - w / 2, y: tops[l] + Number(pin?.dy || 0), w, h: heights[l], level: l, rank: st.rank.get(id), row: arr.row.get(id) ?? 0,
-        side_anchored: !!t.excluded || (st.external(id) && t.parent.beside.includes(t)), pinned: !!pin });
+        pinned: !!pin });
     }
     const { buses, edges, drops } = drawRoutes(st, arr, plan, nodes, tops, heights, needs, theme, routes, theme.grid.unit, nudged);
     const lines = strokes(buses);
@@ -283,17 +301,37 @@ export async function computeLayout(raw, theme, opts = {}) {
       callouts: notes.callouts, calloutFindings: notes.findings, turned, chips: chips.chips, chipsMoved: moved, bb, y: { cfg, tight } };
   }
 
+  /* ---- columns, for a group too large for a tree ---- */
+  const way = raw.diagram?.arrangement ?? 'auto';
+  // Only a tree can show these, so a chart that has them stays one unless columns are asked for.
+  const drawnOnTree = ['groups', 'overlays', 'callouts', 'links'].filter((k) => raw[k]?.length);
+  const mayList = way === 'columns' || (way === 'auto' && !drawnOnTree.length && !asked.length);
+  const listing = () => layColumns(raw, theme, { region, legible, notes });
+  // Past this many a tree cannot be read on the sheet, and looking for one takes seconds.
+  const tooMany = 60 * (region.w * region.h) / 373_120;
+  let best = mayList && (way === 'columns' || entities.length > tooMany) ? listing() : null;
+  if (best) {
+    if (way === 'columns' && drawnOnTree.length) {
+      const WHAT = { groups: 'boxes round companies', overlays: 'perimeters', callouts: 'notes', links: 'loans and security' };
+      findings.push({ code: 'columns-leave-out', severity: 'warn', subject: 'diagram.arrangement', message: `A chart in columns does not show ${drawnOnTree.map((k) => WHAT[k]).join(', ')}. Choose the tree arrangement if they matter here.` });
+    }
+    return finish();
+  }
+
   let drawn = asked.length && xMatches.length ? search(xMatches, true) : [];
-  const satisfied = drawn.length > 0;
+  satisfied = drawn.length > 0;
   if (asked.length && !satisfied) {
     findings.push({ code: 'layout-hint-unsatisfiable', severity: 'warn', subject: 'layout_hint',
       message: 'The saved layout does not suit this chart any more, so the automatic layout is used.' });
   }
   if (!satisfied) drawn = search(wide, false);
-  let best = drawn[0];
+  best = drawn[0];
+  if (mayList && !legibleAt(best)) {
+    const listed = listing();
+    if (listed.score > Math.min(best.main / legible.min, best.second / legible.secondMin)) { best = listed; return finish(); }
+  }
 
   /* ---- density: the same drawing with its gaps drawn in ---- */
-  let densityReport;
   if (density.asked) {
     let k = 0, scope, next;
     for (; k <= 10; k++) {
@@ -307,10 +345,6 @@ export async function computeLayout(raw, theme, opts = {}) {
   }
 
   /* ---- what the reader should know ---- */
-  const { d } = best;
-  for (const e of d.clipped) {
-    findings.push({ code: 'name-does-not-fit', severity: 'warn', subject: e.id, message: `The name of ${e.name.slice(0, 60)}${e.name.length > 60 ? '…' : ''} is too long for its box and has been cut short. Give it a short name.` });
-  }
   findings.push(...best.calloutFindings);
   for (const b of best.turned) findings.push({ code: 'bracket-side-overridden', severity: 'warn', subject: b.id, message: `There is no clear space on the ${b.side === 'left' ? 'right' : 'left'} for the bracket “${b.label}”, so it is on the ${b.side}.` });
   for (const id of best.chipsMoved) {
@@ -325,15 +359,34 @@ export async function computeLayout(raw, theme, opts = {}) {
       }
     }
   }
-  const fits = best.main >= legible.min - 0.05 && best.second >= legible.secondMin - 0.05;
-  if (!fits) {
-    findings.push({ code: 'page-split-proposal', severity: 'warn', subject: '(chart)',
-      message: `This chart is too full for one slide: names would print at about ${round(best.main, 1)}pt. Split it over several slides, or leave out companies that do not matter here.` });
+  return finish();
+
+  function legibleAt(b) { return b.main >= legible.min - 0.05 && b.second >= legible.secondMin - 0.05; }
+
+  /** Loans, security and guarantees, drawn round the finished chart. */
+  function addLinks(b) {
+    if (!b.c || !raw.links?.length) return { ...b, links: [] };
+    const cards = [...b.nodes.values()], lines = strokes(b.buses).map((s) => ({ x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }));
+    const ring = (ps, close = true) => ps.slice(close ? 0 : 1).map((p, i) => { const q = close ? ps[(i + 1) % ps.length] : ps[i]; return { x1: p.x, y1: p.y, x2: q.x, y2: q.y }; });
+    const edges = [...b.groups.flatMap((g) => ring([{ x: g.x, y: g.y }, { x: g.x + g.w, y: g.y }, { x: g.x + g.w, y: g.y + g.h }, { x: g.x, y: g.y + g.h }])), ...b.overlays.flatMap((o) => ring(o.points)), ...b.rules.map((l) => ({ x1: l.x0, x2: l.x1, y1: l.y, y2: l.y }))];
+    const solid = [...cards, ...b.labels, ...[...b.chips.values()].flat(), ...b.groups.map((g) => g.label_box), ...b.overlays.flatMap((o) => o.label_box ?? []), ...b.braces.flatMap((q) => [q.label_box, armOf(q)]), ...b.rules.map((q) => q.label_box),
+      ...b.callouts.flatMap((q) => [q.box, ...ring(q.leader, false).map((s) => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x1 - s.x2), h: Math.abs(s.y1 - s.y2) }))])];
+    const { links, missed } = routeLinks({ list: raw.links, nodes: b.nodes, kindOf: (id) => byId.get(id).kind, solid, lines: [...lines, ...edges], fontSize: b.d.label, bounds: b.bb });
+    for (const l of missed) findings.push({ code: 'link-not-drawn', severity: 'error', subject: l.from, message: `There is no clear way to draw the ${linkStyle(l.type).name.toLowerCase()} from ${name(l.from)} to ${name(l.to)}. Take out another line, or show it on a chart of its own.` });
+    for (const l of links) if (l.unlabelled) { delete l.unlabelled; findings.push({ code: 'link-label-left-out', severity: 'warn', subject: l.from, message: `There is no room on the line for the words on the ${linkStyle(l.type).name.toLowerCase()} from ${name(l.from)} to ${name(l.to)}. Shorten them.` }); }
+    const all = [b.bb, ...links.flatMap((l) => [...l.points.map((p) => ({ ...p, w: 0, h: 0 })), ...(l.label_box ? [l.label_box] : [])])];
+    const x = Math.min(...all.map((q) => q.x)), y = Math.min(...all.map((q) => q.y));
+    const bb = { x, y, w: Math.max(...all.map((q) => q.x + q.w)) - x, h: Math.max(...all.map((q) => q.y + q.h)) - y };
+    return { ...b, ...assess({ w: bb.w, h: bb.h, d: b.d, cfg: b.cfg }), links, bb };
   }
 
-  return assemble();
-
-  function assemble() {
+  function finish() {
+    best = addLinks(best);
+    const listed = !best.c, fits = legibleAt(best), { d } = best;
+    for (const e of d.clipped) {
+      findings.push({ code: 'name-does-not-fit', severity: 'warn', subject: e.id, message: `The name of ${e.name.slice(0, 60)}${e.name.length > 60 ? '…' : ''} is too long for its box and has been cut short. Give it a short name.` });
+    }
+    if (!fits) findings.push({ code: 'page-split-proposal', severity: 'warn', subject: '(chart)', message: `Names would print at about ${round(best.main, 1)}pt.` });
     const { bb, scale, cfg, nodes, arr } = best;
     const dx = region.x + (region.w - bb.w * scale) / 2 - bb.x * scale;
     // A chart that does not fill the height looks centred slightly above the middle.
@@ -345,7 +398,6 @@ export async function computeLayout(raw, theme, opts = {}) {
     const geometry = {
       manifest: {
         engine: `structchart@${opts.engineVersion || '1.0.0'}`,
-        geometry_version: '1.0',
         model_hash: opts.modelHash || `sha256:${'0'.repeat(64)}`,
         theme: theme.__pin || `${theme.id}@${theme.version}`,
         label_policy: raw.diagram?.label_policy || 'grey-100',
@@ -354,37 +406,36 @@ export async function computeLayout(raw, theme, opts = {}) {
       canvas: {
         w: theme.slide.width, h: theme.slide.height, grid: theme.grid.unit, region: { ...region },
         transform: { scale: round(scale, 6), dx: round(dx, 4), dy: round(dy, 4) },
-        fill_ratio: round(fill, 4), aspect: round(bb.w / bb.h, 4), region_aspect: round(region.w / region.h, 4),
+        fill_ratio: round(fill, 4),
       },
       ranks: best.tops.map((top, i) => ({ index: levelRank[i], level: i, top, height: best.heights[i], row: i - levelRank.indexOf(levelRank[i]) })),
       nodes: [...nodes.values()].sort((a, b) => a.level - b.level || a.x - b.x || byText(a.id, b.id)).map((n, i) => {
         const c = d.cards.get(n.id), e = c.entity, pin = pins.get(n.id);
         return {
-          id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, rank: n.rank, row: n.row, order: i, block: { x: n.x, w: n.w },
-          kind: e.kind || 'entity', external: !!e.external, side_anchored: n.side_anchored,
+          id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, rank: n.rank, row: n.row, order: i,
+          kind: e.kind || 'entity', ...(n.listed && { listed: true }), external: !!e.external,
           pinned: pin ? true : undefined,
-          pin_stale: pin ? !!(pin.model_hash && pin.model_hash !== opts.modelHash) : undefined,
           style: resolveNodeStyle(e, theme),
           text: {
             lines: c.lines, font_size: c.size, font: T.font, colour: theme.colour.ink, line_height: T.line_height,
             used_short: c.short, full_name: e.name, top: n.y + (n.h - c.textH) / 2,
-            jurisdiction: c.note ? { text: c.note, font_size: c.small, colour: theme.colour.ink_soft } : undefined,
+            small: c.notes.map((text) => ({ text, font_size: c.small, colour: theme.colour.ink_soft })),
             footnote_marker: (e.footnotes || []).length ? e.footnotes.join(',') : undefined,
           },
           badges: best.chips.get(n.id) || [], roles: c.badges,
         };
       }),
-      buses: best.buses.map(({ hint: h, ...b }) => ({ ...b, ...(h ? { route_stale: !!(h.model_hash && h.model_hash !== opts.modelHash) } : {}) })),
+      buses: best.buses,
       edges: best.edges, labels: best.labels, groups: best.groups, overlays: best.overlays.map(({ of, ...o }) => o), braces: best.braces, rules: best.rules,
-      callouts: best.callouts,
-      crossings: crossingsOf(best.buses),
-      furniture, appendix: [],
+      callouts: best.callouts, links: best.links,
+      crossings: listed ? [] : crossingsOf(best.buses),
+      furniture,
       diagnostics: {
-        candidates_evaluated: { cheap: enumerated, exact: drawn.length },
+        arrangement: listed ? 'columns' : 'tree',
         search: {
-          cheap_candidates: enumerated, cheap_legible: wide.filter((c) => c.est >= 200).length, shortlist: drawn.length,
+          tried: listed ? best.tried : enumerated,
           ...(asked.length ? { hint: { requested: Object.fromEntries(asked.map(([k]) => [k, hint[k]])), matched: xMatches.length, satisfied } } : {}),
-          top: distinct(drawn).map((t) => ({ cfg: t.cfg, legible: t.main >= legible.min - 0.05, fill: round((t.bb.w * t.bb.h * t.scale ** 2) / (region.w * region.h), 4), scale: round(t.scale, 4), aspect: round(t.bb.w / t.bb.h, 3), score: round(t.score, 2) })),
+          top: listed ? [] : distinct(drawn).map((t) => ({ cfg: t.cfg, legible: t.main >= legible.min - 0.05, fill: round((t.bb.w * t.bb.h * t.scale ** 2) / (region.w * region.h), 4), scale: round(t.scale, 4), aspect: round(t.bb.w / t.bb.h, 3), score: round(t.score, 2) })),
         },
         compaction: { chosen: cfg, fill_ratio: round(fill, 4), aspect: round(bb.w / bb.h, 4), scale: round(scale, 6), rendered_font_floor: round(best.main, 3), legible: fits, unresolved_labels: best.unresolved },
         ...(densityReport ? { density: densityReport } : {}),
@@ -392,7 +443,7 @@ export async function computeLayout(raw, theme, opts = {}) {
         bbox: { x: round(bb.x, 3), y: round(bb.y, 3), w: round(bb.w, 3), h: round(bb.h, 3) },
       },
     };
-    findings.push(...checkPins(raw, geometry, name), ...checkRoutes(raw, geometry, name));
+    if (!listed) findings.push(...checkPins(raw, geometry, name), ...checkRoutes(raw, geometry, name));
     return geometry;
   }
 

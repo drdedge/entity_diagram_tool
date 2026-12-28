@@ -16,7 +16,7 @@ const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const BASE_THEME = 'themes/house-default@1.0.yaml';
 const SLOTS = ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
-const META = new Set(['id', 'version', 'extracted_from', 'extracted_at', 'template_sha256', 'template_modified']);
+const META = new Set(['id', 'version', 'extracted_from', 'template_sha256', 'template_modified']);
 
 class ThemeError extends Error {
   constructor(code, message) {
@@ -205,13 +205,13 @@ function sections(text) {
   return out;
 }
 
-function writeTheme(baseText, { slide, colour, notes, allow, font, meta, base }) {
+function writeTheme(baseText, { slide, colour, notes, font, meta }) {
   const out = [
     '# structchart theme. Generated file: re-run the extraction instead of editing it.',
     `#   structchart theme extract --template ${meta.extracted_from} --id ${meta.id} --version ${meta.version}`,
     '#',
     '# Slide size, chart region, colours and font come from the template. Everything',
-    `# else is inherited, with its comments, from ${base}. The token names are`,
+    `# else is inherited, with its comments, from ${BASE_THEME}. The token names are`,
     '# fixed; only the values are brand.',
     '',
   ];
@@ -228,7 +228,6 @@ function writeTheme(baseText, { slide, colour, notes, allow, font, meta, base })
     }
     let body = lines;
     if (key === 'slide') body = dump('slide', slide);
-    else if (key === 'allow') body = dump('allow', allow);
     else if (key === 'type') body = lines.map((l) => l.replace(/^(\s*font:)\s*\S.*$/, (_, k) => `${k} ${scalar(font)}`));
     else if (key === 'colour') {
       // Say where each value came from, on the first line that carries it.
@@ -251,19 +250,17 @@ function writeTheme(baseText, { slide, colour, notes, allow, font, meta, base })
 /**
  * Extract a theme from template bytes.
  *
- * `base` is the text of the theme whose geometry is inherited (default: the house
- * theme that ships with the tool) and `source` the template's name, recorded in
- * the file. Returns the YAML text, the same parsed, and a report of what was
- * mapped, adjusted or missing.
+ * Geometry is inherited from the house theme. `source` is the template's name, recorded in
+ * the file. Returns the YAML text, the same parsed, and a report of what was mapped,
+ * adjusted or missing.
  */
-export function extractTheme(bytes, { id = 'house', version = '1.0', source = 'template.potx',
-  layout = 'Structure Chart', region = 'Chart Region', base, baseName = BASE_THEME } = {}) {
+export function extractTheme(bytes, { id = 'house', version = '1.0', source = 'template.potx' } = {}) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new ThemeError('bad-theme-id', `"${id}" cannot name a theme; use lower-case letters, digits and hyphens`);
   if (!/^[0-9]+\.[0-9]+$/.test(version)) throw new ThemeError('bad-theme-version', `"${version}" is not a version; use the form 1.0`);
-  const baseText = base ?? readFileSync(new URL(`../../${BASE_THEME}`, import.meta.url), 'utf8');
+  const baseText = readFileSync(new URL(`../../${BASE_THEME}`, import.meta.url), 'utf8');
   const from = YAML.parse(baseText);
   const warnings = [];
-  const pkg = readTemplate(bytes, layout, region, warnings);
+  const pkg = readTemplate(bytes, 'Structure Chart', 'Chart Region', warnings);
 
   const slide = { ...from.slide, ...pkg.slide };
   const sx = slide.width / from.slide.width;
@@ -275,15 +272,14 @@ export function extractTheme(bytes, { id = 'house', version = '1.0', source = 't
   }
   const { colour, notes, adjustments } = mapColours(pkg.colours, from, warnings);
   const font = pkg.fonts.minorFont || from.type.font;
-  const allow = { fonts: [...new Set([font, pkg.fonts.majorFont].filter(Boolean))], colours_extra: [...new Set([colour.canvas, colour.ink])].sort() };
   const meta = { id, version, extracted_from: source, template_sha256: pkg.digest, template_modified: pkg.modified };
-  const yaml = writeTheme(baseText, { slide, colour, notes, allow, font, meta, base: baseName });
+  const yaml = writeTheme(baseText, { slide, colour, notes, font, meta });
 
   // The file has to load, and must not have disturbed what it inherited.
   const theme = YAML.parse(yaml);
   for (const key of Object.keys(from)) {
     if (META.has(key)) continue;
-    const kept = !['slide', 'colour', 'allow', 'type'].includes(key);
+    const kept = !['slide', 'colour', 'type'].includes(key);
     if (!(key in theme) || (kept && JSON.stringify(theme[key]) !== JSON.stringify(from[key]))) {
       throw new ThemeError('extract-failed', `the generated theme lost or changed its "${key}" section`);
     }

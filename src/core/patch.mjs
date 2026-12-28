@@ -1,13 +1,16 @@
 // A deterministic structural patch over a model: rename, upsert by identity, move, remove
 // by identity, then tidy up whatever referred to something removed. Order is otherwise
-// preserved, and the same model with the same patch gives the same bytes.
-import { routeKey } from './model.mjs';
+// preserved, and the same model with the same patch gives the same bytes. The page runs this
+// file too, so that the screen can change before the server answers.
+
+/** Identity of a route hint: one per parent and wrapped row. */
+const routeKey = (r) => `${r.parent}:${r.row ?? 0}`;
 
 const holdingKey = (h) => `${h.parent}->${h.child}`;
 const byId = (x) => x.id;
 const IDENTITY = {
   entities: byId, holdings: holdingKey, groups: byId, overlays: byId, footnotes: byId,
-  callouts: (c) => c.target, collapse: (c) => c.id ?? c.label, pins: byId, routes: routeKey,
+  callouts: (c) => c.target, collapse: (c) => (c.below ? `below:${c.below}` : `box:${c.members?.[0]}`), links: (l) => `${l.from}->${l.to}:${l.type}`, pins: byId, routes: routeKey,
   annotations: (a) => `${a.target}\n${a.text}`,
 };
 const LISTS = Object.keys(IDENTITY);
@@ -23,6 +26,12 @@ function merge(base, patch) {
   const out = { ...base, ...patch };
   for (const [k, v] of Object.entries(patch)) if (v === null) delete out[k];
   return out;
+}
+
+/** The change that makes `collapse` be `next` and nothing else. */
+export function groupingPatch(model, next) {
+  const kept = new Set(next.map(IDENTITY.collapse)), gone = (model.collapse ?? []).map(IDENTITY.collapse).filter((k) => !kept.has(k));
+  return { ...(next.length && { collapse: next }), ...(gone.length && { remove_collapse: gone }) };
 }
 
 /** In a remove list an item may be the object or its key; a bare route parent means row 0. */
@@ -60,7 +69,9 @@ function rename(model, renames) {
   const each = (key, fn) => { if (model[key]) model[key] = model[key].map(fn); };
   each('entities', (e) => ({ ...e, id: id(e.id) }));
   each('holdings', (h) => ({ ...h, parent: id(h.parent), child: id(h.child) }));
-  for (const key of ['groups', 'overlays', 'collapse']) each(key, (x) => ({ ...x, members: (x.members || []).map(id) }));
+  for (const key of ['groups', 'overlays', 'collapse']) each(key, (x) => ({ ...x, ...(x.below ? { below: id(x.below) } : { members: (x.members || []).map(id) }) }));
+  each('links', (l) => ({ ...l, from: id(l.from), to: id(l.to) }));
+  if (to.has(model.diagram?.effective)) model.diagram.effective = id(model.diagram.effective);
   each('pins', (p) => ({ ...p, id: id(p.id) }));
   each('routes', (r) => ({ ...r, parent: id(r.parent) }));
   for (const key of ['callouts', 'annotations']) each(key, (c) => ({ ...c, target: id(c.target) }));
@@ -96,17 +107,22 @@ function prune(model, gone, notes) {
   keep('pins', (p) => !gone.has(p.id));
   keep('routes', (r) => !gone.has(r.parent) && model.holdings.some((h) => h.parent === r.parent));
   keep('callouts', (c) => !gone.has(c.target));
+  keep('links', (l) => !gone.has(l.from) && !gone.has(l.to));
+  keep('collapse', (c) => !gone.has(c.below));
+  if (gone.has(model.diagram?.effective)) { delete model.diagram.effective; notes.push('diagram: effective ownership turned off, because the company it was measured from is gone'); }
   keep('annotations', (a) => !gone.has(a.target));
   for (const [key, least] of [['groups', 1], ['overlays', 1], ['collapse', 2]]) {
     if (!model[key]) continue;
     const touched = new Set();
     model[key] = model[key].map((x) => {
+      if (x.below) return x;
       const members = (x.members || []).filter((m) => !gone.has(m));
       if (members.length === (x.members || []).length) return x;
-      touched.add(x.id ?? x.label);
-      return { ...x, members };
+      const cut = { ...x, members };
+      touched.add(cut);
+      return cut;
     });
-    keep(key, (x) => !touched.has(x.id ?? x.label) || x.members.length >= least);
+    keep(key, (x) => !touched.has(x) || x.members.length >= least);
   }
 }
 
@@ -192,4 +208,10 @@ export function applyPatch(model, patch = {}) {
 
   for (const key of LISTS) if (!REQUIRED.includes(key) && next[key]?.length === 0) delete next[key];
   return { model: next, notes };
+}
+
+/** Do two patches only set values on the same things, like one % typed twice? */
+export function sameThings(a, b) {
+  const about = (p) => Object.entries(p).map(([k, v]) => `${k}:${IDENTITY[k] ? v.map(IDENTITY[k]).sort() : k === 'diagram' ? Object.keys(v).sort() : JSON.stringify(v)}`).sort().join('|');
+  return about(a) === about(b);
 }

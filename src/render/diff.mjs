@@ -280,7 +280,7 @@ export async function diffGeometry(a, b, theme, opts = {}) {
     nd.style.dash = st === 'removed' ? '2 2' : 'none';
     if (st === 'removed') {
       const colour = pickReadable(C.ink_soft, ghost, C.ink);
-      nd.text = { ...nd.text, colour, ...(nd.text.jurisdiction ? { jurisdiction: { ...nd.text.jurisdiction, colour } } : {}) };
+      nd.text = { ...nd.text, colour, small: nd.text.small.map((s) => ({ ...s, colour })) };
     } else nd.style.stroke_width = round(theme.box.stroke_width * 2, 3);
     const text = STATUS[st].chip;
     nd.roles = [text];
@@ -312,16 +312,5 @@ export async function diffGeometry(a, b, theme, opts = {}) {
     if (accent) l.colour = l.muted && !pctChanged.has(l.edge) ? C.ink_soft : pickReadable(accent, C.canvas, C.ink);
   }
 
-  geo.diagnostics.diff = {
-    from_hash: modelHash(a), to_hash: modelHash(b), union_hash: hash, summary: d.summary,
-    counts: {
-      entities_added: d.entities.added.length, entities_removed: d.entities.removed.length,
-      entities_renamed: d.entities.renamed.length, holdings_added: d.holdings.added.length,
-      holdings_removed: d.holdings.removed.length, pct_changed: d.holdings.changed.length,
-      attributes_changed: d.attributes.length, containers_changed: d.containers.length,
-    },
-    status: [...status].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([id, s]) => ({ id, status: s })),
-    changes: d.changes, table: d.table,
-  };
   return { geometry: geo, diff: d, model, findings, status, hash };
 }

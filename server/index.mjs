@@ -240,8 +240,7 @@ const POST = {
 
 /* ---------------------------------------------------------------- static -- */
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 /**
  * The page's files, read once. Every address in them is written with a version that changes
@@ -259,7 +258,7 @@ function loadStatic() {
   walk(join(ROOT, 'web'));
   // The browser draws with the engine's own renderer, so the canvas and the exported
   // SVG cannot differ.
-  for (const f of ['render/svg.mjs', 'core/metrics.mjs']) raw.set(`/engine/${f}`, readFileSync(join(ROOT, 'src', f)));
+  for (const f of ['render/svg.mjs', 'core/metrics.mjs', 'core/shapes.mjs', 'core/patch.mjs']) raw.set(`/engine/${f}`, readFileSync(join(ROOT, 'src', f)));
 
   const all = createHash('sha256');
   for (const [url, body] of raw) all.update(url).update(body);

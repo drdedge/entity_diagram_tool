@@ -3,6 +3,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
+import { SHAPE_NAME } from './shapes.mjs';
 
 export const THEME_DIR = fileURLToPath(new URL('../../themes/', import.meta.url));
 
@@ -57,6 +58,10 @@ const ROLE_KEY = {
  * role also carries a badge, and a third party also has a dotted outline.
  */
 export function resolveNodeStyle(entity, theme) {
+  const look = roleStyle(entity, theme);
+  return SHAPE_NAME[entity.kind] ? { ...look, shape: entity.kind } : look;
+}
+function roleStyle(entity, theme) {
   const c = theme.colour;
   if (entity.external) {
     return {

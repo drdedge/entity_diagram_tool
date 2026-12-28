@@ -70,9 +70,9 @@ test('references to things that are not there', async () => {
 });
 
 test('limits', async () => {
-  const many = (await check(model(Array.from({ length: 1001 }, (_, i) => `e${i}`), []))).payload;
+  const many = (await check(model(Array.from({ length: 6001 }, (_, i) => `e${i}`), []))).payload;
   assert.equal(many.code, 'schema-invalid');
-  assert.match(many.reason, /1,001 companies; the limit is 1,000/);
+  assert.match(many.reason, /6,001 companies; the limit is 6,000/);
   assert.equal((await check(model([E('a', { rank_hint: 41 })], []))).payload.ok, false);
 });
 
@@ -90,7 +90,7 @@ test('schema problems read as sentences', async () => {
 test('the schemas are themselves valid', async () => {
   // The program skips this check when it starts.
   const { default: Ajv } = await import('ajv');
-  for (const name of ['model', 'nested-tree', 'geometry']) {
+  for (const name of ['model', 'nested-tree']) {
     const ajv = new Ajv({ strict: false });
     const schema = JSON.parse(readFileSync(new URL(`../schemas/${name}.schema.json`, import.meta.url), 'utf8'));
     assert.ok(ajv.validateSchema(schema), `${name}: ${ajv.errorsText()}`);

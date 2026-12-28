@@ -8,8 +8,10 @@
 // `findings`. Refusals are results, never exceptions.
 import { loadTheme } from './core/theme.mjs';
 import { parseModel, schemaErrors, buildGraph, lintModel, modelHash, severityOf, drawable } from './core/model.mjs';
+import { SHEETS, onSheet, sheetName } from './core/sheets.mjs';
+import { fold, suggestFolds } from './core/fold.mjs';
 import { computeLayout } from './core/layout.mjs';
-import { applyPatch, PatchError } from './core/patch.mjs';
+import { applyPatch, groupingPatch, PatchError } from './core/patch.mjs';
 import { paginate } from './core/paginate.mjs';
 import { runAssertions } from './core/assertions.mjs';
 import { renderSVG } from './render/svg.mjs';
@@ -18,7 +20,6 @@ import { detectFormat, importNestedTree } from './import/json.mjs';
 import { decodeText, importRegister, importRows, toYAML } from './import/register.mjs';
 
 export const VERSION = '2.0.0';
-export { applyPatch, decodeText, toYAML, renderSVG };
 
 const SPREADSHEET = /\.(xlsx|xlsm)$/i;
 const DELIMITED = /\.(csv|tsv)$/i;
@@ -128,9 +129,13 @@ async function load(stage, src, opts = {}) {
   }
   const theme = themeFor(stage, raw.diagram?.theme, opts);
   const hash = modelHash(raw);
-  const findings = [...importFindings, ...lintModel(raw, buildGraph(raw), { hash })];
-  return { raw, format, theme, hash, findings };
+  return { raw, format, theme, hash, findings: [...importFindings, ...problemsIn(raw, hash)] };
 }
+
+/** Everything wrong with a model that can be said without drawing it. */
+const problemsIn = (raw, hash) => [...lintModel(raw, buildGraph(raw), { hash }), ...fold(drawable(raw)).findings];
+/** What is drawn for a model: groups that stand for several companies as one box each. */
+const asDrawn = (raw) => fold(drawable(raw)).model;
 
 function checkHint(hint) {
   if (hint === undefined || hint === null) return undefined;
@@ -154,16 +159,16 @@ const TOO_SMALL = /^(R5\.1|page-split-proposal)/;
  * its `details`.
  */
 async function draw(raw, theme, hash, opts = {}) {
-  const model = drawable(raw);
-  const geometry = await computeLayout(model, theme, { modelHash: hash, engineVersion: VERSION, layoutHint: opts.layoutHint });
+  const model = asDrawn(raw), sheet = opts.sheet ?? raw.diagram?.page ?? 'slide';
+  const geometry = await computeLayout(model, onSheet(theme, sheet), { modelHash: hash, engineVersion: VERSION, layoutHint: opts.layoutHint });
   let findings = geometry.diagnostics.findings || [];
   let assertions = runAssertions(geometry, theme, model);
   const details = [...findings, ...assertions].filter((f) => TOO_SMALL.test(f.code));
   if (errorsOf(details).length) {
     const n = raw.entities.length, size = geometry.diagnostics.compaction?.rendered_font_floor;
     findings = [...findings.filter((f) => !TOO_SMALL.test(f.code)), { code: 'too-dense', severity: 'error', subject: '(chart)', details,
-      message: `${n >= SPLIT_FROM ? `With ${n} companies this chart is` : 'This chart is'} too full for one slide: names would print ${size ? `at about ${Math.max(1, Math.round(size))}pt, ` : ''}too small to read. `
-        + (n >= SPLIT_FROM ? 'Split it over several slides, or remove companies that do not need to be shown.' : 'Shorten long names, or remove companies that do not need to be shown.') }];
+      message: `${n >= SPLIT_FROM ? `With ${n} companies this chart is` : 'This chart is'} too full for ${sheetName(sheet)}: names would print ${size ? `at about ${Math.max(1, Math.round(size))}pt, ` : ''}too small to read. `
+        + (n >= SPLIT_FROM ? 'Choose a larger page, group some companies, or split it.' : 'Shorten long names, or remove companies that do not need to be shown.') }];
     assertions = assertions.filter((f) => !TOO_SMALL.test(f.code));
   }
   return { geometry, findings, assertions };
@@ -181,7 +186,7 @@ async function layOut(stage, src, opts = {}) {
   const layoutHint = checkHint(opts.layoutHint);
   let drawn;
   try {
-    drawn = await draw(loaded.raw, loaded.theme, loaded.hash, { layoutHint });
+    drawn = await draw(loaded.raw, loaded.theme, loaded.hash, { layoutHint, sheet: opts.sheet });
   } catch (e) {
     refuse({ stage, code: 'layout-failed', reason: `"${src.name}" could not be laid out: ${e.message}`,
       detail: String(e.stack || '').split('\n').slice(0, 3) });
@@ -195,7 +200,7 @@ async function layOut(stage, src, opts = {}) {
 async function layOutPages(stage, src, opts = {}) {
   const loaded = await load(stage, src, opts);
   const page = async (p, i) => {
-    const drawn = await draw(p.model, loaded.theme, modelHash(p.model));
+    const drawn = await draw(p.model, loaded.theme, modelHash(p.model), { sheet: opts.sheet });
     const findings = [...p.notes, ...drawn.findings, ...drawn.assertions].map((f) => ({ ...f, page: i + 1 }));
     return { ...p, geometry: drawn.geometry, findings, draft: errorsOf(findings).length > 0 };
   };
@@ -205,12 +210,12 @@ async function layOutPages(stage, src, opts = {}) {
     // on a single slide does not pass here. A page of a few boxes with some other problem
     // would only have it on two pages.
     const fits = async (model) => {
-      const d = await draw(model, loaded.theme);
+      const d = await draw(model, loaded.theme, undefined, { sheet: opts.sheet });
       const all = [...d.findings, ...d.assertions];
       if (all.some((f) => f.code === 'too-dense' || TOO_SMALL.test(f.code))) return false;
       return !errorsOf(all).length || model.entities.length <= SPLIT_FROM;
     };
-    for (const p of await paginate(drawable(loaded.raw), fits)) pages.push(await page(p, pages.length));
+    for (const p of await paginate(asDrawn(loaded.raw), fits)) pages.push(await page(p, pages.length));
   } catch (e) {
     refuse({ stage, code: 'layout-failed', reason: `"${src.name}" could not be split into pages: ${e.message}`,
       detail: String(e.stack || '').split('\n').slice(0, 3) });
@@ -265,7 +270,7 @@ export const update = (src, patch, opts) => guard('update', async () => {
       reason: headline(invalid) });
   }
   const hash = modelHash(model);
-  const findings = lintModel(model, buildGraph(model), { hash });
+  const findings = problemsIn(model, hash);
   const bad = errorsOf(findings);
   return { model, yaml: toYAML(model), payload: { ok: !bad.length, stage: 'update', code: bad.length ? 'lint-errors' : undefined,
     reason: bad.length ? headline(bad) : undefined,
@@ -315,12 +320,78 @@ export const split = (src, opts = {}) => guard('split', async () => {
 });
 
 /**
+ * A PDF at the size of the chart's sheet, or of `opts.sheet`: one page, or with `opts.split`
+ * one page per page of split(). `undrawable` lists names the bundled font has no letters for.
+ */
+export const exportPdf = (src, opts = {}) => guard('pdf', async () => {
+  const r = await (opts.split ? layOutPages : layOut)('pdf', src, opts);
+  const draft = gate('pdf', r, opts.draft);
+  const { toPDF } = await import('./export/pdf.mjs');
+  const { undrawable } = await import('./render/png.mjs');
+  const svgs = (r.pages ?? [r]).map((p) => renderSVG(p.geometry, { draft: r.pages ? p.draft : draft }));
+  const blank = [...new Set(svgs.flatMap(undrawable))];
+  return { model: r.raw, bytes: toPDF(svgs, { title: r.raw.diagram.title }), payload: { ok: true, stage: 'pdf', draft, pages: r.pages && pageList(r.pages), sheet: opts.sheet ?? r.raw.diagram.page ?? 'slide',
+    format: r.format, model_hash: r.hash, findings: [...r.findings, ...(blank.length ? [{ code: 'letters-missing', severity: 'warn', subject: '(chart)', message: `The PDF cannot show some letters in ${blank.slice(0, 3).join('; ')}. PowerPoint can.` }] : [])], assertions: r.assertions } };
+});
+
+// The most companies worth trying on each sheet. test/scale.mjs measures the real figures.
+const ROOM = { slide: 80, a4: 90, a3: 170, a2: 340, a1: 640, a0: 1200 };
+
+/**
+ * How best to show a chart that is too full: which sheet it fits, what grouping would make it
+ * fit a slide or A3, and how many slides it splits into. Every option has been laid out, not
+ * guessed, and carries the `patch` that applies it. `recommend` is the id of the best.
+ */
+export const advise = (src, opts = {}) => guard('advise', async () => {
+  const { raw, theme, hash, format } = await load('advise', src, opts);
+  const { collapse, ...open } = raw, options = [], companies = raw.entities.length;
+  const names = async (model, sheet) => {
+    if (asDrawn(model).entities.length > ROOM[sheet]) return null;
+    const { geometry, findings } = await draw(model, theme, hash, { sheet });
+    return findings.some((f) => f.code === 'too-dense') ? null : geometry.diagnostics.compaction.rendered_font_floor;
+  };
+  const pt = (v) => `${Math.round(v * 2) / 2}pt`;
+  const sheet = raw.diagram.page ?? 'slide', now = await names(raw, sheet);
+  if (now !== null) return { payload: { ok: true, stage: 'advise', format, model_hash: hash, companies, sheet, fits: true, names_pt: now, options, text: `It fits ${sheetName(sheet)}, with names at ${pt(now)}.` } };
+  let fitting = null;
+  for (const s of Object.keys(SHEETS)) {
+    if (s === sheet) continue;
+    const size = await names(raw, s);
+    if (size === null) continue;
+    fitting = s;
+    options.push({ id: `page-${s}`, sheet: s, names_pt: size, text: `Draw it on ${sheetName(s)}, as one page with names at ${pt(size)}`, patch: { diagram: { page: s } } });
+    break;
+  }
+  for (const s of ['slide', 'a3']) {
+    let last = Infinity;
+    for (const most of [0, 3, 6, 12, 25, 50, 100, 200, 400, 800]) {
+      const made = suggestFolds(open, most);
+      if (made.boxes === last || made.boxes > ROOM[s]) { last = made.boxes; continue; }
+      last = made.boxes;
+      const size = made.collapse.length ? await names({ ...open, collapse: made.collapse }, s) : null;
+      if (size === null) continue;
+      if (!options.some((o) => o.boxes === made.boxes)) {
+        options.push({ id: `group-${s}`, sheet: s, names_pt: size, boxes: made.boxes, text: `Group smaller branches so that ${companies} companies become ${made.boxes} boxes on ${s === 'slide' ? 'one slide' : sheetName(s)}`,
+          patch: { diagram: { page: s === 'slide' ? null : s }, ...groupingPatch(raw, made.collapse) } });
+      }
+      break;
+    }
+  }
+  const pages = companies >= SPLIT_FROM ? (await paginate(asDrawn(raw), async (m) => m.entities.length <= 30)).length : 1;
+  if (pages > 1) options.push({ id: 'split', pages, text: `Split it over about ${pages} slides: an overview and a slide for each part` });
+  // A3 is the largest sheet most offices can print, and a deck of more than twenty is not read.
+  const recommend = ['page-slide', 'page-a4', 'page-a3', ...(pages <= 20 ? ['split'] : []), 'group-a3', 'group-slide', 'split'].find((id) => options.some((o) => o.id === id));
+  return { payload: { ok: true, stage: 'advise', format, model_hash: hash, companies, sheet, fits: false, largest_sheet_needed: fitting, options, recommend } };
+});
+
+/**
  * Native PowerPoint. With `opts.split`, one slide per page of split(). `opts.template(name)` returns template bytes for the model's
  * target.template (or undefined for the default); `opts.into` is an existing deck to
  * refresh in place.
  */
 export const exportDeck = (src, opts = {}) => guard('export', async () => {
-  const r = await (opts.split ? layOutPages : layOut)('export', src, opts);
+  // A deck is made of slides, whatever sheet the chart is set to.
+  const r = await (opts.split ? layOutPages : layOut)('export', src, { ...opts, sheet: 'slide' });
   const draft = gate('export', r, opts.draft);
   const target = r.raw.diagram?.target || {};
   let deck;
@@ -361,7 +432,7 @@ export const diff = (from, to, opts = {}) => guard('diff', async () => {
   }
   const draft = bad.length > 0;
   return { geometry: dg.geometry, svg: renderSVG(dg.geometry, { draft }), payload: { ...base, stage: 'diff-render', draft,
-    union_hash: dg.hash, theme: dg.geometry.manifest.theme, status: dg.geometry.diagnostics.diff.status,
+    theme: dg.geometry.manifest.theme, status: [...dg.status].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([id, status]) => ({ id, status })),
     compaction: dg.geometry.diagnostics.compaction,
     counts: { nodes: dg.geometry.nodes.length, labels: dg.geometry.labels.length },
     severity: severityOf(findings), findings, assertions } };

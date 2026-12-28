@@ -2,7 +2,7 @@
 // field saves when it is left or Enter is pressed; there is no Apply.
 import { S, on, emit, select, onlySelected, selectedCompanies, company, companies, nameOf, ownersOf, ownedBy, holding, groups, perimeters, edgeId } from './state.mjs';
 import { $, h, render, icon, iconButton, toast, plural } from './dom.mjs';
-import { commit, undo } from './edits.mjs';
+import { commit } from './edits.mjs';
 import * as act from './actions.mjs';
 import { reveal } from './canvas.mjs';
 import { finder } from './finder.mjs';
