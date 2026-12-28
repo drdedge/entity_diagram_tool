@@ -8,12 +8,12 @@
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { MODEL_SCHEMA, canonical, explainSchemaErrors, schemaErrors } from '../core/model.mjs';
+import { AJV_OPTIONS, MODEL_SCHEMA, canonical, explainSchemaErrors, schemaErrors } from '../core/model.mjs';
 
 let compiled;
 function nestedValidator() {
   if (!compiled) {
-    const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
+    const ajv = new Ajv(AJV_OPTIONS);
     addFormats(ajv);
     ajv.addSchema(MODEL_SCHEMA);
     compiled = ajv.compile(JSON.parse(readFileSync(new URL('../../schemas/nested-tree.schema.json', import.meta.url), 'utf8')));

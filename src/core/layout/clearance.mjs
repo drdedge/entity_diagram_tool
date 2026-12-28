@@ -11,7 +11,7 @@ const flat = (b) => b.w >= b.h;
 /** Shortest distance between two boxes; negative when they overlap, by how deeply. */
 export function distance(a, b) {
   const dx = Math.max(a.x - b.x - b.w, b.x - a.x - a.w), dy = Math.max(a.y - b.y - b.h, b.y - a.y - a.h);
-  if (dx > 0 && dy > 0) return Math.hypot(dx, dy);
+  if (dx > 0 && dy > 0) return Math.sqrt(dx * dx + dy * dy);
   return Math.max(dx, dy);
 }
 
@@ -176,11 +176,11 @@ export function clashes(geo, items = inventory(geo)) {
   const out = [];
   for (const [ka, kb, r] of RULES) {
     const A = by.get(ka) ?? [], B = by.get(kb) ?? [];
+    const [touch, near] = r.along ?? [r.touch, r.near];
     A.forEach((a, i) => {
       for (let j = ka === kb ? i + 1 : 0; j < B.length; j++) {
         const b = B[j];
         const gap = r.along ? alongside(a.box, b.box) : distance(a.box, b.box);
-        const [touch, near] = r.along ?? [r.touch, r.near];
         if (gap >= near - EPS || r.except?.(a, b)) continue;
         out.push({ rule: `${ka}/${kb}`, code: r.code, along: !!r.along, level: gap < touch - EPS ? 'touch' : 'near', a, b, gap });
       }

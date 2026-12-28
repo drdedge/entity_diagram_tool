@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lint, geometry } from '../src/engine.mjs';
 import { buildGraph } from '../src/core/model.mjs';
+import { readFileSync } from 'node:fs';
 
 const E = (id, x) => ({ id, name: `${id.toUpperCase()} Limited`, ...x });
 const model = (ids, holdings, x) => ({ diagram: { title: 'T' }, entities: ids.map((i) => (typeof i === 'string' ? E(i) : i)),
@@ -84,4 +85,14 @@ test('schema problems read as sentences', async () => {
   assert.match(all, /field called "extra"/);
   assert.match(all, /comfortable, compact, dense, or a number from 0 to 1/);
   assert.equal(payload.findings.length, 3);
+});
+
+test('the schemas are themselves valid', async () => {
+  // The program skips this check when it starts.
+  const { default: Ajv } = await import('ajv');
+  for (const name of ['model', 'nested-tree', 'geometry']) {
+    const ajv = new Ajv({ strict: false });
+    const schema = JSON.parse(readFileSync(new URL(`../schemas/${name}.schema.json`, import.meta.url), 'utf8'));
+    assert.ok(ajv.validateSchema(schema), `${name}: ${ajv.errorsText()}`);
+  }
 });

@@ -11,26 +11,36 @@ import { promisify } from 'node:util';
 import { config, ROOT } from './config.mjs';
 import { createPool } from './pool.mjs';
 import { createStore, StoreError, revOf } from './store.mjs';
-import { createAssets } from './assets.mjs';
+import { createFolders } from './folders.mjs';
 import { assist } from './assist.mjs';
-import { countryCode } from '../web/js/rows.mjs';
-import { alignIds, fillIn, describe } from './compare.mjs';
 
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const gz = promisify(gzip);
 
 const shared = { root: ROOT, dataDir: config.dataDir };
 const store = await createStore(config);
-const assets = createAssets(shared);
+const folders = createFolders(shared);
 const pool = createPool({ size: config.workers, timeoutMs: config.jobTimeoutMs, workerData: shared });
 
+/** What the engine needs to know of a stored chart or an uploaded file. */
+const sourceOf = ({ name, text, bytes }) => ({ name, text, bytes });
 const REGISTER = /\.(csv|tsv|xlsx)$/i;
 const deny = (status, code, reason) => { throw new StoreError(status, code, reason); };
 
 /* ---------------------------------------------------------------- charts -- */
 
-// Laying out the same text twice gives the same drawing, so the last few are kept.
+// Laying out the same text twice gives the same drawing, so the last few are kept: 60 at
+// most, and no more than about 1,000 companies between them, which is some 4 MB.
 const cache = new Map();
+const sizeOf = (laid) => laid.model?.entities.length ?? 0;
+function keep(key, laid) {
+  cache.set(key, laid);
+  let held = [...cache.values()].reduce((n, x) => n + sizeOf(x), 0);
+  for (const [old, x] of cache) {
+    if (cache.size === 1 || (cache.size <= 60 && held <= 1000)) break;
+    cache.delete(old); held -= sizeOf(x);
+  }
+}
 async function layOut(name, input, text, layoutHint) {
   const key = `${name}|${revOf(input ?? text)}|${JSON.stringify(layoutHint ?? null)}`;
   if (cache.has(key)) {
@@ -39,8 +49,7 @@ async function layOut(name, input, text, layoutHint) {
     return hit;
   }
   const r = await pool.run('open', { name, text, bytes: input }, { layoutHint });
-  cache.set(key, r);
-  if (cache.size > 60) cache.delete(cache.keys().next().value);
+  keep(key, r);
   return r;
 }
 
@@ -65,10 +74,10 @@ async function edit({ path, rev, patch }) {
   const doc = await store.read(path);
   if (doc.readOnly) deny(403, 'read-only', 'samples cannot be changed; make a copy first');
   if (doc.rev !== rev) deny(409, 'conflict', 'this chart was changed somewhere else since you opened it');
-  const { patched, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
-  if (!laid) return { ...patched.payload, ok: false };
-  const saved = await store.save(path, rev, patched.yaml);
-  return { ...view({ ...saved, text: patched.yaml }, laid), applied: patched.payload.applied, change: patched.payload.change };
+  const { yaml, payload, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
+  if (!laid) return { ...payload, ok: false };
+  const saved = await store.save(path, rev, yaml);
+  return { ...view({ ...saved, text: yaml }, laid), applied: payload.applied, change: payload.change };
 }
 
 /** Replace the whole text: undo, redo and the source view. */
@@ -86,8 +95,8 @@ async function save({ path, rev, text }) {
 async function preview({ path, layout_hint: hint, patch }) {
   const doc = await store.read(path);
   if (patch) {
-    const { patched, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
-    return laid ? { ok: true, geometry: laid.geometry, payload: laid.payload } : { ...patched.payload, ok: false };
+    const { payload, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
+    return laid ? { ok: true, geometry: laid.geometry, payload: laid.payload } : { ...payload, ok: false };
   }
   const register = REGISTER.test(doc.file);
   const laid = await layOut(doc.file, register ? doc.bytes : undefined, doc.text, hint);
@@ -104,12 +113,15 @@ async function adopt(source, title) {
   const tidy = {};
   if (name !== made.model.diagram?.title) tidy.diagram = { title: name };
   // Spreadsheets spell countries out, some rows one way and some another; cards show codes.
-  const countries = REGISTER.test(source.name) ? made.model.entities.map((e) => ({ id: e.id, jurisdiction: e.jurisdiction && countryCode(e.jurisdiction) }))
-    .filter((e, i) => e.jurisdiction && e.jurisdiction !== made.model.entities[i].jurisdiction) : [];
-  if (countries.length) tidy.entities = countries;
+  if (REGISTER.test(source.name)) {
+    const { countryCode } = await import('../web/js/rows.mjs');
+    const countries = made.model.entities.map((e) => ({ id: e.id, jurisdiction: e.jurisdiction && countryCode(e.jurisdiction) }))
+      .filter((e, i) => e.jurisdiction && e.jurisdiction !== made.model.entities[i].jurisdiction);
+    if (countries.length) tidy.entities = countries;
+  }
   if (Object.keys(tidy).length) {
     const r = await pool.run('edit', { name: 'new.yaml', text }, tidy);
-    if (r.patched.yaml) text = r.patched.yaml;
+    if (r.yaml) text = r.yaml;
   }
   const { path } = await store.create(name, text);
   return { ...await open({ path }), imported: { format: made.payload.format, counts: made.payload.counts, findings: made.payload.findings } };
@@ -138,37 +150,14 @@ async function duplicate({ path, title }) {
 async function remove({ path }) { await store.remove(path); return { ok: true }; }
 
 /** One side of a comparison: a chart kept here, or a file sent with the request. */
-async function version(given, side) {
-  const src = given && typeof given === 'object' ? uploaded(given) : await store.read(given);
-  const made = await pool.run('create', { name: src.file ?? src.name, text: src.text, bytes: src.bytes });
-  if (!made.yaml) return { refused: { ...made.payload, ok: false, side } };
-  return { model: made.model, sheet: REGISTER.test(src.file ?? src.name) };
-}
-async function versions({ from, to }) {
-  const [a, b] = await Promise.all([version(from, 'from'), version(to, 'to')]);
-  if (a.refused || b.refused) return a.refused ?? b.refused;
-  let before = a.model, after = alignIds(a.model, b.model);
-  if (a.sheet && !b.sheet) before = fillIn(before, after); else if (b.sheet && !a.sheet) after = fillIn(after, before);
-  return { ok: true, before, after, outlines: !a.sheet === !b.sheet, src: [before, after].map((m) => ({ name: 'version.json', text: JSON.stringify(m) })) };
-}
+const version = (given) => (given && typeof given === 'object' ? uploaded(given) : store.read(given));
+const versions = ({ from, to }) => Promise.all([from, to].map(async (side) => sourceOf(await version(side))));
 
-/** What changed between two versions, in words and drawn as one chart. */
-async function compare(body) {
-  const v = await versions(body);
-  if (!v.ok) return v;
-  const changes = describe(v.before, v.after, v);
-  const r = await pool.run('diff', ...v.src, { render: true, draft: true });
-  const about = (m) => ({ title: m.diagram?.title, as_at: m.diagram?.as_at });
-  return { ok: true, from: about(v.before), to: about(v.after), changes, geometry: r.geometry ?? null, draft: !!r.payload.draft,
-    reason: r.geometry ? undefined : r.payload.reason };
-}
+const compare = async (body) => pool.run('compare', ...await versions(body));
 async function compareDeck(body) {
-  const v = await versions(body);
-  if (!v.ok) return v;
-  const [a, b] = v.src;
-  const r = await pool.run('diffDeck', a, { ...b, model: v.after }, {});
+  const r = await pool.run('compareDeck', ...await versions(body));
   if (!r.bytes) return { ...r.payload, ok: false };
-  return { file: Buffer.from(r.bytes), type: PPTX, name: fileName(`${v.after.diagram?.title || 'chart'} - what changed`, 'pptx') };
+  return { file: r.bytes, type: PPTX, name: fileName(`${r.title || 'chart'} - what changed`, 'pptx') };
 }
 
 /* ---------------------------------------------------------------- export -- */
@@ -179,7 +168,7 @@ const fileName = (title, ext) => `${String(title || 'chart').normalize('NFC').re
 /** A file to download, or a JSON refusal. */
 async function exportFile({ path, format = 'pptx', draft = false, split = false, into, slide }) {
   const doc = await store.read(path);
-  const src = { name: doc.file, text: doc.text, bytes: doc.bytes };
+  const src = sourceOf(doc);
   if (format === 'yaml') {
     const r = await pool.run('create', src);
     if (!r.yaml) return { ...r.payload, ok: false };
@@ -188,13 +177,13 @@ async function exportFile({ path, format = 'pptx', draft = false, split = false,
   if (format === 'svg') {
     const r = await pool.run('render', src, { draft: !!draft });
     if (!r.svg) return r.payload;
-    return { file: Buffer.from(r.svg), type: 'image/svg+xml', name: fileName(r.model.diagram?.title, 'svg') };
+    return { file: Buffer.from(r.svg), type: 'image/svg+xml', name: fileName(r.title, 'svg') };
   }
   if (format !== 'pptx') deny(400, 'bad-format', 'format must be pptx, svg or yaml');
   const r = await pool.run('export', src, { draft: !!draft, split: !!split, slide: Number.isInteger(slide) ? slide : undefined,
     into: typeof into === 'string' ? Buffer.from(into, 'base64') : undefined });
   if (!r.bytes) return r.payload;
-  return { file: Buffer.from(r.bytes), type: PPTX, name: fileName(r.model.diagram?.title, 'pptx') };
+  return { file: r.bytes, type: PPTX, name: fileName(r.title, 'pptx') };
 }
 
 /* ---------------------------------------------------------------- brand --- */
@@ -216,7 +205,7 @@ async function addTemplate({ name, data }) {
 
 async function bootstrap() {
   const [charts, samples] = await Promise.all([store.charts(), store.samples()]);
-  return { ok: true, version: VERSION, charts, samples, themes: assets.themes(), templates: assets.templates(),
+  return { ok: true, version: VERSION, charts, samples, themes: folders.themes(), templates: folders.templates(),
     assist: { enabled: !!config.assistKey } };
 }
 
@@ -228,7 +217,7 @@ async function ask({ path, finding }) {
 
 const GET = {
   '/api/bootstrap': bootstrap,
-  '/api/theme': (q) => ({ ok: true, theme: assets.theme(q.get('pin') || undefined) }),
+  '/api/theme': async (q) => ({ ok: true, theme: await pool.run('theme', q.get('pin') || undefined) }),
 };
 const POST = {
   '/api/open': open, '/api/edit': edit, '/api/save': save, '/api/preview': preview,
@@ -242,25 +231,49 @@ const POST = {
 const MIME = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
 
+/**
+ * The page's files, read once. Every address in them is written with a version that changes
+ * whenever any file does, so a browser can keep them for good: coming back costs one
+ * request instead of thirty. The page also names every module it is going to need, which a
+ * browser would otherwise find out one level of imports at a time.
+ */
 function loadStatic() {
-  const files = new Map();
-  const add = (url, abs) => {
-    const body = readFileSync(abs);
-    files.set(url, { body, gz: gzipSync(body, { level: 9 }), type: MIME[extname(abs)] ?? 'application/octet-stream',
-      etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 20)}"` });
-  };
+  const raw = new Map();
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).forEach((e) => {
     const abs = join(dir, e.name);
     if (e.isDirectory()) walk(abs);
-    else if (MIME[extname(abs)]) add(`/${relative(join(ROOT, 'web'), abs).split(sep).join('/')}`, abs);
+    else if (MIME[extname(abs)]) raw.set(`/${relative(join(ROOT, 'web'), abs).split(sep).join('/')}`, readFileSync(abs));
   });
   walk(join(ROOT, 'web'));
-  files.set('/', files.get('/index.html'));
   // The browser draws with the engine's own renderer, so the canvas and the exported
   // SVG cannot differ.
-  add('/engine/render/svg.mjs', join(ROOT, 'src/render/svg.mjs'));
-  add('/engine/core/metrics.mjs', join(ROOT, 'src/core/metrics.mjs'));
-  return files;
+  for (const f of ['render/svg.mjs', 'core/metrics.mjs']) raw.set(`/engine/${f}`, readFileSync(join(ROOT, 'src', f)));
+
+  const all = createHash('sha256');
+  for (const [url, body] of raw) all.update(url).update(body);
+  const version = `/v-${all.digest('hex').slice(0, 12)}`;
+
+  const modules = new Set();
+  const follow = (url) => {
+    if (modules.has(url) || !raw.has(url)) return;
+    modules.add(url);
+    for (const [, from] of raw.get(url).toString().matchAll(/^(?:import|export)\b[^;]*?['"]([^'"]+)['"];/gm)) follow(new URL(from, `http://x${url}`).pathname);
+  };
+  follow('/app.mjs');
+  const preload = [...modules].map((url) => `<link rel="modulepreload" href="${url}">\n`).join('')
+    + '<link rel="preload" href="/api/bootstrap" as="fetch" crossorigin>\n';
+
+  const files = new Map();
+  for (const [url, bytes] of raw) {
+    let body = bytes;
+    if (/\.(html|mjs)$/.test(url)) {
+      const text = url === '/index.html' ? bytes.toString().replace('</head>', `${preload}</head>`) : bytes.toString();
+      body = Buffer.from(text.replace(/(["'])(\/[\w./-]+)\1/g, (as, q, to) => (raw.has(to) ? q + version + to + q : as)));
+    }
+    files.set(url, { body, gz: gzipSync(body, { level: 9 }), type: MIME[extname(url)], etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 20)}"` });
+  }
+  files.set('/', files.get('/index.html'));
+  return { files, version };
 }
 const dev = process.argv.includes('--dev');
 let statics = loadStatic();
@@ -321,9 +334,12 @@ async function handle(req, res) {
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (GET[url.pathname]) return sendJson(req, res, 200, await GET[url.pathname](url.searchParams));
     if (dev) statics = loadStatic();
-    const f = statics.get(url.pathname);
+    // A page left open while the server was updated still asks for the version it started with.
+    const [, version, name] = /^(\/v-[0-9a-f]+)?(\/.*)$/.exec(url.pathname);
+    const f = statics.files.get(name);
     if (!f) deny(404, 'not-found', 'no such page');
-    const headers = { ...HEADERS, 'content-type': f.type, etag: f.etag, 'cache-control': 'no-cache', vary: 'accept-encoding' };
+    const headers = { ...HEADERS, 'content-type': f.type, etag: f.etag, vary: 'accept-encoding',
+      'cache-control': version === statics.version ? 'private, max-age=31536000, immutable' : 'no-cache' };
     if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, headers); return res.end(); }
     const zip = /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
     const body = zip ? f.gz : f.body;

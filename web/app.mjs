@@ -41,12 +41,14 @@ async function openStart() {
   if (location.hash && location.hash !== '#/') history.pushState(null, '', '#/');
   await start.show();
 }
-async function route() {
+const fetchChart = (path) => post('/api/open', { path });
+/** Show what the address says. `coming` is the chart it names, if that was asked for already. */
+async function route(coming) {
   const path = pathInUrl();
   if (!path) { await openStart(); return; }
   if (S.doc?.path === path) return;
   if (S.doc) await edits.settled();
-  const view = await post('/api/open', { path });
+  const view = await (coming ?? fetchChart(path));
   if (view.ok) openEditor(view); else { await openStart(); toast(view.status === 404 ? 'That chart no longer exists.' : view.reason, { kind: 'warn' }); }
 }
 
@@ -158,8 +160,9 @@ details.mount(); canvas.mount(); handles.mount(); table.mount(); layouts.mount()
 start.mount(openEditor);
 dropping();
 showStatus();
-addEventListener('popstate', route);
+addEventListener('popstate', () => route());
 narrow.addEventListener('change', () => { if (!$('editor').hidden) showPanel(!narrow.matches); });
 
+const wanted = pathInUrl(), coming = wanted && fetchChart(wanted); // both at once: neither needs the other
 const boot = await get('/api/bootstrap');
-if (boot.ok) { S.boot = boot; await route(); } else render($('start'), h('p.lead', 'The server cannot be reached. Reload the page to try again.')), $('start').hidden = false;
+if (boot.ok) { S.boot = boot; await route(coming); } else render($('start'), h('p.lead', 'The server cannot be reached. Reload the page to try again.')), $('start').hidden = false;

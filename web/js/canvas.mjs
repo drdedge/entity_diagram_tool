@@ -78,7 +78,35 @@ export function reveal(type, id) {
 }
 
 /* --------------------------------------------------------------- drawing -- */
-function paint(geo) { paper.replaceChildren(parseSVG(renderSVG(geo))); }
+// The renderer writes one element to a line. So while a drawing keeps the same elements, as
+// it does through an animation and after most edits, only the lines that differ are touched;
+// anything else is parsed afresh.
+let lines = [], drawnBy = []; // what is on screen, and the element each line made
+function paint(geo) {
+  const text = renderSVG(geo), next = text.split('\n');
+  if (next.length !== lines.length || !next.every((line, i) => line === lines[i] || retouch(drawnBy[i], lines[i], line))) {
+    const svg = parseSVG(text), all = [svg, ...svg.querySelectorAll('*')];
+    paper.replaceChildren(svg);
+    drawnBy = next.map((line) => (/^<\w/.test(line) ? all.shift() : null));
+  }
+  lines = next;
+}
+const ELEMENT = /^<(\w+)((?: [\w-]+="[^"&]*")*)(?:\/>|>(?:([^<]*)<\/\1>)?)$/;
+/** Turn the element that `was` made into the one `now` would make. False if that takes more
+ * than changing values and words. */
+function retouch(el, was, now) {
+  const a = ELEMENT.exec(was), b = el && ELEMENT.exec(now);
+  if (!a || !b || a[1] !== b[1] || (a[3] === undefined) !== (b[3] === undefined)) return false;
+  if (a[2] !== b[2]) {
+    const old = a[2].split('"'), fresh = b[2].split('"'); // name=, value, name=, value…
+    if (old.length !== fresh.length || old.some((x, i) => i % 2 === 0 && x !== fresh[i])) return false;
+    for (let i = 1; i < fresh.length; i += 2) if (old[i] !== fresh[i]) el.setAttribute(fresh[i - 1].slice(1, -1), fresh[i]);
+  }
+  if (a[3] === b[3]) return true;
+  if (b[3].includes('&')) return false; // an escaped character, which the parser had better read
+  el.textContent = b[3];
+  return true;
+}
 
 const shifted = (geo, { ids, dx, dy }) => ({ ...geo, nodes: geo.nodes.map((n) => (!ids.includes(n.id) ? n : { ...n, x: n.x + dx, y: n.y + dy,
   text: { ...n.text, top: n.text.top + dy }, badges: (n.badges ?? []).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })) })) });
@@ -97,7 +125,7 @@ function draw({ animate = false, optimistic = false } = {}) {
   $('undrawn').hidden = !S.undrawn;
   $('undrawnWhy').textContent = S.undrawn ?? '';
   stage.classList.toggle('stale', !!S.undrawn);
-  if (!geo) { paper.replaceChildren(); overlay.replaceChildren(); shown = null; return; }
+  if (!geo) { paper.replaceChildren(); lines = []; drawnBy = []; overlay.replaceChildren(); shown = null; return; }
   stage.style.width = `${geo.canvas.w}pt`;
   stage.style.height = `${geo.canvas.h}pt`;
   const from = shown;

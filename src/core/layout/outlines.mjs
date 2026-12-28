@@ -34,6 +34,9 @@ export function outlineRoom(raw, st, arr, theme) {
   return { over, under };
 }
 
+// Distances are measured hundreds of thousands of times here, so everything measured is
+// first made the same plain shape: the engine reads one shape far faster than ten.
+const plain = ({ x, y, w, h }) => ({ x, y, w, h });
 const rectOf = (l) => ({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x1 - l.x2), h: Math.abs(l.y1 - l.y2) });
 const sidesOf = (points) => points.map((p, i) => { const q = points[(i + 1) % points.length]; return rectOf({ x1: p.x, y1: p.y, x2: q.x, y2: q.y }); });
 const bordersOf = (groups) => groups.flatMap((g) => [{ x: g.x, y: g.y, w: g.w, h: 0 }, { x: g.x, y: g.y + g.h, w: g.w, h: 0 }, { x: g.x, y: g.y, w: 0, h: g.h }, { x: g.x + g.w, y: g.y, w: 0, h: g.h }]);
@@ -79,14 +82,17 @@ function slide(want, lo, hi, cost) {
   const tries = [Math.min(hi, Math.max(lo, want))];
   for (let v = Math.ceil(lo * 2) / 2; v <= hi + 1e-9; v += 0.5) tries.push(v);
   for (const v of tries) {
-    const c = cost(v) + Math.abs(v - want) * 0.25;
+    const away = Math.abs(v - want) * 0.25;
+    if (best && away >= best.c - 1e-9) continue; // a cost is never negative, so this cannot win
+    const c = cost(v) + away;
     if (!best || c < best.c - 1e-9) best = { v, c };
   }
   return best.v;
 }
 
 export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, groups }) {
-  const all = [...nodes.values()], strokes = lines.map(rectOf), borders = bordersOf(groups), headings = groups.map((g) => g.label_box);
+  const all = [...nodes.values()], strokes = lines.map(rectOf), borders = bordersOf(groups), headings = groups.map((g) => plain(g.label_box));
+  const boxes = all.map(({ x, y, w, h, id }) => ({ x, y, w, h, id })), words = texts.map(plain);
   const { of: offset } = outlineOffsets(raw, theme);
   const bottom = (l) => tops[l] + heights[l];
   const order = (raw.overlays || []).map((ov, i) => ({ ov, i, off: offset(i) })).sort((a, b) => a.off - b.off || a.i - b.i);
@@ -95,7 +101,7 @@ export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, g
   /** Price of drawing a side of an outline somewhere inside `area`. */
   const pricer = (area, mine, kin = []) => {
     const near = (list) => list.filter((r) => distance(r, area) < 7);
-    const cards = near(all), S = near(strokes), T = near(texts), H = near(headings), B = near(borders), D = near([...drawn, ...kin]);
+    const cards = near(boxes), S = near(strokes), T = near(words), H = near(headings), B = near(borders), D = near([...drawn, ...kin]);
     return (seg) => {
       let c = 0;
       for (const n of cards) { const d = distance(seg, n); if (d < 0) c += 400; else if (d < 2) c += 60; else if (!mine.has(n.id) && d < 4) c += 6; }
@@ -234,7 +240,8 @@ export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, g
  * others go without, since the first part and the legend already say what it is.
  */
 export function nameOutlines({ outlines, theme, nodes, texts, lines, groups, top, legend }) {
-  const cards = [...nodes.values()], strokes = lines.map(rectOf), borders = bordersOf(groups), taken = [], named = new Set();
+  const strokes = lines.map(rectOf), borders = bordersOf(groups), named = new Set();
+  const cards = [...nodes.values()].map(plain), words = texts.map(plain); // names join `words` as they are placed
   const rings = outlines.map((o) => sidesOf(o.points));
   const planned = (o, fs) => {
     const w = measure(o.label, fs, true) + 2, h = fs * 1.4, seats = [];
@@ -255,10 +262,12 @@ export function nameOutlines({ outlines, theme, nodes, texts, lines, groups, top
   };
   const others = rings.flat();
   const choose = ({ w, h, seats }) => {
-    const cost = (s) => {
+    /** Stops counting at `most`, past which a seat has lost anyway. */
+    const cost = (s, most) => {
       let c = s.y < top - 34 ? 8 : 0;
       for (const n of cards) { const d = distance(s, n); if (d < 1) c += d < 0 ? 400 : 20; }
-      for (const t of [...texts, ...taken]) { const d = distance(s, t); if (d < 2) c += d < 0 ? 300 : 20; }
+      if (c >= most) return c;
+      for (const t of words) { const d = distance(s, t); if (d < 2) c += d < 0 ? 300 : 20; }
       for (const l of strokes) { const d = distance(s, l); if (d < 0.8) c += d < 0 ? 120 : 15; }
       for (const b of borders) { const d = distance(s, b); if (d < 0.8) c += d < 0 ? 100 : 15; }
       for (const r of others) { const d = distance(s, r); if (d < 0.8) c += d < 0 ? 100 : 15; }
@@ -267,12 +276,12 @@ export function nameOutlines({ outlines, theme, nodes, texts, lines, groups, top
     let best = null;
     for (const [like, at] of seats) {
       if (best && like >= best.c) continue;
-      const s = { ...at, w, h }, c = cost(s) + like;
+      const s = { ...at, w, h }, c = cost(s, best ? best.c - like : Infinity) + like;
       if (!best || c < best.c - 1e-9) best = { c, s, like };
     }
     return { s: best.s, clean: best.c - best.like < 15 };
   };
-  const give = ({ o, fs }, s) => { named.add(o.of); taken.push(s); o.label_box = { ...s, font_size: fs, align: 'left' }; };
+  const give = ({ o, fs }, s) => { named.add(o.of); words.push(plain(s)); o.label_box = { ...s, font_size: fs, align: 'left' }; };
   const size = theme.type.group_label_size;
   for (const fs of [size, size * 0.86]) {
     for (const o of outlines) {

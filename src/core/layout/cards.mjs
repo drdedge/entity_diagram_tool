@@ -1,6 +1,6 @@
 // Cards: one width and one name size for the whole chart, so it reads as a set. Only a
 // name that does not fit at that size is set smaller, and nothing is allowed to spill.
-import { clip, wrap, wrapWhole } from '../metrics.mjs';
+import { clip, wrap, wrapWhole, wholeLines } from '../metrics.mjs';
 import { resolveBadges } from '../theme.mjs';
 
 const up4 = (v) => Math.ceil(v / 4 - 1e-9) * 4;
@@ -21,14 +21,15 @@ export function buildCards(entities, theme, base, tight) {
     const w = e.wide ? B.width_wide : base;
     return { e, badges, note, w, room: w - 2 * B.padding_x - ((e.footnotes || []).length ? 5 : 0), noteH: note ? small * T.line_height : 0 };
   });
-  const fits = (it, text, size, maxLines = 9) => {
-    const lines = wrapWhole(text, it.room, size);
-    return lines && lines.length <= maxLines && lines.length * size * T.line_height + it.noteH + 2 * padY <= most + 0.01 ? lines : null;
+  const fits = (it, text, size, maxLines) => {
+    const n = wholeLines(text, it.room, size);
+    return n <= maxLines && n * size * T.line_height + it.noteH + 2 * padY <= most + 0.01;
   };
+  const linesAt = (it, text, size, maxLines = 9) => (fits(it, text, size, maxLines) ? wrapWhole(text, it.room, size) : null);
   const sizes = [];
   for (let s = T.name_size_max; s >= T.name_size_min - 1e-9; s -= 0.5) sizes.push(s);
   const lineCap = tight ? 3 : 2;
-  const at = (it, s) => fits(it, it.e.name, s, lineCap) ?? (it.e.short ? fits(it, it.e.short, s, lineCap) : null);
+  const at = (it, s) => fits(it, it.e.name, s, lineCap) || (it.e.short && fits(it, it.e.short, s, lineCap));
   const need = Math.ceil(items.length * 0.9);
   const common = sizes.find((s) => { let n = 0; for (const it of items) if (at(it, s)) n++; return n >= need; }) ?? T.name_size_min;
 
@@ -37,9 +38,9 @@ export function buildCards(entities, theme, base, tight) {
     const { e } = it;
     let lines = null, size = common, short = false;
     // A slightly smaller size beats a third line, and a third line beats an abbreviation.
-    for (const s of sizes.filter((v) => v <= common && v >= common - 1)) { lines = fits(it, e.name, s, lineCap); if (lines) { size = s; break; } }
-    if (!lines)     for (const s of sizes.filter((v) => v <= common)) { lines = fits(it, e.name, s); if (lines) { size = s; break; } }
-    if (!lines && e.short) for (const s of sizes.filter((v) => v <= common)) { lines = fits(it, e.short, s); if (lines) { size = s; short = true; break; } }
+    for (const s of sizes.filter((v) => v <= common && v >= common - 1)) { lines = linesAt(it, e.name, s, lineCap); if (lines) { size = s; break; } }
+    if (!lines)     for (const s of sizes.filter((v) => v <= common)) { lines = linesAt(it, e.name, s); if (lines) { size = s; break; } }
+    if (!lines && e.short) for (const s of sizes.filter((v) => v <= common)) { lines = linesAt(it, e.short, s); if (lines) { size = s; short = true; break; } }
     if (!lines) {
       size = T.name_size_min;
       lines = wrap(e.name, it.room, size);
