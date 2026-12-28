@@ -197,11 +197,11 @@ test('the version of a chart can be asked for on its own', async () => {
 });
 
 test('import notes stay with the chart until they are read', async () => {
-  const csv = 'Company,Owner,%,Status\nB,A,100,Dissolved\n';
+  const csv = 'Company,Owner,%,Status\nB,A,100,Sold\n';
   const made = (await post('/api/import', { name: 'group.csv', data: Buffer.from(csv).toString('base64') })).body;
   const [note] = (await post('/api/open', { path: made.path })).body.model.annotations;
   assert.equal(note.author, 'import');
-  assert.match(note.text, /Dissolved/);
+  assert.match(note.text, /Sold/);
   const read = (await post('/api/edit', { path: made.path, rev: made.rev, patch: { remove_annotations: [note] } })).body;
   assert.equal(read.model.annotations, undefined);
 });

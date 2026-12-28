@@ -4,26 +4,17 @@ import { parentPort, workerData } from 'node:worker_threads';
 import * as engine from '../src/engine.mjs';
 import { createAssets } from './assets.mjs';
 
+const REGISTER = /\.(csv|tsv|xlsx|xlsm)$/i;
 const assets = createAssets(workerData);
 const opts = (o = {}) => ({ ...o, loadTheme: assets.theme, template: assets.template });
 const drawing = async (src, o) => { const { model, geometry, payload } = await engine.geometry(src, opts(o)); return { model, geometry, payload }; };
 const file = ({ model, payload, svg, bytes }) => ({ title: model?.diagram?.title, payload, svg, bytes });
 
-/** Two versions as models that can be compared: the later one takes on the ids the
- * earlier one uses, and what a spreadsheet cannot say is not read as removed. */
-async function versions(from, to) {
-  const { alignIds, fillIn } = await import('./compare.mjs');
-  const made = [];
-  for (const [side, src] of [['from', from], ['to', to]]) {
-    const { yaml, model, payload } = await engine.create(src, opts());
-    if (!yaml) return { refused: { ...payload, ok: false, side } };
-    made.push({ model, sheet: /\.(csv|tsv|xlsx)$/i.test(src.name) });
-  }
-  const [a, b] = made;
-  let before = a.model, after = alignIds(a.model, b.model);
-  if (a.sheet && !b.sheet) before = fillIn(before, after); else if (b.sheet && !a.sheet) after = fillIn(after, before);
-  const drawn = await engine.diff({ name: 'version.json', model: before }, { name: 'version.json', model: after }, opts({ render: true, draft: true }));
-  return { before, after, outlines: !a.sheet === !b.sheet, geometry: drawn.geometry, payload: drawn.payload };
+/** Two versions, compared and drawn. Outlines are left out when one is a spreadsheet, which has none. */
+async function versions(from, to, o) {
+  const sheets = [from, to].map((x) => REGISTER.test(x.name));
+  const { before, after, geometry, payload } = await engine.diff(from, to, opts({ render: true, draft: true, align: true, ...o }));
+  return { before, after, outlines: sheets[0] === sheets[1], geometry, payload };
 }
 
 const jobs = {
@@ -31,11 +22,13 @@ const jobs = {
   create: async (src, o) => { const { model, yaml, payload } = await engine.create(src, opts(o)); return { model, yaml, payload }; },
   render: async (src, o) => file(await engine.render(src, opts(o))),
   export: async (src, o) => file(await engine.exportDeck(src, opts(o))),
+  pdf: async (src, o) => file(await engine.exportPdf(src, opts(o))),
+  advise: async (src) => (await engine.advise(src, opts())).payload,
   theme: (pin) => assets.theme(pin),
   /** What changed between two versions, in words and drawn as one chart. */
   async compare(from, to) {
     const v = await versions(from, to);
-    if (v.refused) return v.refused;
+    if (!v.before) return { ...v.payload, ok: false };
     const { describe } = await import('./compare.mjs');
     const about = (m) => ({ title: m.diagram?.title, as_at: m.diagram?.as_at });
     return { ok: true, from: about(v.before), to: about(v.after), changes: describe(v.before, v.after, v), geometry: v.geometry ?? null, draft: !!v.payload.draft,
@@ -43,8 +36,7 @@ const jobs = {
   },
   /** A comparison as a slide of its own. */
   async compareDeck(from, to) {
-    const v = await versions(from, to);
-    if (v.refused) return { payload: v.refused };
+    const v = await versions(from, to, { page: 'slide' });
     if (!v.geometry) return { payload: v.payload };
     const { exportPptx } = await import('../src/export/pptx.mjs');
     const { target = {}, theme, title } = v.after.diagram ?? {};
@@ -70,7 +62,7 @@ parentPort.on('message', async ({ fn, args }) => {
     const result = await jobs[fn](...args), whole = result?.bytes?.byteLength === result?.bytes?.buffer.byteLength;
     parentPort.postMessage({ result }, result?.bytes && whole ? [result.bytes.buffer] : []);
   } catch (e) {
-    parentPort.postMessage({ error: String(e?.message || e) });
+    parentPort.postMessage({ error: String(e?.message || e), code: e?.code });
   }
 });
 parentPort.postMessage({ ready: true });

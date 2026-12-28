@@ -3,13 +3,16 @@
 // the saved deck shows up here. So does anything changed by hand in PowerPoint afterwards.
 import { readPackage, readRels, related } from './export/package.mjs';
 import { parseXml } from './export/xml.mjs';
-import { labelTextFor } from './core/layout.mjs';
+import { labelTextFor, smallPrint, fmtPct } from './core/layout.mjs';
+import { linkStyle } from './core/layout/links.mjs';
+import { asDrawn } from './engine.mjs';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const NAME = /^structchart:(node|badge|label|edge|draft):?(.*?)$/;
+const NAME = /^structchart:(node|badge|label|edge|linklabel|link|draft):?(.*?)$/;
 const squash = (s) => String(s ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
-const tight = (s) => squash(s).replace(/ /g, '');
+/** Without spaces and hyphens: a long word is broken with one at the end of a line. */
+const tight = (s) => squash(s).replace(/[ \u00AD\u2010-\u2013-]/g, '');
 
 /** A shape's words, one string per line, without superscript footnote marks. */
 function words(shape) {
@@ -28,7 +31,7 @@ export function readDeck(bytes) {
   order.forEach((part, i) => {
     const tree = part && parts.get(part) && parseXml(parts.get(part)).root.path(P, 'cSld', 'spTree');
     if (!tree) return;
-    const page = { slide: i + 1, title: undefined, draft: false, companies: new Map(), tags: new Map(), percentages: new Map(), lines: new Set(), other: [] };
+    const page = { slide: i + 1, title: undefined, draft: false, companies: new Map(), tags: new Map(), percentages: new Map(), lines: new Set(), links: new Set(), linkWords: new Map(), other: [] };
     let charts = 0;
     for (const el of tree.descendants()) {
       if (!el.is(P, 'sp') && !el.is(P, 'cxnSp') && !el.is(P, 'grpSp')) continue;
@@ -39,7 +42,9 @@ export function readDeck(bytes) {
       if (what === 'node') page.companies.set(id, words(el));
       else if (what === 'badge') { const of = id.replace(/:\d+$/, ''); page.tags.set(of, [...page.tags.get(of) ?? [], words(el).join(' ')]); }
       else if (what === 'label') page.percentages.set(id, words(el).join(' '));
-      else if (what === 'edge') page.lines.add(id);
+      else if (what === 'edge') for (const one of id.split(' ')) page.lines.add(one);
+      else if (what === 'link') page.links.add(id);
+      else if (what === 'linklabel') page.linkWords.set(id, words(el).join(' '));
       else if (what === 'draft') page.draft = true;
       else if (el.local === 'sp' && !name.startsWith('structchart:')) {
         const ph = el.path(P, 'nvSpPr', 'nvPr', 'ph'), text = words(el).join(' ');
@@ -52,37 +57,64 @@ export function readDeck(bytes) {
   return { slides };
 }
 
-/** Compare a deck with the model it should show. `differences` is empty when they agree. */
-export function verifyDeck(model, bytes) {
-  const { slides } = readDeck(bytes);
+/**
+ * Compare a deck with the model it should show. `differences` is empty when they agree.
+ * `only` limits it to one slide, for a chart kept in a deck beside others.
+ */
+export function verifyDeck(raw, bytes, { slide: only } = {}) {
+  const slides = readDeck(bytes).slides.filter((s) => !only || s.slide === only), model = asDrawn(raw), print = smallPrint(model);
   const differences = [], add = (code, subject, message, more) => differences.push({ code, subject, message, ...more });
   const entities = model.entities ?? [], holdings = model.holdings ?? [];
   const names = new Map(entities.map((e) => [e.id, e.name]));
   if (!slides.length) add('no-chart', '', 'There is no chart made by structchart in this deck.');
   const shown = new Set(), stated = new Set();
+  const owners = new Map();
+  for (const h of holdings) owners.set(h.child, [...owners.get(h.child) ?? [], h.parent]);
+  const alike = (a, b) => owners.get(a).length > 1 && owners.get(a).slice().sort().join() === owners.get(b).slice().sort().join();
   for (const s of slides) {
     const where = { slide: s.slide };
+    // A card can say who else owns its company, "+ 25% Heron plc", in place of a line.
+    const cards = new Map([...s.companies].map(([id, lines]) => [id, tight(lines.join(' '))])), told = new Map();
+    // On a split deck a card can stand for companies that are on another page.
+    const summary = new Set([...s.companies].filter(([, lines]) => /\d+ (more )?compan(?:y|ies),? see p/.test(lines.join(' '))).map(([id]) => id));
     for (const [id, lines] of s.companies) {
+      if (summary.has(id)) { if (names.has(id)) shown.add(id); continue; }
       if (!names.has(id)) { add('company-not-in-data', id, `Slide ${s.slide} shows "${lines[0] ?? id}", which is not in the data.`, where); continue; }
       shown.add(id);
-      const e = entities.find((x) => x.id === id), says = tight(lines.join(' '));
-      // On the overview of a split deck a card can stand for a whole sub-group.
-      if (/\d+ compan(?:y|ies), see p/.test(lines.join(' '))) continue;
+      const e = entities.find((x) => x.id === id), says = cards.get(id);
       if (![e.name, e.short].filter(Boolean).some((n) => says.startsWith(tight(n)))) add('name-differs', id, `Slide ${s.slide} says "${lines.join(' ')}" where the data says "${e.name}".`, where);
+      if (!lines.join(' ').includes('see page')) for (const text of print.get(id) ?? []) if (!says.includes(tight(text))) add('detail-missing', id, `Slide ${s.slide} does not say "${text}" for ${e.name}.`, where);
     }
     const known = new Set();
     for (const h of holdings) {
       const key = `${h.parent}->${h.child}`;
       known.add(key);
-      if (!s.companies.has(h.parent) || !s.companies.has(h.child)) continue;
+      if (!s.companies.has(h.child) || summary.has(h.child)) { if (summary.has(h.child)) stated.add(key); continue; }
+      const card = cards.get(h.child), owner = tight(names.get(h.parent)), mark = card.indexOf(owner, 1) > 0 && !s.lines.has(key) ? /\+([^+]*)$/.exec(card.slice(0, card.indexOf(owner, tight(names.get(h.child)).length)))?.[1] : undefined;
+      if (mark !== undefined) {
+        const want = h.label ?? (typeof h.pct === 'number' ? fmtPct(h.pct) : 'part');
+        stated.add(key); shown.add(h.parent); told.set(h.child, (told.get(h.child) ?? 0) + 1);
+        if (mark !== tight(want)) add('percentage-differs', key, `Slide ${s.slide} says ${mark} for ${names.get(h.parent)} → ${names.get(h.child)}; the data says ${want}.`, where);
+        continue;
+      }
+      if (!s.companies.has(h.parent)) continue;
       const who = `${names.get(h.parent)} → ${names.get(h.child)}`;
       stated.add(key);
-      const says = s.percentages.get(key), want = labelTextFor(h, model.diagram?.label_policy || 'grey-100', !!model.diagram?.dual_pct)?.text;
+      // Companies with the same owners hang from one line, where each owner's share is written once.
+      const twin = holdings.find((x) => x.parent === h.parent && x !== h && s.percentages.has(`${x.parent}->${x.child}`) && alike(x.child, h.child));
+      const says = s.percentages.get(key) ?? (twin && s.percentages.get(`${twin.parent}->${twin.child}`)), want = labelTextFor(h, model.diagram?.label_policy || 'grey-100', !!model.diagram?.dual_pct)?.text;
       if (!s.lines.has(key)) add('line-missing', key, `Slide ${s.slide} has no line for ${who}.`, where);
-      if (want && says === undefined && !(s.tags.get(h.child) ?? []).some((l) => tight(l) === tight(want))) add('percentage-missing', key, `Slide ${s.slide} does not show ${want} for ${who}.`, where);
+      if (want && says === undefined && !card.includes(tight(`Held ${want}`)) && !(s.tags.get(h.child) ?? []).some((l) => tight(l) === tight(want))) add('percentage-missing', key, `Slide ${s.slide} does not show ${want} for ${who}.`, where);
       else if (says !== undefined && tight(says) !== tight(want)) add('percentage-differs', key, `Slide ${s.slide} says ${says} for ${who}; the data says ${want ?? 'nothing'}.`, where);
     }
-    for (const key of new Set([...s.lines, ...s.percentages.keys()])) if (!known.has(key)) add('holding-not-in-data', key, `Slide ${s.slide} shows a holding (${key}) that is not in the data.`, where);
+    for (const key of new Set([...s.lines, ...s.percentages.keys()])) if (!known.has(key) && !summary.has(key.split('->')[1])) add('holding-not-in-data', key, `Slide ${s.slide} shows a holding (${key}) that is not in the data.`, where);
+    for (const l of model.links ?? []) {
+      if (!s.companies.has(l.from) || !s.companies.has(l.to)) continue;
+      const key = `${l.from}->${l.to}:${l.type}`, who = `${linkStyle(l.type).name.toLowerCase()} from ${names.get(l.from)} to ${names.get(l.to)}`;
+      if (!s.links.has(key)) add('link-missing', key, `Slide ${s.slide} has no line for the ${who}.`, where);
+      else if (tight(s.linkWords.get(key)) !== tight(l.label)) add('link-differs', key, `Slide ${s.slide} says "${s.linkWords.get(key) ?? ''}" for the ${who}; the data says "${l.label ?? ''}".`, where);
+    }
+    for (const key of s.links) if (!(model.links ?? []).some((l) => `${l.from}->${l.to}:${l.type}` === key)) add('link-not-in-data', key, `Slide ${s.slide} shows a loan or other link (${key}) that is not in the data.`, where);
     for (const text of s.other) add('added-by-hand', '', `Slide ${s.slide} has text that structchart did not write: "${text.slice(0, 120)}".`, where);
   }
   if (slides.length) {
@@ -93,7 +125,7 @@ export function verifyDeck(model, bytes) {
     }
   }
   return { slides: slides.map((s) => ({ slide: s.slide, title: s.title, draft: s.draft, companies: s.companies.size })), differences,
-    checked: { companies: entities.length, holdings: holdings.length } };
+    checked: { companies: entities.length, holdings: holdings.length, links: model.links?.length ?? 0 } };
 }
 
 const round = (x) => Math.round(x * 1e6) / 1e6;
@@ -105,16 +137,17 @@ const round = (x) => Math.round(x * 1e6) / 1e6;
 export function facts(model) {
   const names = new Map((model.entities ?? []).map((e) => [e.id, e.name])), up = new Map([...names.keys()].map((id) => [id, []]));
   for (const h of model.holdings ?? []) up.get(h.child)?.push(h);
-  const done = new Map(), open = new Set();
+  const done = new Map(), open = new Set(), branches = new Set((model.entities ?? []).filter((e) => e.kind === 'branch').map((e) => e.id));
   const tops = (id) => {
     if (done.has(id)) return done.get(id);
     if (open.has(id)) return null;
     open.add(id);
     let sum = new Map();
     for (const h of up.get(id)) {
-      const above = typeof h.pct === 'number' ? (up.get(h.parent)?.length ? tops(h.parent) : new Map([[h.parent, 100]])) : null;
+      const pct = h.pct ?? (branches.has(id) ? 100 : undefined); // a branch is part of its company
+      const above = typeof pct === 'number' ? (up.get(h.parent)?.length ? tops(h.parent) : new Map([[h.parent, 100]])) : null;
       if (!above) { sum = null; break; }
-      for (const [top, pct] of above) sum.set(top, (sum.get(top) ?? 0) + (pct * h.pct) / 100);
+      for (const [top, share] of above) sum.set(top, (sum.get(top) ?? 0) + (share * pct) / 100);
     }
     open.delete(id);
     done.set(id, sum);

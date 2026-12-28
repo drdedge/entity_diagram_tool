@@ -38,6 +38,7 @@ export function diffModels(a, b) {
     if (!o) continue;
     if (o.name !== e.name) renamed.push({ id, from: o.name, to: e.name });
     if ((o.jurisdiction ?? '') !== (e.jurisdiction ?? '')) attrs.push({ id, field: 'jurisdiction', from: o.jurisdiction ?? '', to: e.jurisdiction ?? '' });
+    for (const field of ['number', 'status', 'kind']) if ((o[field] ?? '') !== (e[field] ?? '')) attrs.push({ id, field, from: o[field] ?? '', to: e[field] ?? '' });
     if (!sameList(o.tags, e.tags)) attrs.push({ id, field: 'tags', from: (o.tags || []).join(', '), to: (e.tags || []).join(', ') });
     if ((o.other_holders ?? '') !== (e.other_holders ?? '')) attrs.push({ id, field: 'other_holders', from: o.other_holders ?? '', to: e.other_holders ?? '' });
     if (!sameList(o.footnotes, e.footnotes)) attrs.push({ id, field: 'footnotes', from: (o.footnotes || []).join(','), to: (e.footnotes || []).join(',') });
@@ -111,12 +112,20 @@ export function diffModels(a, b) {
     });
   }
 
+  const linkKey = (l) => `${l.from}->${l.to}:${l.type}`;
+  const la = new Map((a.links || []).map((l) => [linkKey(l), l])), lb = new Map((b.links || []).map((l) => [linkKey(l), l]));
+  const links = { added: [...lb.keys()].filter((k) => !la.has(k)), removed: [...la.keys()].filter((k) => !lb.has(k)), changed: [...lb].filter(([k, l]) => la.has(k) && (la.get(k).label ?? '') !== (l.label ?? '')).map(([k]) => k) };
+  for (const [what, keys] of Object.entries(links)) for (const k of keys) {
+    const l = lb.get(k) ?? la.get(k);
+    changes.push({ kind: `link-${what}`, subject: k, entity: nameOf(l.from), from: what === 'added' ? '' : la.get(k).label ?? l.type, to: what === 'removed' ? '' : lb.get(k).label ?? l.type, detail: `${l.type} to ${nameOf(l.to)}` });
+  }
+
   const summary = `${added.length} added, ${removed.length} removed, ${changed.length} ownership changes, ${renamed.length} renamed`;
   return {
     ok: true, stage: 'diff',
     entities: { added, removed, renamed },
     holdings: { added: edgesAdded, removed: edgesRemoved, changed: changed.sort((x, y) => x.edge.localeCompare(y.edge)) },
-    attributes: attrs, containers,
+    attributes: attrs, containers, links,
     changes, table: changeTable(changes), summary,
     unchanged: changes.length === 0,
   };
@@ -131,7 +140,7 @@ const KIND_LABEL = {
   'pct-changed': 'Ownership', 'holding-added': 'New holding', 'holding-removed': 'Holding released',
   'attribute-changed': 'Detail', 'group-changed': 'Group', 'group-added': 'Group added',
   'group-removed': 'Group removed', 'overlay-changed': 'Perimeter', 'overlay-added': 'Perimeter added',
-  'overlay-removed': 'Perimeter removed',
+  'overlay-removed': 'Perimeter removed', 'link-added': 'New link', 'link-removed': 'Link ended', 'link-changed': 'Link',
 };
 
 /** Slide-ready change table: fixed columns, one row per change, stable order. */
@@ -181,6 +190,9 @@ function unionModel(a, b, opts = {}) {
     diagram: { ...(a.diagram || {}), ...(b.diagram || {}) },
     entities, holdings,
   };
+  delete model.diagram.effective; // two versions at once have no one answer
+  const links = new Map([...(a.links || []), ...(b.links || [])].map((l) => [`${l.from}->${l.to}:${l.type}`, l]));
+  if (links.size) model.links = [...links.values()];
   if (opts.title) model.diagram.title = opts.title;
   else model.diagram.title = `${model.diagram.title} ${ARROW} what changed`;
 
@@ -204,7 +216,7 @@ function unionModel(a, b, opts = {}) {
     if ((a[key] || []).length || (b[key] || []).length) {
       findings.push({
         code: 'diff-element-not-shown', severity: 'warn', subject: key,
-        message: `${{ collapse: 'Stacked boxes', callouts: 'Callouts', pins: 'Positions set by hand' }[key]} are not shown when two versions are compared.`,
+        message: `${{ collapse: 'Companies grouped into one box', callouts: 'Callouts', pins: 'Positions set by hand' }[key]} are not shown when two versions are compared.`,
       });
     }
   }
@@ -261,6 +273,8 @@ export async function diffGeometry(a, b, theme, opts = {}) {
     else if (said && edgeAdded.has(k)) labelTexts.set(k, `${said.text} (new)`);
     else if (said && edgeRemoved.has(k)) labelTexts.set(k, `was ${said.text}`);
   }
+  const linkIs = (l) => { const k = `${l.from}->${l.to}:${l.type}`; return d.links.added.includes(k) ? 'added' : d.links.removed.includes(k) ? 'removed' : null; };
+  if (model.links) model.links = model.links.map((l) => ({ ...l, label: { added: `${l.label ?? ''} (new)`, removed: `was ${l.label ?? 'here'}` }[linkIs(l)]?.trim() ?? l.label }));
   const used = new Set(status.values());
   const legend = Object.keys(look).filter((s) => used.has(s)).map((s) => ({ label: STATUS[s]?.chip ?? 'Unchanged', swatch: look[s], dash: s === 'removed' ? '2 2' : 'none' }));
   const geo = await computeLayout({ ...model, diagram: { ...model.diagram, pct_position: 'line' } }, theme,
@@ -307,6 +321,7 @@ export async function diffGeometry(a, b, theme, opts = {}) {
     if (edgeRemoved.has(e.id)) { e.style = { ...e.style, stroke: D.removed, dash: '2 2' }; if (drop) drop.style = 'dotted'; } else if (edgeAdded.has(e.id)) e.style = { ...e.style, stroke: D.added, stroke_width: round(e.style.stroke_width * 1.6, 3) };
     else if (pctChanged.has(e.id)) e.style = { ...e.style, stroke: D.changed };
   }
+  for (const l of geo.links) { const is = linkIs(l); if (is) l.style = { ...l.style, stroke: D[is] }; }
   for (const l of geo.labels) {
     const accent = pctChanged.has(l.edge) ? D.changed : edgeAdded.has(l.edge) ? D.added : edgeRemoved.has(l.edge) ? D.removed : null;
     if (accent) l.colour = l.muted && !pctChanged.has(l.edge) ? C.ink_soft : pickReadable(accent, C.canvas, C.ink);

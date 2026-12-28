@@ -34,13 +34,13 @@ function words(objects) {
 
 test('one page at the size of the sheet, with every name as text', async () => {
   const m = group(200);
-  const { bytes, payload } = await exportPdf(src(m), { sheet: 'a2' });
+  const { bytes, payload } = await exportPdf(src(m), { page: 'a2' });
   assert.ok(payload.ok, payload.reason);
   const objects = read(bytes), [page] = words(objects), said = page.join(' ').replace(/[\s-]+/g, '');
   assert.match(objects.map((o) => o?.dict).join(), /\/MediaBox \[0 0 1684 1191\]/);
   for (const e of m.entities) assert.ok(said.includes(e.name.replace(/[\s-]+/g, '')), e.name);
   assert.ok(bytes.length < 120_000, `${bytes.length} bytes`);
-  assert.deepEqual(Buffer.from(bytes), Buffer.from((await exportPdf(src(m), { sheet: 'a2' })).bytes), 'the same chart gives the same file');
+  assert.deepEqual(Buffer.from(bytes), Buffer.from((await exportPdf(src(m), { page: 'a2' })).bytes), 'the same chart gives the same file');
 });
 
 test('a split chart has a page for each part', async () => {

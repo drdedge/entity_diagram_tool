@@ -65,9 +65,10 @@ export function layFurniture(raw, entities, theme, given, key) {
 
   const small = fs - 0.5, step = small * 1.35;
   let floor = H - margin, source, footnotes;
-  if (d.source) {
-    const said = wrap(`Source: ${d.source}`, W - 2 * x, small), h = Math.max(1.4, said.length * 1.35) * small;
-    source = { text: `Source: ${d.source}`, x, y: floor - h, w: W - 2 * x, h, font_size: small, colour: theme.colour.ink_soft, align: 'left', ...(said.length > 1 ? { lines: said, line_height: step } : {}) };
+  const below = [d.effective_of && `Effective: the share ${d.effective_of} holds through every route.`, d.source && `Source: ${d.source}`].filter(Boolean).join(' ');
+  if (below) {
+    const said = wrap(below, W - 2 * x, small), h = Math.max(1.4, said.length * 1.35) * small;
+    source = { text: below, x, y: floor - h, w: W - 2 * x, h, font_size: small, colour: theme.colour.ink_soft, align: 'left', ...(said.length > 1 ? { lines: said, line_height: step } : {}) };
     floor = source.y;
   }
   if ((raw.footnotes || []).length) {

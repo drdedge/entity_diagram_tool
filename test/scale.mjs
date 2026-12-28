@@ -26,7 +26,7 @@ if (!isMainThread) {
   const n = Number(process.argv[2]), m = group(n);
   const time = async (what, fn) => { const t = performance.now(), r = await fn(); console.log(`${what.padEnd(26)}${(performance.now() - t).toFixed(0).padStart(7)} ms`); return r; };
   await time('one page, A0', () => render(src({ ...m, diagram: { ...m.diagram, page: 'a0' } }), { draft: true }));
-  await time('the same as a PDF', () => exportPdf(src(m), { sheet: 'a0', draft: true }));
+  await time('the same as a PDF', () => exportPdf(src(m), { page: 'a0', draft: true }));
   const { payload } = await time('advice', () => advise(src(m)));
   console.log(`memory                    ${(process.memoryUsage().rss / 1e6).toFixed(0).padStart(7)} MB\n`);
   console.log(payload.fits ? payload.text : payload.options.map((o) => `${o.id === payload.recommend ? '→' : ' '} ${o.text}`).join('\n'));

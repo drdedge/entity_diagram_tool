@@ -304,7 +304,9 @@ function joinLines(geo, X, Y) {
       const { style } = shared ?? own.find((s) => isPlain(s.style)) ?? own[0] ?? over[0];
       const owner = edges.length === 1 ? edges[0] : null;
       const bus = over.find((s) => s.bus)?.bus ?? buses.get(edges[0]?.bus);
-      const name = owner ? `${TAG}:edge:${owner.id}` : `${TAG}:bus:${bus?.id ?? edges[0]?.id}`;
+      // Where several owners share a company's line, it is named after all of them.
+      const joint = edges.length > 1 && edges.every((e) => e.child === edges[0].child);
+      const name = owner || joint ? `${TAG}:edge:${edges.map((e) => e.id).sort().join(' ')}` : `${TAG}:bus:${bus?.id ?? edges[0]?.id}`;
       const ends = new Set(edges.flatMap((e) => [e.parent, e.child]).concat(bus ? [bus.parent, ...bus.children] : []));
       if (prev && prev.name === name && sameStyle(prev.style, style) && !crossed(lo)) {
         prev.hi = hi;

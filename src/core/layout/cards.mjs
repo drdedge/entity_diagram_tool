@@ -25,7 +25,7 @@ export function buildCards(entities, theme, base, tight, { extra, least: floor }
     const fit = w - 6 - 2 * side;
     // Country, role and status go on one line, or on two when they do not fit.
     const first = parts.join(' \u00b7 ');
-    const notes = [...(parts.length > 1 && measure(first, small) > fit ? [clip(parts.slice(0, -1).join(' \u00b7 '), fit, small), clip(parts.at(-1), fit, small)] : first ? [clip(first, fit, small)] : []),
+    const notes = [...(parts.length > 1 && measure(first, small) > fit ? [clip(parts.slice(0, -1).join(' \u00b7 '), fit, small), clip(parts.at(-1), fit, small)] : first ? wrap(first, fit, small) : []),
       ...more.flatMap((t) => wrap(t, fit, small))];
     return { e, badges, notes, w, room: w - 2 * B.padding_x - 2 * side - ((e.footnotes || []).length ? 5 : 0), noteH: notes.length * small * T.line_height, most: B.height_max + Math.max(0, notes.length - 1) * small * T.line_height };
   });

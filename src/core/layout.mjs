@@ -10,7 +10,6 @@ import { measure } from './metrics.mjs';
 import { resolveNodeStyle } from './theme.mjs';
 import { routeLinks, linkStyle } from './layout/links.mjs';
 import { layColumns } from './layout/columns.mjs';
-import { effectiveFrom } from './tree.mjs';
 import { pctChipPlan, fmtPct } from './layout/percent.mjs';
 import { buildStructure, arrange } from './layout/structure.mjs';
 import { placeX, settleOrder } from './layout/place.mjs';
@@ -33,13 +32,13 @@ const round = (v, d) => { const m = 10 ** d; return Math.round(v * m) / m; };
 const asBox = (l) => ({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x1 - l.x2), h: Math.abs(l.y1 - l.y2) });
 const armOf = (b) => ({ x: b.side === 'right' ? b.x : b.x - b.depth, y: b.y0, w: b.depth, h: b.y1 - b.y0 });
 /** Lines of small print the chart asks for on each box, beyond country, role and status. */
-function smallPrint(raw) {
+export function smallPrint(raw) {
   const g = buildGraph(raw);
   const notes = new Map(), d = raw.diagram ?? {};
   const say = (id, text) => notes.set(id, [...(notes.get(id) ?? []), text]);
   for (const e of g.byId.values()) if (e.hides) say(e.id, `+ ${e.hides} ${e.hides === 1 ? 'company' : 'companies'} below`);
   if (d.show_numbers) for (const e of g.byId.values()) if (e.number) say(e.id, `No. ${e.number}`);
-  if (d.effective && g.byId.has(d.effective)) for (const [id, pct] of effectiveFrom(d.effective, g)) say(id, pct === null ? 'Effective: not known' : `Effective ${fmtPct(Math.round(pct * 100) / 100)}`);
+  for (const { id, effective: pct } of g.byId.values()) if (pct !== undefined) say(id, pct === null ? 'Effective: not known' : `Effective ${fmtPct(Math.round(pct * 100) / 100)}`);
   return notes;
 }
 

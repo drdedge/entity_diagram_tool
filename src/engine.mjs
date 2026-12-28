@@ -9,6 +9,8 @@
 import { loadTheme } from './core/theme.mjs';
 import { parseModel, schemaErrors, buildGraph, lintModel, modelHash, severityOf, drawable } from './core/model.mjs';
 import { SHEETS, onSheet, sheetName } from './core/sheets.mjs';
+import { withEffective } from './core/tree.mjs';
+import { align } from './core/align.mjs';
 import { fold, suggestFolds } from './core/fold.mjs';
 import { computeLayout } from './core/layout.mjs';
 import { applyPatch, groupingPatch, PatchError } from './core/patch.mjs';
@@ -135,7 +137,7 @@ async function load(stage, src, opts = {}) {
 /** Everything wrong with a model that can be said without drawing it. */
 const problemsIn = (raw, hash) => [...lintModel(raw, buildGraph(raw), { hash }), ...fold(drawable(raw)).findings];
 /** What is drawn for a model: groups that stand for several companies as one box each. */
-const asDrawn = (raw) => fold(drawable(raw)).model;
+export const asDrawn = (raw) => fold(withEffective(drawable(raw))).model;
 
 function checkHint(hint) {
   if (hint === undefined || hint === null) return undefined;
@@ -159,7 +161,7 @@ const TOO_SMALL = /^(R5\.1|page-split-proposal)/;
  * its `details`.
  */
 async function draw(raw, theme, hash, opts = {}) {
-  const model = asDrawn(raw), sheet = opts.sheet ?? raw.diagram?.page ?? 'slide';
+  const model = asDrawn(raw), sheet = opts.page ?? raw.diagram?.page ?? 'slide';
   const geometry = await computeLayout(model, onSheet(theme, sheet), { modelHash: hash, engineVersion: VERSION, layoutHint: opts.layoutHint });
   let findings = geometry.diagnostics.findings || [];
   let assertions = runAssertions(geometry, theme, model);
@@ -186,7 +188,7 @@ async function layOut(stage, src, opts = {}) {
   const layoutHint = checkHint(opts.layoutHint);
   let drawn;
   try {
-    drawn = await draw(loaded.raw, loaded.theme, loaded.hash, { layoutHint, sheet: opts.sheet });
+    drawn = await draw(loaded.raw, loaded.theme, loaded.hash, { layoutHint, page: opts.page });
   } catch (e) {
     refuse({ stage, code: 'layout-failed', reason: `"${src.name}" could not be laid out: ${e.message}`,
       detail: String(e.stack || '').split('\n').slice(0, 3) });
@@ -200,7 +202,7 @@ async function layOut(stage, src, opts = {}) {
 async function layOutPages(stage, src, opts = {}) {
   const loaded = await load(stage, src, opts);
   const page = async (p, i) => {
-    const drawn = await draw(p.model, loaded.theme, modelHash(p.model), { sheet: opts.sheet });
+    const drawn = await draw(p.model, loaded.theme, modelHash(p.model), { page: opts.page });
     const findings = [...p.notes, ...drawn.findings, ...drawn.assertions].map((f) => ({ ...f, page: i + 1 }));
     return { ...p, geometry: drawn.geometry, findings, draft: errorsOf(findings).length > 0 };
   };
@@ -210,7 +212,7 @@ async function layOutPages(stage, src, opts = {}) {
     // on a single slide does not pass here. A page of a few boxes with some other problem
     // would only have it on two pages.
     const fits = async (model) => {
-      const d = await draw(model, loaded.theme, undefined, { sheet: opts.sheet });
+      const d = await draw(model, loaded.theme, undefined, { page: opts.page });
       const all = [...d.findings, ...d.assertions];
       if (all.some((f) => f.code === 'too-dense' || TOO_SMALL.test(f.code))) return false;
       return !errorsOf(all).length || model.entities.length <= SPLIT_FROM;
@@ -320,7 +322,7 @@ export const split = (src, opts = {}) => guard('split', async () => {
 });
 
 /**
- * A PDF at the size of the chart's sheet, or of `opts.sheet`: one page, or with `opts.split`
+ * A PDF at the size of the chart's sheet, or of `opts.page`: one page, or with `opts.split`
  * one page per page of split(). `undrawable` lists names the bundled font has no letters for.
  */
 export const exportPdf = (src, opts = {}) => guard('pdf', async () => {
@@ -330,7 +332,7 @@ export const exportPdf = (src, opts = {}) => guard('pdf', async () => {
   const { undrawable } = await import('./render/png.mjs');
   const svgs = (r.pages ?? [r]).map((p) => renderSVG(p.geometry, { draft: r.pages ? p.draft : draft }));
   const blank = [...new Set(svgs.flatMap(undrawable))];
-  return { model: r.raw, bytes: toPDF(svgs, { title: r.raw.diagram.title }), payload: { ok: true, stage: 'pdf', draft, pages: r.pages && pageList(r.pages), sheet: opts.sheet ?? r.raw.diagram.page ?? 'slide',
+  return { model: r.raw, bytes: toPDF(svgs, { title: r.raw.diagram.title }), payload: { ok: true, stage: 'pdf', draft, pages: r.pages && pageList(r.pages), sheet: opts.page ?? r.raw.diagram.page ?? 'slide',
     format: r.format, model_hash: r.hash, findings: [...r.findings, ...(blank.length ? [{ code: 'letters-missing', severity: 'warn', subject: '(chart)', message: `The PDF cannot show some letters in ${blank.slice(0, 3).join('; ')}. PowerPoint can.` }] : [])], assertions: r.assertions } };
 });
 
@@ -347,7 +349,7 @@ export const advise = (src, opts = {}) => guard('advise', async () => {
   const { collapse, ...open } = raw, options = [], companies = raw.entities.length;
   const names = async (model, sheet) => {
     if (asDrawn(model).entities.length > ROOM[sheet]) return null;
-    const { geometry, findings } = await draw(model, theme, hash, { sheet });
+    const { geometry, findings } = await draw(model, theme, hash, { page: sheet });
     return findings.some((f) => f.code === 'too-dense') ? null : geometry.diagnostics.compaction.rendered_font_floor;
   };
   const pt = (v) => `${Math.round(v * 2) / 2}pt`;
@@ -391,7 +393,7 @@ export const advise = (src, opts = {}) => guard('advise', async () => {
  */
 export const exportDeck = (src, opts = {}) => guard('export', async () => {
   // A deck is made of slides, whatever sheet the chart is set to.
-  const r = await (opts.split ? layOutPages : layOut)('export', src, { ...opts, sheet: 'slide' });
+  const r = await (opts.split ? layOutPages : layOut)('export', src, { ...opts, page: 'slide' });
   const draft = gate('export', r, opts.draft);
   const target = r.raw.diagram?.target || {};
   let deck;
@@ -410,13 +412,24 @@ export const exportDeck = (src, opts = {}) => guard('export', async () => {
 /** What changed between two revisions; with `opts.render`, also drawn as a chart. */
 export const diff = (from, to, opts = {}) => guard('diff', async () => {
   // Neither side is schema-checked unless drawn: a diff must work on a draft.
-  const a = await read('diff', from, opts), b = await read('diff', to, opts);
+  // A refusal says which of the two it is about.
+  const one = (src, side) => read('diff', src, opts).catch((e) => { if (e.payload) e.payload.side = side; throw e; });
+  const a = await one(from, 'from'), b = await one(to, 'to');
+  // A spreadsheet has ids of its own making, so its companies are matched by name.
+  const sheets = [a, b].map((x) => x.format === 'register');
+  if (opts.align || sheets.some(Boolean)) {
+    for (const [side, x] of [['from', a], ['to', b]]) {
+      const invalid = schemaErrors(x.raw);
+      if (invalid.length) refuse({ stage: 'diff', code: 'schema-invalid', side, findings: invalid, reason: headline(invalid) });
+    }
+    [a.raw, b.raw] = align([a.raw, b.raw], sheets);
+  }
   const d = diffModels(a.raw, b.raw);
   const base = { ok: true, stage: 'diff', from_format: a.format, to_format: b.format, entities: d.entities,
-    holdings: d.holdings, attributes: d.attributes, containers: d.containers, changes: d.changes, table: d.table,
+    holdings: d.holdings, attributes: d.attributes, containers: d.containers, links: d.links, changes: d.changes, table: d.table,
     unchanged: d.unchanged, summary: d.summary };
-  if (!opts.render) return { payload: base };
-  const theme = themeFor('diff', opts.theme || b.raw.diagram?.theme, opts);
+  if (!opts.render) return { before: a.raw, after: b.raw, payload: base };
+  const theme = onSheet(themeFor('diff', opts.theme || b.raw.diagram?.theme, opts), opts.page ?? b.raw.diagram?.page ?? 'slide');
   let dg;
   try {
     dg = await diffGeometry(a.raw, b.raw, theme, { engineVersion: VERSION, title: opts.title });
@@ -431,7 +444,7 @@ export const diff = (from, to, opts = {}) => guard('diff', async () => {
       reason: headline(bad) });
   }
   const draft = bad.length > 0;
-  return { geometry: dg.geometry, svg: renderSVG(dg.geometry, { draft }), payload: { ...base, stage: 'diff-render', draft,
+  return { before: a.raw, after: b.raw, geometry: dg.geometry, svg: renderSVG(dg.geometry, { draft }), payload: { ...base, stage: 'diff-render', draft,
     theme: dg.geometry.manifest.theme, status: [...dg.status].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([id, status]) => ({ id, status })),
     compaction: dg.geometry.diagnostics.compaction,
     counts: { nodes: dg.geometry.nodes.length, labels: dg.geometry.labels.length },

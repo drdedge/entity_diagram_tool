@@ -11,7 +11,9 @@
 // page, and a page that does not fit is cut again. Same model, same pages.
 import { ownershipTree } from './tree.mjs';
 
-const DEFAULTS = { maxEntities: 20, maxLevels: 6, maxLayouts: 40 };
+const DEFAULTS = { maxLevels: 6, maxLayouts: 40 };
+/** Boxes to a page: few while the pages are few, more once there would be too many to read. */
+const roomFor = (n) => Math.max(20, Math.min(36, Math.round(n / 10)));
 const SMALLEST_GROUP = 4; // boxes below which a sub-group is not worth a page of its own
 const SHARED = 0.7; // how full a page may get by putting two sub-groups on it
 const LEGAL_FORM = /[\s,]+(designated activity company|limited|ltd\.?|plc|llp|l\.?l\.?c\.?|l\.?p\.?|inc\.?|corp\.?|corporation|gmbh( & co\.? kg)?|ag|kg|se|s\.?a\.?s\.?|s\.?a\.?|s\.?[àa]\.? ?r\.?l\.?|scsp|sca|b\.?v\.?|n\.?v\.?|s\.?r\.?l\.?|s\.?p\.?a\.?|s\.?l\.?u?\.?|a\/?s|ab|oy|dac|pte\.?( ltd\.?)?|pty\.?( ltd\.?)?|sp\. z o\.?o\.?)$/i;
@@ -34,7 +36,7 @@ function runs(items, n, weight) {
 /** `fits(model)` says, by laying it out, whether a model works as one page. Returns pages as
  * { title, model, notes }, where notes are findings about what a page leaves out. */
 export async function paginate(model, fits, opts = {}) {
-  const { maxEntities, maxLevels, maxLayouts } = { ...DEFAULTS, ...opts };
+  const { maxLevels, maxLayouts, maxEntities } = { ...DEFAULTS, maxEntities: roomFor(model.entities.length), ...opts };
   const { title } = model.diagram;
   if (model.entities.length <= 2 * maxEntities && await fits(model)) return [{ title, model, notes: [] }];
 
@@ -194,6 +196,7 @@ export async function paginate(model, fits, opts = {}) {
   };
   const branch = (id) => [id, ...kids.get(id).flatMap(branch)];
 
+  const shownLinks = new Set();
   function draw(page, numberOf, pageTitle = title) {
     const { home, heads, rests } = survey(page);
     const full = new Set(home.flatMap((id) => [id, ...beside.get(id)]));
@@ -254,7 +257,7 @@ export async function paginate(model, fits, opts = {}) {
       if (!members.length) return [];
       return [{ ...x, members: page.owner && all.has(page.owner) && !full.has(page.owner) ? [page.owner, ...members] : members }];
     });
-    const { diagram, entities, holdings: _h, groups, overlays, callouts, footnotes, annotations, pins, routes, layout_hint, collapse, ...others } = model;
+    const { diagram, entities, holdings: _h, groups, overlays, callouts, footnotes, annotations, pins, routes, layout_hint, links, ...others } = model;
     const { slide, ...target } = diagram.target ?? {};
     const result = { diagram: { ...diagram, title: pageTitle, ...(diagram.target ? { target } : {}) }, entities: [...out.values()], holdings, ...others };
 
@@ -271,6 +274,8 @@ export async function paginate(model, fits, opts = {}) {
     if (keptOverlays.length) result.overlays = keptOverlays;
     const keptCallouts = (callouts ?? []).filter((c) => full.has(c.target));
     if (keptCallouts.length) result.callouts = keptCallouts;
+    const keptLinks = (links ?? []).filter((l) => out.has(l.from) && out.has(l.to));
+    if (keptLinks.length) { result.links = keptLinks; for (const l of keptLinks) shownLinks.add(l); }
     const cited = new Set(result.entities.flatMap((e) => e.footnotes ?? []));
     const keptNotes = (footnotes ?? []).filter((f) => cited.has(f.id));
     if (keptNotes.length) result.footnotes = keptNotes;
@@ -299,12 +304,15 @@ export async function paginate(model, fits, opts = {}) {
     if (page.rest || page.roots.length > 2) return page.owner ? `companies owned by ${g.byId.get(page.owner).name}` : 'other companies';
     return page.roots.map(groupName).join(' and ');
   };
-  return pages.map((page, i) => {
+  const drawn = pages.map((page, i) => {
     const where = `(page ${i + 1} of ${pages.length})`;
     const long = `${title} — ${caption(page, i)} ${where}`;
     const pageTitle = long.length <= 120 ? long : i === 0 ? `${title} ${where}` : `${caption(page, i)} ${where}`.replace(/^./, (c) => c.toUpperCase());
-    const { model: drawn, hidden } = draw(page, (id) => homeOf.get(id), pageTitle);
-    return { title: pageTitle, model: drawn, notes: hidden.map((x) => ({ code: 'group-not-on-page', severity: 'warn', subject: x.id,
+    const { model: made, hidden } = draw(page, (id) => homeOf.get(id), pageTitle);
+    return { title: pageTitle, model: made, notes: hidden.map((x) => ({ code: 'group-not-on-page', severity: 'warn', subject: x.id,
       message: `"${x.label}" is not marked on page ${i + 1}, because a summary box there stands for companies both inside and outside it. It is marked on the pages that show those companies.` })) };
   });
+  const lost = (model.links ?? []).filter((l) => !shownLinks.has(l));
+  if (lost.length) drawn[0].notes.push({ code: 'link-not-on-page', severity: 'warn', subject: lost[0].from, message: `${lost.length === 1 ? 'A loan or other link is' : `${lost.length} loans or other links are`} not shown, because the companies are on different pages: ${lost.slice(0, 5).map((l) => `${g.byId.get(l.from)?.name} to ${g.byId.get(l.to)?.name}`).join('; ')}.` });
+  return drawn;
 }

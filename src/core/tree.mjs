@@ -53,3 +53,16 @@ export function effectiveFrom(top, g) {
   for (const id of lost) share.set(id, null);
   return share;
 }
+
+/**
+ * A model with the share `diagram.effective` holds in each company written on the company.
+ * It is worked out on the whole group, so that it stays right when part of it is drawn.
+ */
+export function withEffective(raw) {
+  const { effective, ...diagram } = raw.diagram ?? {};
+  if (!effective) return raw;
+  const g = buildGraph(raw);
+  if (!g.byId.has(effective)) return { ...raw, diagram };
+  const share = effectiveFrom(effective, g);
+  return { ...raw, diagram: { ...diagram, effective_of: g.byId.get(effective).name }, entities: raw.entities.map((e) => (share.has(e.id) ? { ...e, effective: share.get(e.id) } : e)) };
+}
