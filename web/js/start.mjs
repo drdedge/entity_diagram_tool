@@ -277,7 +277,8 @@ export function draw() {
       S.boot.binned ? h('button.place', { type: 'button', key: 'bin', onclick: bin }, icon('trash'), h('span', 'Bin'), h('small', String(S.boot.binned))) : null,
       h('i.grow'),
       saving ? h(`button.place${saving.blocked ? '.warn-text' : ''}`, { type: 'button', key: 'where', onclick: whereSaved }, icon(saving.blocked ? 'alert' : 'folder'), h('span', 'Where charts are saved')) : null,
-      S.boot.person ? h('div.who', icon('people'), h('span', S.boot.person)) : null),
+      S.boot.person ? h('div.who', icon('people'), h('span', S.boot.person)) : null,
+      S.boot.kept ? h('div.who', icon('folder'), h('span', S.boot.kept === 'browser' ? 'Kept in this browser only' : 'Kept until you close this page')) : null),
     h('div.listing', start
       ? h('div.first', { key: 'first' }, h('h1', 'Make an ownership chart for PowerPoint'), h('div.drop', icon('upload', 20), h('p', 'Drop an Excel or CSV file here, or'), ways, h('button.link', { type: 'button', onclick: example }, 'Download an example spreadsheet')), h('h2', 'Or start from an example'), examples())
       : [h('header', { key: 'head' }, h('h1', here.label),
