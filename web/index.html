@@ -13,6 +13,7 @@
   <div id="editor" hidden>
     <header id="topbar">
       <button id="btnHome" class="icon-btn" type="button" aria-label="All charts" title="All charts"></button>
+      <i class="slash"></i>
       <div id="titleBox"></div>
       <span id="saveState" role="status"></span>
       <div class="cluster">
@@ -51,7 +52,7 @@
       <aside id="panel" aria-label="Side panel">
         <div id="tabs" role="tablist" aria-label="Side panel">
           <button type="button" role="tab" id="tab-details" aria-controls="pane-details">Details</button>
-          <button type="button" role="tab" id="tab-table" aria-controls="pane-table">Table</button>
+          <button type="button" role="tab" id="tab-table" aria-controls="pane-table">Table <span id="tableCount" class="count"></span></button>
           <button type="button" role="tab" id="tab-layouts" aria-controls="pane-layouts">Design</button>
           <button type="button" role="tab" id="tab-checks" aria-controls="pane-checks">Checks <span id="checksCount" class="count"></span></button>
           <button type="button" id="btnClosePanel" class="icon-btn" aria-label="Close the side panel" title="Close"></button>

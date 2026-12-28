@@ -100,7 +100,7 @@ function settings() {
       const own = S.boot.templates.find((t) => t === `${v.split('@')[0]}.potx`);
       set({ theme: v, target: { template: own ?? null } });
     })) : null,
-    h('button.small', { type: 'button', key: 'chart:upload', onclick: () => $('pane-layouts').querySelector('[data-key="chart:file"]').click() }, icon('upload'), 'Use my PowerPoint template…'), upload,
+    h('button.quiet', { type: 'button', key: 'chart:upload', onclick: () => $('pane-layouts').querySelector('[data-key="chart:file"]').click() }, icon('upload'), 'Use my PowerPoint template…'), upload,
     more('chart:more', 'Percentages, numbers and card size', [
       [label !== 'grey-100' && `100% labels: ${LABELS.find(([v]) => v === label)?.[1].toLowerCase()}`, pills('chart:labels', '100% labels', LABELS, label, (v) => set({ label_policy: v }))],
       [inCard && '% in the card', pills('chart:pos', 'Show the %', [['line', 'On the line'], ['box', 'In the card']], inCard ? 'box' : 'line', (v) => set({ pct_position: v === 'line' ? null : v }))],

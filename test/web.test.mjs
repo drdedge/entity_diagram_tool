@@ -5,6 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import YAML from 'yaml';
 import { sameThings } from '../src/core/patch.mjs';
 import { rowsOf, rowsToPatch, parseCells, readColumns, toRegister, countryCode } from '../web/js/rows.mjs';
+import { factsOf } from '../web/js/facts.mjs';
 import { parsePct, equalShares } from '../web/js/words.mjs';
 
 const sample = async (name) => YAML.parse(await readFile(new URL(`../samples/${name}`, import.meta.url), 'utf8'));
@@ -66,4 +67,14 @@ test('nothing on the page loads from elsewhere or writes data as markup', async 
     assert.doesNotMatch(text.replace(/https?:\/\/www\.w3\.org\S*/g, ''), /https?:\/\//, f);
     assert.doesNotMatch(text, /innerHTML\s*=[^=]|insertAdjacentHTML|outerHTML|\beval\(|new Function/, f);
   }
+});
+
+test('what is in a chart is counted, even one that owns itself in a circle', () => {
+  const co = (id, jurisdiction, role) => ({ id, name: id, ...(jurisdiction && { jurisdiction }), ...(role && { tags: [role] }) }), own = (parent, child) => ({ parent, child, pct: 100 });
+  const f = factsOf({ entities: [co('a', 'GB'), co('b', 'LU', 'Borrower'), co('c', 'GB', 'Guarantor'), co('d', null, 'Guarantor')], holdings: [own('a', 'b'), own('b', 'c'), own('a', 'd')] });
+  assert.deepEqual([f.companies, f.levels, f.borrowers, f.guarantors], [4, 3, 1, 2]);
+  assert.deepEqual(f.countries, [['GB', ['a', 'c']], ['LU', ['b']]]);
+  assert.deepEqual(f.roles, [['Borrower', ['b']], ['Guarantor', ['c', 'd']]]);
+  assert.equal(factsOf({ entities: [co('a'), co('b')], holdings: [own('a', 'b'), own('b', 'a')] }).levels, 2);
+  assert.equal(factsOf({ entities: [co('a')] }).levels, 1);
 });

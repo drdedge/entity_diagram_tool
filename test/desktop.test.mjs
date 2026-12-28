@@ -37,6 +37,10 @@ test('charts are kept in Documents, by the day they were made', { timeout: 60_00
   writeFileSync(join(charts, `${name}.pptx`), 'worked on since');
   assert.equal((await ask('/api/export', { path: chart.path, save: true })).saved, `charts/${name} 2.pptx`);
   assert.equal(readFileSync(join(charts, `${name}.pptx`), 'utf8'), 'worked on since');
+
+  await app('stop');
+  assert.equal(JSON.parse(await app('status')).running, false);
+  rmSync(data, { recursive: true }); // on Windows this fails while the program is still there
 });
 
 test('where Documents cannot be written to, charts are kept with the program and the app is told', { timeout: 60_000 }, async (t) => {
