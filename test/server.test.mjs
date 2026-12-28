@@ -110,3 +110,20 @@ test('a hostile chart cannot stall the server', async () => {
   await slow;
   assert.equal((await post('/api/open', { path: SAMPLE })).status, 200);
 });
+
+test('two versions are compared, and a file can be one of them', async () => {
+  const doc = await copy('Compared');
+  const [top] = doc.model.entities;
+  const later = structuredClone(doc.model); later.entities[0].name = 'Renamed Limited';
+  const file = { name: 'later.json', data: Buffer.from(JSON.stringify(later)).toString('base64') };
+  const r = (await post('/api/compare', { from: doc.path, to: file })).body;
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.changes, [{ type: 'changed', id: top.id, title: 'Renamed Limited', lines: [`Renamed from ${top.name}`] }]);
+  assert.ok(r.geometry.nodes.length);
+  assert.deepEqual((await post('/api/compare', { from: doc.path, to: doc.path })).body.changes, []);
+  assert.equal((await post('/api/compare/deck', { from: doc.path, to: file })).body.subarray(0, 2).toString(), 'PK');
+  assert.equal((await post('/api/compare', { from: doc.path, to: { name: 'x.exe', data: '' } })).status, 400);
+  assert.equal((await post('/api/compare', { from: doc.path, to: '../package.json' })).status, 400);
+  const bad = (await post('/api/compare', { from: doc.path, to: { name: 'bad.csv', data: Buffer.from('Colour,Size\nred,4\n').toString('base64') } })).body;
+  assert.deepEqual([bad.ok, bad.side], [false, 'to']);
+});

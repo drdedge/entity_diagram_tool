@@ -13,6 +13,7 @@ import { createPool } from './pool.mjs';
 import { createStore, StoreError, revOf } from './store.mjs';
 import { createAssets } from './assets.mjs';
 import { assist } from './assist.mjs';
+import { alignIds, fillIn, describe } from './compare.mjs';
 
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const gz = promisify(gzip);
@@ -106,14 +107,15 @@ async function adopt(source, title) {
   return { ...await open({ path }), imported: { format: made.payload.format, counts: made.payload.counts, findings: made.payload.findings } };
 }
 
-const importFile = ({ name, data, title }) => {
+/** A file sent as base64, if it is of a kind that can be read. */
+function uploaded({ name, data }) {
   if (typeof name !== 'string' || !/\.(yaml|yml|json|csv|tsv|xlsx)$/i.test(name)) {
     deny(400, 'unsupported-file', 'choose an Excel (.xlsx), CSV, YAML or JSON file');
   }
   if (typeof data !== 'string') deny(400, 'bad-body', 'data must be base64');
-  const bytes = Buffer.from(data, 'base64');
-  return adopt({ name, bytes }, title);
-};
+  return { name, bytes: Buffer.from(data, 'base64') };
+}
+const importFile = ({ title, ...file }) => adopt(uploaded(file), title);
 
 const createChart = ({ title, text }) => {
   if (typeof text !== 'string') deny(400, 'bad-body', 'text must be a string');
@@ -127,15 +129,43 @@ async function duplicate({ path, title }) {
 
 async function remove({ path }) { await store.remove(path); return { ok: true }; }
 
-async function compare({ from, to }) {
-  const [a, b] = await Promise.all([store.read(from), store.read(to)]);
-  const src = (d) => ({ name: d.file, text: d.text, bytes: d.bytes });
-  const r = await pool.run('diff', src(a), src(b), { render: true, draft: true });
-  return { ...r.payload, svg: r.svg };
+/** One side of a comparison: a chart kept here, or a file sent with the request. */
+async function version(given, side) {
+  const src = given && typeof given === 'object' ? uploaded(given) : await store.read(given);
+  const made = await pool.run('create', { name: src.file ?? src.name, text: src.text, bytes: src.bytes });
+  if (!made.yaml) return { refused: { ...made.payload, ok: false, side } };
+  return { model: made.model, sheet: /\.(csv|tsv|xlsx)$/i.test(src.file ?? src.name) };
+}
+async function versions({ from, to }) {
+  const [a, b] = await Promise.all([version(from, 'from'), version(to, 'to')]);
+  if (a.refused || b.refused) return a.refused ?? b.refused;
+  let before = a.model, after = alignIds(a.model, b.model);
+  if (a.sheet && !b.sheet) before = fillIn(before, after); else if (b.sheet && !a.sheet) after = fillIn(after, before);
+  return { ok: true, before, after, outlines: !a.sheet === !b.sheet, src: [before, after].map((m) => ({ name: 'version.json', text: JSON.stringify(m) })) };
+}
+
+/** What changed between two versions, in words and drawn as one chart. */
+async function compare(body) {
+  const v = await versions(body);
+  if (!v.ok) return v;
+  const changes = describe(v.before, v.after, v);
+  const r = await pool.run('diff', ...v.src, { render: true, draft: true });
+  const about = (m) => ({ title: m.diagram?.title, as_at: m.diagram?.as_at });
+  return { ok: true, from: about(v.before), to: about(v.after), changes, geometry: r.geometry ?? null, draft: !!r.payload.draft,
+    reason: r.geometry ? undefined : r.payload.reason };
+}
+async function compareDeck(body) {
+  const v = await versions(body);
+  if (!v.ok) return v;
+  const [a, b] = v.src;
+  const r = await pool.run('diffDeck', a, { ...b, model: v.after }, {});
+  if (!r.bytes) return { ...r.payload, ok: false };
+  return { file: Buffer.from(r.bytes), type: PPTX, name: fileName(`${v.after.diagram?.title || 'chart'} - what changed`, 'pptx') };
 }
 
 /* ---------------------------------------------------------------- export -- */
 
+const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const fileName = (title, ext) => `${String(title || 'chart').normalize('NFC').replace(/[^\p{L}\p{N} ()&+.-]+/gu, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'chart'}.${ext}`;
 
 /** A file to download, or a JSON refusal. */
@@ -156,8 +186,7 @@ async function exportFile({ path, format = 'pptx', draft = false, split = false,
   const r = await pool.run('export', src, { draft: !!draft, split: !!split, slide: Number.isInteger(slide) ? slide : undefined,
     into: typeof into === 'string' ? Buffer.from(into, 'base64') : undefined });
   if (!r.bytes) return r.payload;
-  return { file: Buffer.from(r.bytes), type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    name: fileName(r.model.diagram?.title, 'pptx') };
+  return { file: Buffer.from(r.bytes), type: PPTX, name: fileName(r.model.diagram?.title, 'pptx') };
 }
 
 /* ---------------------------------------------------------------- brand --- */
@@ -196,7 +225,8 @@ const GET = {
 const POST = {
   '/api/open': open, '/api/edit': edit, '/api/save': save, '/api/preview': preview,
   '/api/create': createChart, '/api/import': importFile, '/api/duplicate': duplicate, '/api/delete': remove,
-  '/api/compare': compare, '/api/export': exportFile, '/api/template': addTemplate, '/api/assist': ask,
+  '/api/compare': compare, '/api/compare/deck': compareDeck,
+  '/api/export': exportFile, '/api/template': addTemplate, '/api/assist': ask,
 };
 
 /* ---------------------------------------------------------------- static -- */

@@ -1,0 +1,47 @@
+// Comparing two versions: matching companies by name, and saying what changed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { alignIds, fillIn, describe } from '../server/compare.mjs';
+
+const chart = (names, held, more = {}) => ({ diagram: { title: 'T' }, entities: Object.entries(names).map(([id, name]) => ({ id, name })),
+  holdings: held.map(([parent, child, pct]) => ({ parent, child, pct })), ...more });
+const june = () => chart({ 'company-1': 'Top Limited', 'company-2': 'Mid Limited', 'company-3': 'Op GmbH' }, [['company-1', 'company-2', 100], ['company-2', 'company-3', 100]],
+  { overlays: [{ id: 'perimeter-1', label: 'Obligors', members: ['company-2', 'company-3'] }] });
+
+test('the same names under other ids are the same companies', () => {
+  const sept = chart({ 'company-1': 'Mid Ltd.', 'company-2': 'TOP  LIMITED', 'op-gmbh': 'Op GmbH', 'company-3': 'New SA' }, [['company-2', 'company-1', 100], ['company-1', 'op-gmbh', 60]],
+    { overlays: [{ id: 'x', label: 'Obligors', members: ['company-1'] }] });
+  const m = alignIds(june(), sept);
+  assert.deepEqual(m.entities.map((e) => e.id).slice(0, 3), ['company-2', 'company-1', 'company-3']);
+  assert.ok(!['company-1', 'company-2', 'company-3'].includes(m.entities[3].id));
+  assert.equal(m.overlays[0].id, 'perimeter-1');
+  assert.equal(new Set(m.entities.map((e) => e.id)).size, 4);
+});
+
+test('a company renamed in the same chart is a rename; two unrelated charts are not', () => {
+  const later = june(); later.entities[2].name = 'Op Deutschland GmbH';
+  assert.deepEqual(describe(june(), alignIds(june(), later)), [{ type: 'changed', id: 'company-3', title: 'Op Deutschland GmbH', lines: ['Renamed from Op GmbH'] }]);
+  const other = chart({ 'company-1': 'Alder plc', 'company-2': 'Birch plc' }, [['company-1', 'company-2', 100]]);
+  assert.deepEqual(describe(june(), alignIds(june(), other)).map((r) => r.type).sort(), ['added', 'added', 'removed', 'removed', 'removed', 'removed']);
+});
+
+test('changes are told company by company', () => {
+  const later = june();
+  later.entities.push({ id: 'jv', name: 'JV Limited' });
+  later.entities[1].tags = ['Borrower']; later.entities[1].jurisdiction = 'GB';
+  later.holdings = [{ parent: 'company-1', child: 'company-2', pct: 80 }, { parent: 'company-1', child: 'company-3', pct: 100 }, { parent: 'company-2', child: 'jv', pct: 50 }];
+  later.overlays[0].members = ['company-2', 'jv'];
+  assert.deepEqual(describe(june(), later).map((r) => [r.type, r.title, ...r.lines]), [
+    ['added', 'JV Limited', 'Owned by Mid Limited (50%)'],
+    ['changed', 'Mid Limited', 'Top Limited: 100% → 80%', 'Country: none → United Kingdom', 'Role: none → Borrower'],
+    ['changed', 'Op GmbH', 'Moved from Mid Limited to Top Limited (100%)'],
+    ['changed', 'Obligors', 'Joined: JV Limited', 'Left: Op GmbH']]);
+  assert.deepEqual(describe(june(), june()), []);
+});
+
+test('what a spreadsheet cannot say does not count as removed', () => {
+  const full = june(); full.entities[2].tags = ['Guarantor'];
+  const sheet = chart({ a: 'Top Limited', b: 'Mid Limited' }, [['a', 'b', 100]]);
+  const rows = describe(full, fillIn(alignIds(full, sheet), full));
+  assert.deepEqual(rows.map((r) => [r.type, r.title]), [['removed', 'Op GmbH']]);
+});
