@@ -1,14 +1,14 @@
 // Themes and PowerPoint templates: the built-in ones plus any the workspace adds.
 // Names from a model are looked up in these two folders only, never used as paths.
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
+import { createFolders } from './folders.mjs';
 import { loadTheme } from '../src/core/theme.mjs';
 
 const DEFAULT_TEMPLATE = 'house-deck.potx';
 
 export function createAssets({ root, dataDir }) {
-  const themeDirs = [join(dataDir, 'themes'), join(root, 'themes')];
-  const templateDirs = [join(dataDir, 'templates'), join(root, 'templates')];
+  const { themeDirs, templateDirs, themes, templates } = createFolders({ root, dataDir });
   const cache = new Map();
 
   function theme(pin = 'house-default@1.0') {
@@ -31,10 +31,5 @@ export function createAssets({ root, dataDir }) {
     return readFileSync(join(dir, file));
   }
 
-  const list = (dirs, re) => [...new Set(dirs.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => re.test(f)) : [])))].sort();
-  return {
-    theme, template,
-    themes: () => list(themeDirs, /\.yaml$/).map((f) => f.replace(/\.yaml$/, '')),
-    templates: () => list(templateDirs, /\.(potx|pptx)$/i),
-  };
+  return { theme, template, themes, templates };
 }

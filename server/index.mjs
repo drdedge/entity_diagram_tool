@@ -11,19 +11,20 @@ import { promisify } from 'node:util';
 import { config, ROOT } from './config.mjs';
 import { createPool } from './pool.mjs';
 import { createStore, StoreError, revOf } from './store.mjs';
-import { createAssets } from './assets.mjs';
+import { createFolders } from './folders.mjs';
 import { assist } from './assist.mjs';
 import { countryCode } from '../web/js/rows.mjs';
-import { alignIds, fillIn, describe } from './compare.mjs';
 
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const gz = promisify(gzip);
 
 const shared = { root: ROOT, dataDir: config.dataDir };
 const store = await createStore(config);
-const assets = createAssets(shared);
+const folders = createFolders(shared);
 const pool = createPool({ size: config.workers, timeoutMs: config.jobTimeoutMs, workerData: shared });
 
+/** What the engine needs to know of a stored chart or an uploaded file. */
+const sourceOf = ({ name, text, bytes }) => ({ name, text, bytes });
 const REGISTER = /\.(csv|tsv|xlsx)$/i;
 const deny = (status, code, reason) => { throw new StoreError(status, code, reason); };
 
@@ -65,10 +66,10 @@ async function edit({ path, rev, patch }) {
   const doc = await store.read(path);
   if (doc.readOnly) deny(403, 'read-only', 'samples cannot be changed; make a copy first');
   if (doc.rev !== rev) deny(409, 'conflict', 'this chart was changed somewhere else since you opened it');
-  const { patched, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
-  if (!laid) return { ...patched.payload, ok: false };
-  const saved = await store.save(path, rev, patched.yaml);
-  return { ...view({ ...saved, text: patched.yaml }, laid), applied: patched.payload.applied, change: patched.payload.change };
+  const { yaml, payload, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
+  if (!laid) return { ...payload, ok: false };
+  const saved = await store.save(path, rev, yaml);
+  return { ...view({ ...saved, text: yaml }, laid), applied: payload.applied, change: payload.change };
 }
 
 /** Replace the whole text: undo, redo and the source view. */
@@ -86,8 +87,8 @@ async function save({ path, rev, text }) {
 async function preview({ path, layout_hint: hint, patch }) {
   const doc = await store.read(path);
   if (patch) {
-    const { patched, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
-    return laid ? { ok: true, geometry: laid.geometry, payload: laid.payload } : { ...patched.payload, ok: false };
+    const { payload, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
+    return laid ? { ok: true, geometry: laid.geometry, payload: laid.payload } : { ...payload, ok: false };
   }
   const register = REGISTER.test(doc.file);
   const laid = await layOut(doc.file, register ? doc.bytes : undefined, doc.text, hint);
@@ -109,7 +110,7 @@ async function adopt(source, title) {
   if (countries.length) tidy.entities = countries;
   if (Object.keys(tidy).length) {
     const r = await pool.run('edit', { name: 'new.yaml', text }, tidy);
-    if (r.patched.yaml) text = r.patched.yaml;
+    if (r.yaml) text = r.yaml;
   }
   const { path } = await store.create(name, text);
   return { ...await open({ path }), imported: { format: made.payload.format, counts: made.payload.counts, findings: made.payload.findings } };
@@ -138,37 +139,14 @@ async function duplicate({ path, title }) {
 async function remove({ path }) { await store.remove(path); return { ok: true }; }
 
 /** One side of a comparison: a chart kept here, or a file sent with the request. */
-async function version(given, side) {
-  const src = given && typeof given === 'object' ? uploaded(given) : await store.read(given);
-  const made = await pool.run('create', { name: src.file ?? src.name, text: src.text, bytes: src.bytes });
-  if (!made.yaml) return { refused: { ...made.payload, ok: false, side } };
-  return { model: made.model, sheet: REGISTER.test(src.file ?? src.name) };
-}
-async function versions({ from, to }) {
-  const [a, b] = await Promise.all([version(from, 'from'), version(to, 'to')]);
-  if (a.refused || b.refused) return a.refused ?? b.refused;
-  let before = a.model, after = alignIds(a.model, b.model);
-  if (a.sheet && !b.sheet) before = fillIn(before, after); else if (b.sheet && !a.sheet) after = fillIn(after, before);
-  return { ok: true, before, after, outlines: !a.sheet === !b.sheet, src: [before, after].map((m) => ({ name: 'version.json', text: JSON.stringify(m) })) };
-}
+const version = (given) => (given && typeof given === 'object' ? uploaded(given) : store.read(given));
+const versions = ({ from, to }) => Promise.all([from, to].map(async (side) => sourceOf(await version(side))));
 
-/** What changed between two versions, in words and drawn as one chart. */
-async function compare(body) {
-  const v = await versions(body);
-  if (!v.ok) return v;
-  const changes = describe(v.before, v.after, v);
-  const r = await pool.run('diff', ...v.src, { render: true, draft: true });
-  const about = (m) => ({ title: m.diagram?.title, as_at: m.diagram?.as_at });
-  return { ok: true, from: about(v.before), to: about(v.after), changes, geometry: r.geometry ?? null, draft: !!r.payload.draft,
-    reason: r.geometry ? undefined : r.payload.reason };
-}
+const compare = async (body) => pool.run('compare', ...await versions(body));
 async function compareDeck(body) {
-  const v = await versions(body);
-  if (!v.ok) return v;
-  const [a, b] = v.src;
-  const r = await pool.run('diffDeck', a, { ...b, model: v.after }, {});
+  const r = await pool.run('compareDeck', ...await versions(body));
   if (!r.bytes) return { ...r.payload, ok: false };
-  return { file: Buffer.from(r.bytes), type: PPTX, name: fileName(`${v.after.diagram?.title || 'chart'} - what changed`, 'pptx') };
+  return { file: r.bytes, type: PPTX, name: fileName(`${r.title || 'chart'} - what changed`, 'pptx') };
 }
 
 /* ---------------------------------------------------------------- export -- */
@@ -179,7 +157,7 @@ const fileName = (title, ext) => `${String(title || 'chart').normalize('NFC').re
 /** A file to download, or a JSON refusal. */
 async function exportFile({ path, format = 'pptx', draft = false, split = false, into, slide }) {
   const doc = await store.read(path);
-  const src = { name: doc.file, text: doc.text, bytes: doc.bytes };
+  const src = sourceOf(doc);
   if (format === 'yaml') {
     const r = await pool.run('create', src);
     if (!r.yaml) return { ...r.payload, ok: false };
@@ -188,13 +166,13 @@ async function exportFile({ path, format = 'pptx', draft = false, split = false,
   if (format === 'svg') {
     const r = await pool.run('render', src, { draft: !!draft });
     if (!r.svg) return r.payload;
-    return { file: Buffer.from(r.svg), type: 'image/svg+xml', name: fileName(r.model.diagram?.title, 'svg') };
+    return { file: Buffer.from(r.svg), type: 'image/svg+xml', name: fileName(r.title, 'svg') };
   }
   if (format !== 'pptx') deny(400, 'bad-format', 'format must be pptx, svg or yaml');
   const r = await pool.run('export', src, { draft: !!draft, split: !!split, slide: Number.isInteger(slide) ? slide : undefined,
     into: typeof into === 'string' ? Buffer.from(into, 'base64') : undefined });
   if (!r.bytes) return r.payload;
-  return { file: Buffer.from(r.bytes), type: PPTX, name: fileName(r.model.diagram?.title, 'pptx') };
+  return { file: r.bytes, type: PPTX, name: fileName(r.title, 'pptx') };
 }
 
 /* ---------------------------------------------------------------- brand --- */
@@ -216,7 +194,7 @@ async function addTemplate({ name, data }) {
 
 async function bootstrap() {
   const [charts, samples] = await Promise.all([store.charts(), store.samples()]);
-  return { ok: true, version: VERSION, charts, samples, themes: assets.themes(), templates: assets.templates(),
+  return { ok: true, version: VERSION, charts, samples, themes: folders.themes(), templates: folders.templates(),
     assist: { enabled: !!config.assistKey } };
 }
 
@@ -228,7 +206,7 @@ async function ask({ path, finding }) {
 
 const GET = {
   '/api/bootstrap': bootstrap,
-  '/api/theme': (q) => ({ ok: true, theme: assets.theme(q.get('pin') || undefined) }),
+  '/api/theme': async (q) => ({ ok: true, theme: await pool.run('theme', q.get('pin') || undefined) }),
 };
 const POST = {
   '/api/open': open, '/api/edit': edit, '/api/save': save, '/api/preview': preview,
