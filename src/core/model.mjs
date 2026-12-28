@@ -10,7 +10,10 @@ import addFormats from 'ajv-formats';
 import { resolveBadges } from './theme.mjs';
 
 export const MODEL_SCHEMA = JSON.parse(readFileSync(new URL('../../schemas/model.schema.json', import.meta.url), 'utf8'));
-const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
+// The schemas ship with the code, and a test checks that they are valid, so that is not
+// done again at every start.
+export const AJV_OPTIONS = { allErrors: true, strict: false, verbose: true, meta: false, validateSchema: false };
+const ajv = new Ajv(AJV_OPTIONS);
 addFormats(ajv);
 const validate = ajv.compile(MODEL_SCHEMA);
 
