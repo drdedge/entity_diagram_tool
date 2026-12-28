@@ -91,6 +91,36 @@ test('cross-site, rebinding and malformed requests are refused', async () => {
   assert.equal(await raw({ path: '/healthz' }), 200);
 });
 
+test('the page names all its modules, at addresses that can be kept for good', async () => {
+  const res = await fetch(`${base}/`), html = await res.text();
+  assert.equal(res.headers.get('cache-control'), 'no-cache');
+  const { version } = /src="(?<version>\/v-[0-9a-f]{12})\/app\.mjs"/.exec(html).groups;
+  const named = new Set([...html.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]));
+  const seen = new Set(), later = new Set();
+  const follow = async (url) => {
+    if (seen.has(url)) return;
+    seen.add(url);
+    const file = await fetch(base + url), text = await file.text();
+    assert.equal(file.status, 200, url);
+    assert.match(file.headers.get('cache-control'), /immutable/, url);
+    assert.ok(url.startsWith(version), url);
+    for (const [, lazy, from] of text.matchAll(/(?:from |^import |(import\())'([./][^']+)'/gm)) {
+      const to = new URL(from, base + url).pathname;
+      if (lazy) later.add(to); else await follow(to);
+    }
+  };
+  await follow(`${version}/app.mjs`);
+  assert.deepEqual([...named].sort(), [...seen].sort());
+  for (const url of later) assert.equal((await fetch(base + url)).status, 200, url);
+  // A page from before an update, and anyone asking for the plain address, must check each time.
+  for (const url of ['/app.mjs', '/v-000000000000/app.mjs']) {
+    const old = await fetch(base + url);
+    assert.equal(old.headers.get('cache-control'), 'no-cache');
+    assert.equal((await fetch(base + url, { headers: { 'if-none-match': old.headers.get('etag') } })).status, 304);
+  }
+  assert.equal((await fetch(`${base}${version}/server/index.mjs`)).status, 404);
+});
+
 test('downloads carry the chart title as the file name', async () => {
   const doc = await copy('Project Ünïcode – Structure');
   const svg = await post('/api/export', { path: doc.path, format: 'svg' });
@@ -109,4 +139,27 @@ test('a hostile chart cannot stall the server', async () => {
   assert.ok(performance.now() - t < 500);
   await slow;
   assert.equal((await post('/api/open', { path: SAMPLE })).status, 200);
+});
+
+test('two versions are compared, and a file can be one of them', async () => {
+  const doc = await copy('Compared');
+  const [top] = doc.model.entities;
+  const later = structuredClone(doc.model); later.entities[0].name = 'Renamed Limited';
+  const file = { name: 'later.json', data: Buffer.from(JSON.stringify(later)).toString('base64') };
+  const r = (await post('/api/compare', { from: doc.path, to: file })).body;
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.changes, [{ type: 'changed', id: top.id, title: 'Renamed Limited', lines: [`Renamed from ${top.name}`] }]);
+  assert.ok(r.geometry.nodes.length);
+  assert.deepEqual((await post('/api/compare', { from: doc.path, to: doc.path })).body.changes, []);
+  assert.equal((await post('/api/compare/deck', { from: doc.path, to: file })).body.subarray(0, 2).toString(), 'PK');
+  assert.equal((await post('/api/compare', { from: doc.path, to: { name: 'x.exe', data: '' } })).status, 400);
+  assert.equal((await post('/api/compare', { from: doc.path, to: '../package.json' })).status, 400);
+  const bad = (await post('/api/compare', { from: doc.path, to: { name: 'bad.csv', data: Buffer.from('Colour,Size\nred,4\n').toString('base64') } })).body;
+  assert.deepEqual([bad.ok, bad.side], [false, 'to']);
+});
+
+test('countries spelled out in a spreadsheet become the codes cards show', async () => {
+  const data = Buffer.from('Company,Country,Owned by,%\nA Limited,United Kingdom,,\nB SAS,France,A Limited,100\nC Limited,uk,A Limited,100\nD,Atlantis,A Limited,100\n').toString('base64');
+  const made = (await post('/api/import', { name: 'countries.csv', data })).body;
+  assert.deepEqual(made.model.entities.map((e) => e.jurisdiction), ['GB', 'FR', 'GB', 'Atlantis']);
 });

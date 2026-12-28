@@ -10,7 +10,7 @@ import * as gestures from './gestures.mjs';
 
 const PT = 4 / 3; // CSS pixels in a point
 export const view = { x: 0, y: 0, k: 1, fitted: true };
-let viewport, stage, paper, overlay, shown = null, frame = 0;
+let viewport, stage, paper, overlay, shown = null, carried = null, frame = 0;
 
 /* ------------------------------------------------------------------ zoom -- */
 function applyView() {
@@ -59,7 +59,7 @@ export function screenBox(type, id) {
   if (type === 'node') b = cardOf(id);
   else if (type === 'edge') {
     b = g.labels.find((l) => l.edge === id) ?? g.nodes.flatMap((n) => n.badges ?? []).find((x) => x.edge === id);
-    if (!b) { const p = g.edges.find((e) => e.id === id)?.points?.at(-1); if (p) b = { x: p.x - 12, y: p.y - 16, w: 24, h: 12 }; }
+    if (!b) { const p = g.edges.find((e) => e.id === id)?.points?.at(-1); if (p) b = { x: p.x - 12, y: p.y - 22, w: 24, h: 12 }; }
   } else if (type === 'title') { b = g.furniture?.title; slide = true; }
   if (!b) return null;
   const s = slide ? 1 : t.scale, k = view.k * PT;
@@ -78,23 +78,54 @@ export function reveal(type, id) {
 }
 
 /* --------------------------------------------------------------- drawing -- */
-function paint(geo) { paper.replaceChildren(parseSVG(renderSVG(geo))); }
+// The renderer writes one element to a line. So while a drawing keeps the same elements, as
+// it does through an animation and after most edits, only the lines that differ are touched;
+// anything else is parsed afresh.
+let lines = [], drawnBy = []; // what is on screen, and the element each line made
+function paint(geo) {
+  const text = renderSVG(geo), next = text.split('\n');
+  if (next.length !== lines.length || !next.every((line, i) => line === lines[i] || retouch(drawnBy[i], lines[i], line))) {
+    const svg = parseSVG(text), all = [svg, ...svg.querySelectorAll('*')];
+    paper.replaceChildren(svg);
+    drawnBy = next.map((line) => (/^<\w/.test(line) ? all.shift() : null));
+  }
+  lines = next;
+}
+const ELEMENT = /^<(\w+)((?: [\w-]+="[^"&]*")*)(?:\/>|>(?:([^<]*)<\/\1>)?)$/;
+/** Turn the element that `was` made into the one `now` would make. False if that takes more
+ * than changing values and words. */
+function retouch(el, was, now) {
+  const a = ELEMENT.exec(was), b = el && ELEMENT.exec(now);
+  if (!a || !b || a[1] !== b[1] || (a[3] === undefined) !== (b[3] === undefined)) return false;
+  if (a[2] !== b[2]) {
+    const old = a[2].split('"'), fresh = b[2].split('"'); // name=, value, name=, value…
+    if (old.length !== fresh.length || old.some((x, i) => i % 2 === 0 && x !== fresh[i])) return false;
+    for (let i = 1; i < fresh.length; i += 2) if (old[i] !== fresh[i]) el.setAttribute(fresh[i - 1].slice(1, -1), fresh[i]);
+  }
+  if (a[3] === b[3]) return true;
+  if (b[3].includes('&')) return false; // an escaped character, which the parser had better read
+  el.textContent = b[3];
+  return true;
+}
 
+const shifted = (geo, { ids, dx, dy }) => ({ ...geo, nodes: geo.nodes.map((n) => (!ids.includes(n.id) ? n : { ...n, x: n.x + dx, y: n.y + dy,
+  text: { ...n.text, top: n.text.top + dy }, badges: (n.badges ?? []).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })) })) });
 /** Leave dropped cards where they were let go until the new drawing arrives. */
 export function carry(ids, dx, dy) {
-  shown = { ...shown, nodes: shown.nodes.map((n) => (!ids.includes(n.id) ? n : { ...n, x: n.x + dx, y: n.y + dy,
-    text: { ...n.text, top: n.text.top + dy }, badges: (n.badges ?? []).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })) })) };
+  carried = { ids, dx, dy };
+  shown = shifted(shown, carried);
   paint(shown);
 }
 
 function draw({ animate = false, optimistic = false } = {}) {
   cancelAnimationFrame(frame);
   stage.classList.remove('moving');
-  const geo = S.geometry;
+  if (!optimistic) carried = null;
+  const geo = carried && S.geometry ? shifted(S.geometry, carried) : S.geometry;
   $('undrawn').hidden = !S.undrawn;
   $('undrawnWhy').textContent = S.undrawn ?? '';
   stage.classList.toggle('stale', !!S.undrawn);
-  if (!geo) { paper.replaceChildren(); overlay.replaceChildren(); shown = null; return; }
+  if (!geo) { paper.replaceChildren(); lines = []; drawnBy = []; overlay.replaceChildren(); shown = null; return; }
   stage.style.width = `${geo.canvas.w}pt`;
   stage.style.height = `${geo.canvas.h}pt`;
   const from = shown;

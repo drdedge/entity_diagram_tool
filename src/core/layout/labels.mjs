@@ -78,10 +78,11 @@ export function placeChips({ plan, theme, nodes, cards, buses, labels, fontSize 
     const w = round(measure(chip.text, fontSize, true) + 2 * theme.label.pad_x + 3), h = round(fontSize * 1.22 + 2 * theme.label.pad_y);
     const textW = Math.max(...c.lines.map((t) => measure(t, c.size)));
     const name = { x: n.x + n.w / 2 - textW / 2, y: n.y + (n.h - c.textH) / 2, w: textW, h: c.textH };
-    const edges = [n.y - h / 2, n.y + n.h - h / 2];
+    // Half over the edge, or further out where the name needs the room.
+    const edges = [[n.y - h * 0.5, n.y - h * 0.7, n.y - h * 0.85], [n.y + n.h - h * 0.5, n.y + n.h - h * 0.3, n.y + n.h - h * 0.15]];
     if (n.y <= topY) edges.reverse();
-    const spot = w > n.w - 8 ? undefined : edges.flatMap((y) => [n.x + n.w - w - 4, n.x + 4].map((x) => ({ x: round(x), y: round(y), w, h })))
-      .find((b) => !hits(b, name) && !taken.some((t) => hits(b, t)));
+    const spot = w > n.w - 8 ? undefined : edges.flat().flatMap((y) => [n.x + n.w - w - 4, n.x + 4].map((x) => ({ x: round(x), y: round(y), w, h })))
+      .find((b) => !hits(b, name, 1) && !taken.some((t) => hits(b, t)));
     if (!spot) { failed.push(id); continue; }
     taken.push(spot);
     chips.set(id, [{ text: chip.text, ...spot, font_size: fontSize, colour: chip.muted ? theme.colour.ink_soft : theme.colour.ink,

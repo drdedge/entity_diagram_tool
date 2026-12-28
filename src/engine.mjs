@@ -1,7 +1,8 @@
 // The engine as a library. Every surface (CLI, web server, MCP server) calls these
 // functions and nothing else, so no surface can drift from another.
 //
-// A source is { name, text } or { name, bytes }: the caller owns all I/O. Each
+// A source is { name, text }, { name, bytes } or, for a model already in memory,
+// { name, model }: the caller owns all I/O. Each
 // function returns { payload, ...artefacts }. `payload` is the JSON verdict and is
 // always present; `payload.ok === false` carries a `code`, a `reason` and usually
 // `findings`. Refusals are results, never exceptions.
@@ -67,6 +68,7 @@ const textOf = (src) => (src.bytes ? decodeText(src.bytes) : src.text);
 
 /** Any accepted input form to { raw, format, importFindings }. Not yet schema-checked. */
 async function read(stage, src, opts = {}) {
+  if (src.model) return { raw: src.model, format: 'canonical', importFindings: [] };
   const { name } = src;
   const table = { title: titleFromName(name), ...opts };
   if (SPREADSHEET.test(name) || DELIMITED.test(name)) {

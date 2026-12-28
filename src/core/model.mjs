@@ -10,7 +10,10 @@ import addFormats from 'ajv-formats';
 import { resolveBadges } from './theme.mjs';
 
 export const MODEL_SCHEMA = JSON.parse(readFileSync(new URL('../../schemas/model.schema.json', import.meta.url), 'utf8'));
-const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
+// The schemas ship with the code, and a test checks that they are valid, so that is not
+// done again at every start.
+export const AJV_OPTIONS = { allErrors: true, strict: false, verbose: true, meta: false, validateSchema: false };
+const ajv = new Ajv(AJV_OPTIONS);
 addFormats(ajv);
 const validate = ajv.compile(MODEL_SCHEMA);
 
@@ -300,10 +303,10 @@ export function lintModel(raw, g, opts = {}) {
     const sum = Math.round(withPct.reduce((a, h) => a + h.pct, 0) * 1000) / 1000;
     const slack = Math.min(0.5, 0.05 * withPct.length) + 1e-9;
     if (sum > 100 + slack) {
-      add('ownership-sum-over', 'error', id, `The owners of ${nm(id)} add up to ${sum}%, which is more than 100% (${some(withPct.map((h) => `${nm(h.parent)} ${h.pct}%`))}). Correct one of them.`);
+      add('ownership-sum-over', 'error', id, `The owners of ${nm(id)} add up to ${sum}%: ${some(withPct.map((h) => `${nm(h.parent)} ${h.pct}%`))}.`);
     } else if (sum < 100 - slack && withPct.length === hs.length) {
       const declared = g.byId.get(id).other_holders || hs.some((h) => OTHER_RE.test(g.byId.get(h.parent)?.name || ''));
-      if (!declared) add('ownership-sum-under', 'warn', id, `The owners of ${nm(id)} add up to ${sum}%. Add the missing owner, or note who holds the other ${Math.round((100 - sum) * 1000) / 1000}%.`);
+      if (!declared) add('ownership-sum-under', 'warn', id, `The owners of ${nm(id)} add up to ${sum}%. Who holds the other ${Math.round((100 - sum) * 1000) / 1000}%?`);
     }
   }
 

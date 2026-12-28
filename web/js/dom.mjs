@@ -105,7 +105,8 @@ const ICONS = {
   dots: 'M3.5 8h.01M8 8h.01M12.5 8h.01', panel: 'M2.5 3h11v10h-11zM9.5 3v10', help: 'M6 6a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.4M8 11.6h.01',
   pencil: 'M3 13l.6-2.6L10.8 3.2l2 2L5.6 12.4zM9.5 4.5l2 2', group: 'M2.5 2.5h11v11h-11zM5 6h2.5v2.5H5zM9 9h2v2H9z',
   ring: 'M3 4.5A1.5 1.5 0 0 1 4.5 3M7 3h2M11.5 3A1.5 1.5 0 0 1 13 4.5M13 7v2M13 11.5a1.5 1.5 0 0 1-1.5 1.5M9 13H7M4.5 13A1.5 1.5 0 0 1 3 11.5M3 9V7',
-  up: 'M4 10l4-4 4 4', copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7', search: 'M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.3 10.3l3.2 3.2',
+  up: 'M4 10l4-4 4 4', left: 'M13 8H3M6.5 4.5 3 8l3.5 3.5', right: 'M3 8h10M9.5 4.5 13 8l-3.5 3.5', copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7', search: 'M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.3 10.3l3.2 3.2',
+  compare: 'M2.5 3h4.5v10H2.5zM9 3h4.5v10H9zM11.2 6.2v3.6M9.7 8h3',
   image: 'M2.5 3h11v10h-11zM2.8 11.5 6 8l2.5 2.6L10.5 8.5l2.8 3M10 6h.01',
   alert: 'M8 2.8 14 13H2zM8 6.8v3M8 11.4h.01', table: 'M2.5 3h11v10h-11zM2.5 6.3h11M2.5 9.6h11M6.5 3v10',
 };
@@ -133,7 +134,7 @@ export function toast(text, { kind = '', ms, actions = [] } = {}) {
   t.hidden = false;
   announce(text);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, ms ?? (kind === 'error' ? 9000 : actions.length ? 7000 : 3500));
+  toastTimer = setTimeout(hideToast, ms ?? Math.max(kind === 'error' ? 9000 : actions.length ? 7000 : 3500, text.length * 65));
 }
 export function hideToast() { $('toast').hidden = true; }
 
@@ -181,11 +182,11 @@ export function menu(anchor, items) {
 }
 
 /** A modal box. `build(close)` returns its content; resolves with what close() is given. */
-export function dialog(title, build, { wide = false } = {}) {
+export function dialog(title, build, { size = '' } = {}) {
   return new Promise((resolve) => {
     let result;
     const close = (v) => { result = v; d.close(); };
-    const d = h(`dialog${wide ? '.wide' : ''}`, { 'aria-label': title });
+    const d = h(`dialog${size && `.${size}`}`, { 'aria-label': title });
     d.append(h('header', h('h2', title), iconButton('close', 'Close', () => close())), h('div.dialog-body', build(close)));
     d.addEventListener('close', () => { d.remove(); resolve(result); });
     d.addEventListener('pointerdown', (e) => { if (e.target === d) close(); });

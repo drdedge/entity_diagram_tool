@@ -5,7 +5,9 @@ import { $, h, render, iconButton, toast, plural, icon } from './dom.mjs';
 import { commit, undo } from './edits.mjs';
 import { removeSelected } from './actions.mjs';
 import { COLUMNS, COLUMN_TITLES, rowsOf, rowsToPatch, parseCells, readColumns } from './rows.mjs';
-import { ROLE_NAMES } from './words.mjs';
+import { ROLE_NAMES, listNames } from './words.mjs';
+import { problemsOn } from './checks.mjs';
+import { reveal, view } from './canvas.mjs';
 
 const BLANK = () => ({ name: '', country: '', role: '', owner: '', pct: '' });
 let draft = BLANK(); // the empty row at the foot, until it names a company
@@ -22,7 +24,9 @@ function apply(edit) {
   const ready = extra.filter((r) => r.name.trim() || extra.length > 1);
   draft = ready.length === extra.length ? BLANK() : extra.at(-1);
   const { patch, problems } = rowsToPatch(S.model, before, [...after.slice(0, before.length), ...ready]);
+  const named = new Set(ready.map((r) => r.name.trim())), extraOwners = (patch.entities ?? []).filter((e) => e.name && !company(e.id) && !named.has(e.name));
   if (Object.keys(patch).length) commit(patch); else draw();
+  if (extraOwners.length) toast(`Added ${listNames(extraOwners.map((e) => e.name))} as ${extraOwners.length > 1 ? 'new companies' : 'a new company'}.`, { actions: [['Undo', undo]] });
   if (problems.length) toast(problems.length > 1 ? `${problems[0]} (${problems.length - 1} more like this)` : problems[0], { kind: 'warn' });
   return problems.length;
 }
@@ -67,13 +71,14 @@ function paste(e) {
 }
 
 function rowEl(row, r, isNew) {
-  const at = row.at;
+  const at = row.at, wrong = at ? problemsOn(at.id).find((p) => /^ownership-sum|^unlabeled/.test(p.code)) : null;
+  const about = (c) => (c === 'pct' && wrong ? { class: wrong.error ? 'off' : 'odd', title: wrong.message } : {});
   return h('tr', { key: isNew ? 'new' : `r:${at.id}:${at.owner ?? ''}`, class: isNew ? 'new' : S.sel.some((s) => s.id === at.id) ? 'on' : at.first ? null : 'more' },
-    COLUMNS.map((c, i) => h(`td.${c}`, h('input', { type: 'text', key: `${isNew ? 'new' : `${at.id}:${at.owner}`}:${c}`, value: row[c], 'data-shown': row[c], 'data-r': r, 'data-c': i, autocomplete: 'off', spellcheck: 'false',
-      list: { owner: 'companyNames', role: 'roleNames', country: 'countries' }[c], placeholder: isNew && !i ? 'Add a company…' : null, inputmode: c === 'pct' ? 'decimal' : null,
+    COLUMNS.map((c, i) => h(`td.${c}`, about(c), h('input', { type: 'text', key: `${isNew ? 'new' : `${at.id}:${at.owner}`}:${c}`, value: row[c], 'data-shown': row[c], 'data-r': r, 'data-c': i, autocomplete: 'off', spellcheck: 'false',
+      list: { owner: 'companyNames', role: 'roleNames', country: 'countries' }[c], placeholder: isNew && !i ? 'Add or paste rows…' : null, inputmode: c === 'pct' ? 'decimal' : null,
       'aria-label': `${COLUMN_TITLES[c]}, row ${r + 1}`, onkeydown: key, onpaste: paste, onblur: (e) => save(e.target),
       onclick: (e) => { if (arrived === e.target && e.target.selectionStart === e.target.selectionEnd) e.target.select(); arrived = null; }, // the first click takes the whole cell
-      onfocus: (e) => { const el = e.target; el.select(); arrived = el; if (at && last !== at.id) { last = at.id; select({ type: 'node', id: at.id }); } } }))),
+      onfocus: (e) => { const el = e.target; el.select(); arrived = el; if (at && last !== at.id) { last = at.id; select({ type: 'node', id: at.id }); if (!view.fitted) reveal('node', at.id); } } }))),
     h('td.act', isNew ? null : iconButton('close', ownersOf(at.id).length > 1 ? 'Remove this owner' : `Delete ${row.name}`, () => {
       if (ownersOf(at.id).length > 1) commit({ remove_holdings: [{ parent: at.owner, child: at.id }] }); else { select({ type: 'node', id: at.id }); removeSelected(); }
     }, { tabindex: -1 })));
@@ -83,8 +88,7 @@ function draw() {
   if (S.tab !== 'table' || !S.model) return;
   const rows = rowsOf(S.model);
   render($('companyNames'), companies().map((e) => h('option', { key: e.id, value: e.name })));
-  render($('pane-table'), h('p.hint', 'One row for each company and owner. Paste rows straight from Excel.'),
-    h('div.grid', { key: 'grid' }, h('table', h('thead', h('tr', COLUMNS.map((c) => h(`th.${c}`, { scope: 'col' }, COLUMN_TITLES[c])), h('th.act', h('span.sr', 'Remove')))),
+  render($('pane-table'), h('div.grid', { key: 'grid' }, h('table', h('thead', h('tr', COLUMNS.map((c) => h(`th.${c}`, { scope: 'col' }, COLUMN_TITLES[c])), h('th.act', h('span.sr', 'Remove')))),
       h('tbody', rows.map((r, i) => rowEl(r, i, false)), rowEl(draft, rows.length, true)))),
     h('div.row', { key: 'copy' }, h('button.small', { type: 'button', onclick: copyAll }, icon('copy'), 'Copy the table')));
 }

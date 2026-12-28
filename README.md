@@ -29,21 +29,26 @@ npm start
 
 ## Make a chart
 
-- **Start from a template**, such as a holding stack, guarantor group or fund structure.
 - **Import a spreadsheet.** Drop an Excel or CSV file, or paste cells from Excel. One row
   per holding, with columns for the company, its owner and the percentage. Common column
-  names are recognised, and *Download an example* gives you a file to copy.
-- **Start blank** and build it on the canvas.
+  names are recognised, and *Download an example spreadsheet* gives you a file to copy.
+- **Start with a blank chart** and build it on the canvas.
+- **Start from an example**, such as a holding stack, guarantor group or fund structure.
+
+Drag a company between two others to change the order, or onto a company to change its
+owner. The layout keeps everything apart and in line as you go
+([the rules](docs/layout-rules.md)).
 
 Then **Download PowerPoint**. SVG, PNG and the chart file itself are in the same menu, and
 you can refresh a chart inside a deck you already have without touching its other slides.
-A group too big for one readable slide can be split across several.
+A group too big for one readable slide can be split across several. **Compare
+with another version** shows what changed since, as a list and a slide.
 
 ![Importing and starting](media/start.png)
 
 ### Your own template
 
-Upload your PowerPoint template (`.potx`) in the chart settings. Its colours and fonts
+Upload your PowerPoint template (`.potx`) in the *Design* panel. Its colours and fonts
 become a theme and charts export into it. Name a slide layout *Structure Chart*, with
 placeholders called *As At*, *Footnotes* and *Source*, to control where those go.
 
@@ -105,11 +110,13 @@ footnotes:
     src/       the engine: model and checks, layout, SVG, PowerPoint export, importers, CLI
     server/    the web server, layout workers, chart storage, MCP server
     web/       the browser client, plain ES modules with no build step
-    samples/   the templates on the start screen; all names are fictional
+    samples/   the examples on the start screen; all names are fictional
+    docs/      how charts are arranged (layout-rules.md) and what a screen may show (ui-principles.md)
     themes/  templates/  schemas/  test/
 
 ```sh
 npm test                 # engine, export, import, server
+npm run audit            # draws 600 generated groups and reports anything that touches
 node test/web.e2e.mjs    # drives the editor in a browser (needs Playwright)
 ```
 

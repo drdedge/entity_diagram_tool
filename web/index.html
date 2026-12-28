@@ -6,7 +6,6 @@
   <title>structchart</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 2.5h4v3H6zM2 10.5h4v3H2zM10 10.5h4v3h-4zM8 5.5V8M4 10.5V8h8v2.5' fill='none' stroke='%23245a8d' stroke-width='1.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
-  <link rel="modulepreload" href="/engine/render/svg.mjs">
 </head>
 <body class="starting">
   <main id="start" hidden></main>
@@ -22,7 +21,7 @@
       </div>
       <button id="btnAdd" type="button" title="Add a company (N)"></button>
       <span class="grow"></span>
-      <button id="statusChip" type="button" title="Open the checks"></button>
+      <button id="statusChip" type="button" title="See the checks"></button>
       <button id="btnPanel" class="icon-btn" type="button" aria-label="Side panel" title="Show or hide the side panel" aria-controls="panel"></button>
       <div class="split-btn">
         <button id="btnExport" class="primary" type="button"></button>
@@ -37,6 +36,8 @@
         <div id="plus" class="canvas-ui" hidden></div>
         <div id="dragTip" hidden></div>
         <div id="inlineHint" hidden></div>
+        <div id="typingHint" hidden></div>
+        <div id="nameTip" hidden></div>
         <i id="menuAnchor"></i>
         <div id="selbar" class="canvas-ui" role="toolbar" aria-label="Selection" hidden></div>
         <div id="zoom" class="canvas-ui" role="toolbar" aria-label="Zoom">
@@ -51,7 +52,7 @@
         <div id="tabs" role="tablist" aria-label="Side panel">
           <button type="button" role="tab" id="tab-details" aria-controls="pane-details">Details</button>
           <button type="button" role="tab" id="tab-table" aria-controls="pane-table">Table</button>
-          <button type="button" role="tab" id="tab-layouts" aria-controls="pane-layouts">Layouts</button>
+          <button type="button" role="tab" id="tab-layouts" aria-controls="pane-layouts">Design</button>
           <button type="button" role="tab" id="tab-checks" aria-controls="pane-checks">Checks <span id="checksCount" class="count"></span></button>
           <button type="button" id="btnClosePanel" class="icon-btn" aria-label="Close the side panel" title="Close"></button>
         </div>

@@ -56,10 +56,23 @@ test('renaming changes an id everywhere, and ids can be swapped', () => {
   assert.deepEqual(swapped.entities.map((e) => [e.id, e.name]), [['b', 'A'], ['a', 'B'], ['c', 'C']]);
 });
 
+test('moving companies changes the order and nothing else', () => {
+  const order = (patch) => applyPatch(base(), patch).model.entities.map((e) => e.id).join('');
+  assert.equal(order({ move_entities: [{ id: 'c', before: 'a' }] }), 'cab');
+  assert.equal(order({ move_entities: [{ id: 'a', after: 'b' }] }), 'bac');
+  assert.equal(order({ move_entities: [{ id: 'b', after: 'c' }, { id: 'a', after: 'b' }] }), 'cba', 'one after another');
+  assert.equal(order({ entities: [{ id: 'd', name: 'D' }], move_entities: [{ id: 'd', before: 'a' }], remove_entities: ['b'] }), 'dac', 'after adding, before removing');
+  const { model, notes } = applyPatch(base(), { move_entities: [{ id: 'c', before: 'a' }] });
+  assert.deepEqual({ ...model, entities: null }, { ...base(), entities: null });
+  assert.deepEqual(model.entities[0], base().entities[2]);
+  assert.deepEqual(notes, ['entities: moved c before a']);
+});
+
 test('a patch that makes no sense is refused with a reason', async () => {
   const src = { name: 'm.json', text: JSON.stringify(base()) };
   for (const [patch, reason] of [[{ rename_entities: [{ from: 'a', to: 'b' }] }, /already has that id/], [{ rename_entities: [{ from: 'q', to: 'r' }] }, /no company has that id/],
-    [{ entity: [] }, /"entity"/], [{ entities: {} }, /must be a list/], [{ entities: null }, /must be a list/]]) {
+    [{ move_entities: [{ id: 'a', before: 'q' }] }, /no company has the id "q"/], [{ move_entities: [{ id: 'a', after: 'a' }] }, /itself/], [{ move_entities: [{ id: 'a' }] }, /needs "id"/],
+    [{ move_entities: [{ id: 'a', before: 'b', after: 'c' }] }, /either/], [{ entity: [] }, /"entity"/], [{ entities: {} }, /must be a list/], [{ entities: null }, /must be a list/]]) {
     const { payload } = await update(src, patch);
     assert.equal(payload.code, 'bad-patch');
     assert.match(payload.reason, reason);

@@ -175,7 +175,7 @@ export function buildStructure(raw, g) {
     return placed.length ? commonAncestor(placed) : null;
   };
   const holds = (grp, t) => (t.type === 'node' ? grp.members.has(t.id) : t.type === 'hub' && t.owners.every((m) => grp.members.has(m)));
-  const below = (t, fn) => { fn(t); for (const k of [...t.items, ...t.outside, ...t.beside]) below(k, fn); };
+  const below = (t, fn) => { fn(t); for (const list of [t.items, t.outside, t.beside]) for (const k of list) below(k, fn); };
   const touches = (t, grp) => { let hit = false; below(t, (x) => { if (x.type === 'node' && grp.members.has(x.id)) hit = true; }); return hit; };
 
   // A subsidiary left out of its owner's container has to stand outside the box, so it

@@ -1,6 +1,7 @@
 // Office files are zip archives of parts joined by relationships. This reads one
 // defensively, resolves its relationships, and writes one back reproducibly.
-import { Inflate, zipSync } from 'fflate';
+import { inflateRawSync } from 'node:zlib';
+import { zipSync } from 'fflate';
 import { parseXml, escapeAttr } from './xml.mjs';
 
 export const LIMITS = { maxEntries: 5000, maxBytes: 200 * 1024 * 1024 };
@@ -24,26 +25,19 @@ function crc32(b) {
   return (c ^ -1) >>> 0;
 }
 
-// The archive's own size field decides the buffer, and the stream is fed in small
-// pieces so an entry that lies about its size is stopped within one piece.
+// An entry that lies about its size is stopped as soon as it goes past it, 64 KB at most
+// being unpacked at a time.
 function inflate(data, size, name) {
   const lie = () => new PackageError('zip-corrupt', `the archive is damaged: "${name}" does not unpack to its declared size`);
-  const out = new Uint8Array(size);
-  let at = 0;
-  const z = new Inflate((chunk) => {
-    if (at + chunk.length > size) throw lie();
-    out.set(chunk, at);
-    at += chunk.length;
-  });
-  const STEP = 16384;
+  let out;
   try {
-    for (let i = 0; i < data.length; i += STEP) z.push(data.subarray(i, i + STEP), i + STEP >= data.length);
+    out = inflateRawSync(data, { maxOutputLength: Math.max(1, size), chunkSize: Math.min(65536, Math.max(64, size)) });
   } catch (e) {
-    throw e instanceof PackageError ? e
+    throw e.code === 'ERR_BUFFER_TOO_LARGE' ? lie()
       : new PackageError('zip-corrupt', `the archive is damaged: "${name}" cannot be unpacked (${e.message})`);
   }
-  if (at !== size) throw lie();
-  return out;
+  if (out.length !== size) throw lie();
+  return new Uint8Array(out.buffer, out.byteOffset, out.length);
 }
 
 /**

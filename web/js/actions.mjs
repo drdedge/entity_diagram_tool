@@ -1,8 +1,10 @@
 // What a person can do to a chart, each as one patch. Nothing here positions anything:
 // "position" changes are recorded nudges that the engine applies.
 import { S, select, company, companies, groups, perimeters, nameOf, ownersOf, ownedBy, holding, isBelow, cardOf, selectedCompanies } from './state.mjs';
-import { commit, undo } from './edits.mjs';
-import { toast, plural } from './dom.mjs';
+import { commit, undo, settled } from './edits.mjs';
+import { toast, plural, announce } from './dom.mjs';
+import { post } from './api.mjs';
+import { siblings, reading, movesFor, landed, keptBy, stepSpot } from './order.mjs';
 import { ROLE_NAMES, equalShares, listNames, pctText } from './words.mjs';
 
 /* -------------------------------------------------------------- companies -- */
@@ -77,8 +79,8 @@ export function splitEqually(child) {
 
 export const canOwn = (owner, child) => owner !== child && !isBelow(owner, child);
 /** Move companies under another owner, keeping each %. `replacing` names the owner that
- * gives way when a company has several; null adds the new owner beside them. */
-export function reparent(ids, owner, replacing) {
+ * gives way when a company has several. `spot` is a place among the new siblings. */
+export function reparent(ids, owner, replacing, spot) {
   const moved = [], patch = { holdings: [], remove_holdings: [] };
   for (const child of ids) {
     if (!canOwn(owner, child)) continue;
@@ -96,10 +98,55 @@ export function reparent(ids, owner, replacing) {
   const pins = (S.model.pins ?? []).filter((p) => moved.includes(p.id)).map((p) => p.id);
   if (pins.length) patch.remove_pins = pins;
   if (!moved.length) return false;
+  if (spot) patch.move_entities = movesFor(S.model, moved, spot);
   commit(patch);
   toast(`${listNames(moved.map(nameOf))} now ${moved.length > 1 ? 'sit' : 'sits'} under ${nameOf(owner)}.`, { actions: [['Undo', undo]] });
   return true;
 }
+
+/* ------------------------------------------------------------------ order -- */
+/** The companies that can trade places with these, or none if they are not all in one row. */
+export function rowOf(ids) {
+  const list = S.geometry && cardOf(ids[0]) ? siblings(S.model, S.geometry, ids[0]) : [];
+  return list.length > ids.length && ids.every((x) => list.includes(x)) ? list : [];
+}
+/** Put companies between two of their siblings. Resolves false, having said why, if the
+ * layout has to keep them where they are. */
+export async function reorder(ids, spot) {
+  const list = rowOf(ids), kept = keptBy(S.model, list, ids, spot);
+  const pins = ids.filter(isMoved);
+  const patch = { move_entities: movesFor(S.model, list.filter((x) => ids.includes(x)), spot), ...(pins.length && { remove_pins: pins }) };
+  const right = (geo) => landed(reading({ ...S.model, pins: S.model.pins?.filter((p) => !pins.includes(p.id)) }, geo, list), ids, spot);
+  // The layout has reasons of its own to put a card somewhere, so look before leaping.
+  if (await settled()) {
+    const r = await post('/api/preview', { path: S.doc.path, patch });
+    if (r.geometry && !right(r.geometry)) { if (kept) cannotGo(ids, kept, () => reorder(kept.together, spot)); else staysPut(ids, spot, list); return false; }
+  }
+  return commit(patch);
+}
+function cannotGo(ids, { outline, leaving, together }, all) {
+  const who = listNames(ids.map(nameOf));
+  toast(leaving ? `${who} stays beside the rest of “${outline.label}”, so that one outline fits round them.` : `“${outline.label}” is kept together so that its outline fits round it. ${who} cannot go in the middle.`,
+    { kind: 'warn', ms: 9000, actions: leaving ? [[`Move all ${together.length} together`, all]] : [] });
+}
+function staysPut(ids, { left, right }, list) {
+  const parents = (x) => ownersOf(x).map((o) => o.parent), shared = parents(list.find((x) => parents(x).length === 1) ?? ids[0]);
+  const partner = (x) => x && parents(x).find((o) => !shared.includes(o));
+  const why = [...ids, left, right].find(partner), hand = 'To place a card by hand, hold Alt while dragging it.';
+  toast(why ? `${nameOf(why)} is drawn next to its other owner, ${nameOf(partner(why))}, so ${ids.includes(why) ? 'it stays there' : `${listNames(ids.map(nameOf))} cannot go on that side`}. ${hand}`
+    : `The layout keeps ${listNames(ids.map(nameOf))} where it is. ${hand}`, { kind: 'warn', ms: 9000 });
+}
+let stepping = Promise.resolve();
+/** Move companies one place left (-1) or right (1). Quick presses queue up. */
+export const moveAlong = (ids, dir) => (stepping = stepping.then(async () => {
+  if (!await settled()) return;
+  const list = rowOf(ids);
+  if (!list.length) { toast(ids.length > 1 ? 'Only companies under the same owner can be moved along together.' : `${nameOf(ids[0])} has nothing beside it to change places with.`); return; }
+  const { spot, blocked } = stepSpot(S.model, list, ids, dir);
+  if (spot) { if (await reorder(ids, spot)) announce(`${listNames(ids.map(nameOf))} moved ${spot.right ? `before ${nameOf(spot.right)}` : `after ${nameOf(spot.left)}`}`); }
+  else if (blocked) cannotGo(ids, blocked, () => moveAlong(blocked.together, dir));
+  else announce(`Already at the ${dir < 0 ? 'left' : 'right'}-hand end`);
+}).catch(() => {}));
 
 export const setCompany = (id, fields) => commit({ entities: [{ id, ...fields }] });
 export function setRole(ids, role) {

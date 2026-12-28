@@ -29,6 +29,12 @@ export function applyPatch(model, patch) {
       if (at < 0) items.push(merge({}, item)); else items[at] = merge(items[at], item);
     }
   }
+  for (const { id: moved, before, after } of patch.move_entities ?? []) {
+    const list = next.entities, from = list.findIndex((x) => x.id === moved), to = before ?? after;
+    if (from < 0 || moved === to || !list.some((x) => x.id === to)) continue;
+    const [item] = list.splice(from, 1);
+    list.splice(list.findIndex((x) => x.id === to) + (before === undefined ? 1 : 0), 0, item);
+  }
   for (const [list, key] of Object.entries(KEY)) {
     const gone = new Set((patch[`remove_${list}`] ?? []).map((x) => (typeof x === 'object' ? key(x) : x)));
     if (gone.size && next[list]) next[list] = next[list].filter((x) => !gone.has(key(x)));
@@ -42,4 +48,10 @@ export function applyPatch(model, patch) {
   }
   for (const list of Object.keys(KEY)) if (list !== 'entities' && list !== 'holdings' && !next[list]?.length) delete next[list];
   return { model: next };
+}
+
+/** Do two patches only set values on the same things, like one % typed twice? */
+export function sameThings(a, b) {
+  const about = (p) => Object.entries(p).map(([k, v]) => `${k}:${KEY[k] ? v.map(KEY[k]).sort() : k === 'diagram' ? Object.keys(v).sort() : JSON.stringify(v)}`).sort().join('|');
+  return about(a) === about(b);
 }

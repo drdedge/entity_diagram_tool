@@ -1033,6 +1033,10 @@
           },
           "style": {
             "type": "object"
+          },
+          "leader_style": {
+            "type": "object",
+            "description": "How the leader is drawn: finer than an ownership line, with a dot where it meets the company."
           }
         }
       }

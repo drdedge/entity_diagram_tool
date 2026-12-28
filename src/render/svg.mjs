@@ -71,7 +71,7 @@ export function renderSVG(geo, opts = {}) {
     const d = ov.points.map((p, i) => `${i ? 'L' : 'M'}${n(p.x)} ${n(p.y)}`).join(' ') + ' Z';
     O.push(`<path d="${d}" fill="none" stroke="${esc(ov.style.stroke)}" stroke-width="${n(ov.style.stroke_width)}"${dashAttr(ov.style.dash)}/>`);
     const lb = ov.label_box;
-    O.push(`<text x="${n(lb.x)}" y="${n(lb.y + lb.font_size * 0.92)}" font-size="${n(lb.font_size)}" font-weight="bold" fill="${esc(ov.style.stroke)}">${esc(ov.label)}</text>`);
+    if (lb) O.push(`<text x="${n(lb.x)}" y="${n(lb.y + lb.font_size * 0.92)}" font-size="${n(lb.font_size)}" font-weight="bold" fill="${esc(ov.style.stroke)}">${esc(ov.label)}</text>`);
   }
 
   const hops = geo.crossings || [];
@@ -141,11 +141,12 @@ export function renderSVG(geo, opts = {}) {
 
   /* ---- callouts: the leader first, then the box over its end ---- */
   for (const c of (callouts || [])) {
-    const s = c.style;
+    const s = c.style, t = c.leader_style ?? s;
     const L = c.leader;
     for (let i = 1; i < L.length; i++) {
-      O.push(`<line x1="${n(L[i - 1].x)}" y1="${n(L[i - 1].y)}" x2="${n(L[i].x)}" y2="${n(L[i].y)}" stroke="${esc(s.stroke)}" stroke-width="${n(s.stroke_width)}"${dashAttr(s.dash)}/>`);
+      O.push(`<line x1="${n(L[i - 1].x)}" y1="${n(L[i - 1].y)}" x2="${n(L[i].x)}" y2="${n(L[i].y)}" stroke="${esc(t.stroke)}" stroke-width="${n(t.stroke_width)}"${dashAttr(t.dash)}/>`);
     }
+    if (t.dot) O.push(`<circle cx="${n(L[0].x)}" cy="${n(L[0].y)}" r="${n(t.dot)}" fill="${esc(t.stroke)}"/>`);
     const b = c.box;
     O.push(`<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(s.radius)}" fill="${esc(s.fill)}" stroke="${esc(s.stroke)}" stroke-width="${n(s.stroke_width)}"${dashAttr(s.dash)}/>`);
     c.lines.forEach((ln, i) => {

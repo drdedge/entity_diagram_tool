@@ -49,6 +49,10 @@ export function diffModels(a, b) {
     if (!o) continue;
     if ((o.pct ?? null) !== (h.pct ?? null)) changed.push({ edge: k, parent: h.parent, child: h.child, from: o.pct ?? null, to: h.pct ?? null });
   }
+  for (const [k, h] of hb) {
+    const o = ha.get(k);
+    if (o && (o.voting_pct ?? null) !== (h.voting_pct ?? null)) attrs.push({ id: h.child, field: 'voting %', from: fmtPct(o.voting_pct) ?? '', to: fmtPct(h.voting_pct) ?? '' });
+  }
   const edgesAdded = [...hb.keys()].filter((k) => !ha.has(k)).sort();
   const edgesRemoved = [...ha.keys()].filter((k) => !hb.has(k)).sort();
 
@@ -242,7 +246,7 @@ export async function diffGeometry(a, b, theme, opts = {}) {
   const touched = new Set([...d.entities.renamed.map((r) => r.id), ...d.attributes.map((x) => x.id)]);
   for (const h of model.holdings) {
     const k = keyOf(h);
-    if (pctChanged.has(k) || edgeAdded.has(k) || edgeRemoved.has(k)) { touched.add(h.parent); touched.add(h.child); }
+    if (pctChanged.has(k) || edgeAdded.has(k) || edgeRemoved.has(k)) touched.add(h.child); // the owner has not changed; its line says what did
   }
   const status = new Map(model.entities.map(({ id }) => [id, added.has(id) ? 'added' : removed.has(id) ? 'removed' : touched.has(id) ? 'changed' : 'unchanged']));
   const plain = { fill: C.role.default, stroke: C.role_stroke.default };

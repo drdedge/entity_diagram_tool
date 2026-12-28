@@ -42,7 +42,7 @@ async function fresh(size = { width: 1440, height: 900 }, more = {}) {
   page = await ctx.newPage();
   watch(page);
   await page.goto(base);
-  await page.getByRole('heading', { name: 'Ownership charts for your deck' }).waitFor();
+  await page.getByRole('heading', { name: 'Make an ownership chart for PowerPoint' }).waitFor();
 }
 function watch(p) {
   p.on('pageerror', (e) => troubles.push(`error on the page: ${e.stack}`));
@@ -51,7 +51,7 @@ function watch(p) {
 const shot = async (name) => { if (shots) { await page.waitForTimeout(250); await page.screenshot({ path: join(shots, `${name}.png`) }); } };
 const card = (name, p = page) => p.locator(`#overlay .card[aria-label^="${name}"]`);
 const cards = () => page.locator('#overlay .card').count();
-const saved = async (p = page) => { await p.waitForTimeout(30); await p.locator('#saveState.saved').waitFor(); };
+const saved = async (p = page) => { await p.waitForTimeout(30); await p.locator('#saveState[data-state=saved]').waitFor({ state: 'attached' }); };
 /** The chart as the server has it. */
 const model = async () => { await saved(); return page.evaluate(async () => (await (await fetch('/api/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: decodeURIComponent(location.hash.slice(2)) }) })).json()).model); };
 const idOf = (m, name) => m.entities.find((e) => e.name.startsWith(name))?.id;
@@ -65,8 +65,10 @@ async function drag(from, to, { alt = false } = {}) {
 }
 const type = (t) => page.keyboard.type(t);
 const press = async (...keys) => { for (const k of keys) await page.keyboard.press(k); };
-const tab = (name) => page.getByRole('tab', { name }).click();
-const template = async (name) => { await page.locator('.templates button', { hasText: name }).click(); await page.locator('#overlay .card').first().waitFor(); };
+/** The chart glides when a panel changes width: aim only once it has stopped. */
+const still = async () => { const at = () => page.locator('#overlay .card').first().boundingBox().then((b) => JSON.stringify(b)); for (let was = '', n = 0; n < 3;) { const now = await at(); n = now === was ? n + 1 : 0; was = now; await page.waitForTimeout(30); } };
+const tab = async (name) => { await page.getByRole('tab', { name }).click(); if (await cards()) await still(); };
+const template = async (name) => { await page.locator(`.templates button[title*="${name}"]`).click(); await page.locator('#overlay .card').first().waitFor(); };
 const pptx = async (go) => {
   const [d] = await Promise.all([page.waitForEvent('download'), go()]);
   const files = unzipSync(await readFile(await d.path()));
@@ -74,7 +76,7 @@ const pptx = async (go) => {
 };
 /** Seven companies from nothing, by keyboard except for the joint venture partner. */
 async function seven() {
-  await page.getByRole('button', { name: 'New chart' }).click();
+  await page.getByRole('button', { name: 'Blank chart' }).click();
   await page.locator('.inline-edit').waitFor();
   await type('Example Fund IV SCSp'); await press('Enter', 'Enter');
   await type('Falcon TopCo S.à r.l.'); await press('Enter', 'Enter');
@@ -128,6 +130,36 @@ const tests = {
     await saved(); await page.waitForTimeout(300);
     assert.equal(await cards(), n);
   },
+  async 'names typed quickly are each kept'() {
+    await fresh();
+    await page.getByRole('button', { name: 'Blank chart' }).click(); await page.locator('#typingHint').waitFor();
+    await type('Wren Limited'); await press('Enter'); await card('Wren Limited').click();
+    await page.locator('#selbar').getByRole('button', { name: 'Subsidiary' }).click();
+    for (const n of ['One', 'Two', 'Three']) { await type(`Wren ${n}`); await press('Tab'); }
+    await press('Escape');
+    assert.deepEqual((await model()).entities.map((e) => e.name), ['Wren Limited', 'Wren One', 'Wren Two', 'Wren Three'], 'only the unnamed one goes');
+    await press('Control+z');
+    assert.equal((await model()).entities.length, 3, 'and undo takes back one at a time');
+  },
+  async 'finding an owner by name'() {
+    await fresh(); await template('Heron');
+    await card('Heron Polska').click();
+    const box = page.getByRole('combobox', { name: 'Add another owner' });
+    await box.click(); await type('group'); await page.getByRole('option', { name: 'New company “group”' }).waitFor(); await shot('finder');
+    await press('Enter');
+    let m = await model();
+    assert.deepEqual(ownersOf(m, 'Heron Polska'), { 'Heron Europe Holdings B.V.': 50, 'Heron Group Holdings Limited': 50 }, 'half a name finds the company');
+    // Half a name left behind does not become a company; Escape clears it.
+    const n = m.entities.length;
+    await box.click(); await type('heron fin'); await card('Heron Services').click();
+    assert.equal((await model()).entities.length, n);
+    // The name of a company already on the chart joins that one up.
+    await page.locator('#selbar').getByRole('button', { name: 'Owner' }).click();
+    await type('Heron Finance Limited'); await press('Enter'); await page.waitForTimeout(300);
+    m = await model();
+    assert.equal(m.entities.length, n);
+    assert.ok('Heron Finance Limited' in ownersOf(m, 'Heron Services'));
+  },
   async 'two owners stay at 100%'() {
     await fresh(); await seven();
     await card('Falcon Polska').click();
@@ -155,8 +187,8 @@ const tests = {
     await press('Escape');
     await page.locator('#pane-details').getByLabel('Country').fill('Luxembourg'); await press('Enter');
     assert.equal((await model()).entities.find((e) => e.name.startsWith('Heron Europe')).jurisdiction, 'LU');
-    await page.locator('#pane-details').getByLabel('Add a note').fill('Subject to consent.'); await press('Enter');
-    await page.locator('#pane-details').getByLabel('Callout beside the card').fill('Sale agreed'); await press('Enter');
+    const add = async (what, words) => { await page.locator('#pane-details').getByRole('button', { name: what }).click(); await type(words); await press('Enter'); };
+    await add('Footnote', 'Subject to consent.'); await add('Callout', 'Sale agreed');
     const m = await model();
     assert.ok(m.footnotes.some((f) => f.text === 'Subject to consent.'));
     assert.equal(m.callouts[0].text, 'Sale agreed');
@@ -186,7 +218,9 @@ const tests = {
   async 'moving a card by hand'() {
     await fresh(); await template('Falcon');
     const [x, y] = await middle(card('Falcon France'));
-    await drag([x, y], [x + 14, y + 2]); await page.mouse.up();
+    await drag([x, y], [x + 14, y + 2]); await page.mouse.up(); await saved();
+    assert.equal((await model()).pins, undefined, 'a small slip moves nothing');
+    await drag([x, y], [x + 14, y + 2], { alt: true }); await page.mouse.up(); await page.keyboard.up('Alt');
     const m = await model();
     assert.equal(m.pins?.length, 1);
     await shot('nudged');
@@ -194,13 +228,87 @@ const tests = {
     await page.locator('#selbar').getByRole('button', { name: 'Reset position' }).click();
     assert.equal((await model()).pins?.length ?? 0, 0);
   },
-  async 'groups and perimeters'() {
+  async 'changing the order along a row'() {
+    await fresh(); await template('Heron');
+    const row = async () => (await model()).entities.map((e) => e.name).filter((n) => /Services|Logistik|Polska|Ibérica|Terminals/.test(n)).map((n) => n.split(' ')[1]).join(' ');
+    const across = async () => (await Promise.all(['Heron Services', 'Heron Logistik', 'Heron Polska', 'Heron Ibérica'].map(async (n) => [(await middle(card(n)))[0], n.split(' ')[1]]))).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join(' ');
+    const settle = async () => { await saved(); await page.waitForTimeout(350); };
+    const edge = async (name, side) => { const b = await card(name).boundingBox(); return [side < 0 ? b.x - 7 : b.x + b.width + 7, b.y + b.height / 2]; };
+    assert.equal(await across(), 'Services Logistik Polska Ibérica');
+    // Dropped between two cards.
+    await drag(await middle(card('Heron Polska')), await edge('Heron Ibérica', 1));
+    await page.locator('.insert[visibility=visible]').waitFor(); await shot('insertion');
+    await page.mouse.up(); await settle();
+    assert.equal(await across(), 'Services Logistik Ibérica Polska');
+    await press('Control+z'); await settle(); assert.equal(await across(), 'Services Logistik Polska Ibérica');
+    await press('Control+y'); await settle(); assert.equal(await across(), 'Services Logistik Ibérica Polska');
+    assert.equal(await row(), 'Services Logistik Ibérica Polska Example');
+    await tab('Table');
+    const names = await page.locator('#pane-table .name input').evaluateAll((all) => all.map((x) => x.value));
+    assert.ok(names.findIndex((n) => /Ibérica/.test(n)) < names.findIndex((n) => /Polska/.test(n)), 'the table is in the same order');
+    // An outline is kept in one piece, and the page says so rather than doing nothing.
+    const before = await model();
+    await drag(await middle(card('Heron Services')), await edge('Heron Ibérica', 1)); await page.mouse.up();
+    await page.locator('#toast').getByText('Guarantor Group').waitFor(); await shot('order-kept');
+    assert.deepEqual(await model(), before);
+    await page.locator('#toast').getByRole('button', { name: 'Move all 2 together' }).click(); await settle();
+    assert.equal(await across(), 'Ibérica Services Logistik Polska');
+    // By keyboard, stepping over the outline in one go.
+    await card('Heron Polska').click(); await press('Shift+ArrowLeft', 'Shift+ArrowLeft'); await settle();
+    assert.equal(await across(), 'Polska Ibérica Services Logistik');
+    await page.locator('#selbar').getByRole('button', { name: 'Move right' }).click(); await settle();
+    assert.equal(await across(), 'Ibérica Polska Services Logistik');
+    // A company with a second owner is drawn beside it: the page says which.
+    const was = await model();
+    await card('Heron Example Terminals').click(); await press('Shift+ArrowLeft');
+    await page.locator('#toast').getByText('its other owner, Example Ports Holding B.V.').waitFor(); await shot('order-partner');
+    assert.deepEqual(await model(), was);
+  },
+  async 'dropping between another owner’s companies'() {
+    await fresh(); await template('Kestrel');
+    const a = await card('Kestrel Belgium').boundingBox(), b = await card('Kestrel Italia').boundingBox();
+    await drag(await middle(card('Kestrel Wales')), [(a.x + a.width + b.x) / 2, a.y + a.height / 2]);
+    assert.match(await page.locator('#dragTip').textContent(), /^Move under Kestrel Europe Holdings B\.V\., (after|before) /);
+    await page.mouse.up();
+    const m = await model(), at = (n) => m.entities.findIndex((e) => e.name.startsWith(n));
+    assert.deepEqual(ownersOf(m, 'Kestrel Wales'), { 'Kestrel Europe Holdings B.V.': 100 });
+    assert.ok(at('Kestrel Belgium') < at('Kestrel Wales') && at('Kestrel Wales') < at('Kestrel Italia'));
+  },
+  async 'what changed between two versions'() {
+    await fresh(); await template('Heron');
+    const csv = join(data, 'later.csv');
+    await writeFile(csv, `Company,Country,Role,Owned by,%\n${['Heron Group Holdings Limited,GB,,,', 'Heron Finance Limited,GB,Borrower,Heron Group Holdings Limited,100', 'Heron Nordic AB,SE,,Heron Finance Limited,60'].join('\n')}\n`);
+    await page.getByRole('button', { name: 'All charts' }).click();
+    await page.getByRole('button', { name: /^More for Project Heron/ }).first().click(); await page.getByRole('menuitem', { name: 'Duplicate' }).click();
+    await page.locator('.recent').getByText('(copy)').first().click(); await card('Heron Polska').click(); await press('Delete');
+    await card('Heron Europe').click(); await press('Enter'); await type('Heron Nordic AB'); await press('Enter'); await saved(); await press('Escape');
+    await page.getByRole('button', { name: 'Compare with another version' }).click(); await shot('compare-choose');
+    await page.locator('.choices button').first().click();
+    const list = page.locator('.changes');
+    await list.locator('section', { hasText: 'Added' }).getByRole('button', { name: /^Heron Nordic AB/ }).click();
+    await list.locator('section', { hasText: 'Removed' }).getByRole('button', { name: /^Heron Polska/ }).waitFor(); await shot('compare');
+    const box = page.getByRole('dialog');
+    const deck = await pptx(() => box.getByRole('button', { name: 'Download PowerPoint' }).click());
+    assert.match(deck.name, /what changed\.pptx$/); assert.ok(['Nordic', 'Polska'].every((n) => deck.slides[0].includes(n)));
+    const [d] = await Promise.all([page.waitForEvent('download'), box.getByRole('button', { name: /^List of/ }).click()]);
+    assert.match(await readFile(await d.path(), 'utf8'), /Added,Heron Nordic AB/);
+    await box.getByRole('button', { name: 'Swap' }).click();
+    await list.locator('section', { hasText: 'Removed' }).getByRole('button', { name: /^Heron Nordic AB/ }).waitFor();
+    await press('Escape');
+    // Against a spreadsheet: its ids are its own, so companies are matched by name.
+    await page.getByRole('button', { name: 'Compare with another version' }).click();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), box.getByRole('button', { name: /^Choose a file/ }).click()]);
+    await chooser.setFiles(csv);
+    await list.locator('section', { hasText: 'Changed' }).getByRole('button', { name: /^Heron Nordic AB No longer owned by Heron Finance Limited \(was 60%\)/ }).waitFor(); await shot('compare-file');
+    assert.equal(await list.getByText('Restricted Group').count(), 0, 'a spreadsheet says nothing about outlines');
+  },
+  async 'group boxes and outlines'() {
     await fresh(); await seven();
     await card('Falcon BidCo').click();
     for (const n of ['Falcon UK', 'Falcon Deutschland']) await card(n).click({ modifiers: ['Shift'] });
     await page.locator('#selbar').getByRole('button', { name: 'Role' }).click();
     await page.getByRole('menuitem', { name: 'Guarantor', exact: true }).or(page.getByRole('menuitemradio', { name: 'Guarantor', exact: true })).first().click();
-    await page.locator('#selbar').getByRole('button', { name: 'Perimeter' }).click();
+    await page.locator('#selbar').getByRole('button', { name: 'Outline' }).click();
     await type('Obligors'); await press('Enter');
     let m = await model();
     assert.equal(m.overlays[0].label, 'Obligors'); assert.equal(m.overlays[0].members.length, 3);
@@ -216,7 +324,7 @@ const tests = {
     await fresh();
     const csv = join(data, 'group list.csv');
     await writeFile(csv, 'Company,Country,Role,Owned by,%\nAlder Holdings Limited,GB,,,\nAlder Finance plc,GB,Issuer,Alder Holdings Limited,100\nAlder Operations GmbH,DE,Guarantor,Alder Finance plc,60\nAlder Operations GmbH,DE,Guarantor,Alder Holdings Limited,40\n');
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose a file' }).click()]);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Import a spreadsheet' }).click()]);
     await chooser.setFiles(csv);
     await card('Alder Operations').waitFor();
     assert.deepEqual(ownersOf(await model(), 'Alder Operations'), { 'Alder Finance plc': 60, 'Alder Holdings Limited': 40 });
@@ -225,6 +333,10 @@ const tests = {
     const drop = (name, text) => page.evaluate(([n, t]) => { const d = new DataTransfer(); d.items.add(new File([t], n)); for (const e of ['dragenter', 'dragover', 'drop']) dispatchEvent(new DragEvent(e, { dataTransfer: d, cancelable: true, bubbles: true })); }, [name, text]);
     await drop('birch.csv', 'Company,Owned by,%\nBirch Limited,,\nBirch Sub Limited,Birch Limited,100\n');
     await card('Birch Sub').waitFor();
+    // One with things to correct opens on the list of them.
+    await drop('teal.csv', 'Company,Country,Owned by,%\nTeal Limited,United Kingdom,,\nTeal Sub Limited,UK,Teal Limited,70\nTeal Sub Limited,UK,Other Limited,60\n');
+    await page.locator('#pane-checks').getByText('add up to 130%').waitFor(); await shot('to-correct');
+    assert.equal((await model()).entities[0].jurisdiction, 'GB');
     await drop('bad.csv', 'Colour,Size\nred,4\n');
     await page.getByRole('dialog').getByText('could not be turned into a chart').waitFor();
     await shot('import-refused');
@@ -246,13 +358,13 @@ const tests = {
     let m = await model();
     assert.deepEqual(Object.values(ownersOf(m, 'Heron Polska')), [80]);
     assert.deepEqual(Object.values(ownersOf(m, 'Heron Ibérica')), [70]);
-    await page.locator('#pane-table').getByPlaceholder('Add a company…').click();
+    await page.locator('#pane-table').getByPlaceholder('Add or paste rows…').click();
     await type('Heron Nordic AB'); await press('Tab'); await type('Sweden'); await press('Tab', 'Tab'); await type('Heron Europe Holdings B.V.'); await press('Tab'); await type('100'); await press('Enter');
     m = await model();
     assert.deepEqual(ownersOf(m, 'Heron Nordic'), { 'Heron Europe Holdings B.V.': 100 });
     assert.equal(m.entities.find((e) => e.name === 'Heron Nordic AB').jurisdiction, 'SE');
     await page.evaluate(() => navigator.clipboard.writeText('Heron One Limited\tGB\t\tHeron Nordic AB\t100\nHeron Two Limited\tGB\t\tHeron Nordic AB\t100'));
-    await page.locator('#pane-table').getByPlaceholder('Add a company…').click(); await press('Control+v');
+    await page.locator('#pane-table').getByPlaceholder('Add or paste rows…').click(); await press('Control+v');
     m = await model();
     assert.ok(idOf(m, 'Heron One') && idOf(m, 'Heron Two'));
     await shot('table');
@@ -268,10 +380,63 @@ const tests = {
     assert.deepEqual(Object.values(ownersOf(await model(), 'Falcon Ireland')), [100]);
     await shot('checks-clear');
   },
+  async 'finding out why a chart cannot be downloaded'() {
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await fresh(size);
+      await page.getByRole('button', { name: 'Paste from Excel' }).click();
+      await page.getByLabel('Rows copied from Excel').fill('Alder Limited\t\t\nBirch Limited\tAlder Limited\t80%\nBirch Limited\tCedar Limited\t30%\nElm Limited\tAlder Limited\t75%');
+      await page.getByRole('button', { name: 'Make the chart' }).click(); await card('Birch').waitFor();
+      // The count is the same wherever it is shown, and is there on a phone too.
+      await page.locator('#statusChip.bad').getByText('1', { exact: false }).first().waitFor(); assert.equal(await page.locator('#checksCount').textContent(), '1');
+      if (size.width < 900) await page.getByRole('button', { name: 'Close the side panel' }).click();
+      await page.locator('#btnExport').click();
+      await page.getByRole('dialog', { name: 'Fix this before downloading' }).getByRole('button', { name: 'Show me' }).click();
+      await page.locator('.check.about').getByRole('button', { name: 'Edit the shares' }).click(); await type('70'); await press('Enter');
+      assert.deepEqual(ownersOf(await model(), 'Birch'), { 'Alder Limited': 70, 'Cedar Limited': 30 });
+      await page.locator('#statusChip.warn').click(); await shot(`fixing-${size.width}`);
+      await page.getByRole('button', { name: 'Set to 100%' }).click(); await page.locator('#statusChip.ok').waitFor({ state: 'attached' });
+    }
+  },
+  async 'settings folded away are named, and work'() {
+    await fresh(); await template('Heron');
+    const pane = page.locator('#pane-details'), unfold = (p = pane) => p.locator('summary').click();
+    await card('Heron Services').click(); await unfold();
+    await pane.getByLabel('Type').selectOption('branch'); await pane.getByLabel('Short name').fill('Services'); await press('Enter');
+    let m = await model(), e = m.entities.find((x) => x.name.startsWith('Heron Services'));
+    assert.deepEqual([e.kind, e.short], ['branch', 'Services']);
+    assert.match(await pane.locator('summary').textContent(), /Branch, Services$/);
+    await page.locator('#overlay .pct.hit').nth(3).click(); await unfold();
+    await pane.getByLabel('Voting, %').fill('51'); await press('Enter'); await pane.getByRole('radio', { name: 'Dashed' }).click();
+    assert.ok((await model()).holdings.some((x) => x.voting_pct === 51 && x.style === 'dashed'));
+    await tab('Design'); await unfold(page.locator('#pane-layouts'));
+    await page.getByRole('radio', { name: 'In the card' }).click(); await page.getByLabel('Most cards in a row').fill('4'); await press('Enter');
+    m = await model(); assert.deepEqual([m.diagram.pct_position, m.diagram.comb_max, m.diagram.dual_pct], ['box', 4, true]);
+    // With another panel open, a selected company says how to get to its details.
+    await card('Heron Logistik').click(); await page.locator('#selbar').getByRole('button', { name: 'Edit' }).click();
+    assert.equal(await pane.getByLabel('Name', { exact: true }).inputValue(), 'Heron Logistik GmbH');
+  },
+  async 'no more on show than docs/ui-principles.md allows'() {
+    const count = (where) => page.evaluate((sel) => {
+      const host = document.querySelector(sel), seen = (el) => el.checkVisibility({ checkVisibilityCSS: true }) && !el.closest('svg, .recent'); // your own charts are not the interface's words
+      const all = [...host.querySelectorAll('*')].filter(seen), words = (t) => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+      const text = all.filter((el) => !el.matches('option')).flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)).concat(all.filter((el) => el.matches('input, textarea')).map((el) => el.placeholder));
+      return { words: words(text.join(' ')), controls: all.filter((el) => el.matches('button:enabled, input, select, textarea, summary')).length, headings: all.filter((el) => el.matches('h1, h2, h3')).length, primary: all.filter((el) => el.matches('.primary')).length };
+    }, where);
+    const within = async (where, most) => { const n = await count(where); for (const [k, max] of Object.entries(most)) assert.ok(n[k] <= max, `${where}: ${n[k]} ${k}, and the most allowed is ${max}`); };
+    await fresh({ width: 1440, height: 800 });
+    await within('.ways', { controls: 4, primary: 1 }); await within('#start', { words: 60, headings: 3, primary: 1 });
+    await template('Heron');
+    await within('#tabs', { controls: 4 }); await within('#pane-details', { words: 40, controls: 8, headings: 1 });
+    await card('Heron Polska').click();
+    await within('#pane-details', { words: 60, controls: 16, headings: 4 }); await within('#selbar', { controls: 8 });
+    assert.ok(await page.locator('#pane-details').evaluate((el) => el.scrollHeight <= el.clientHeight), 'a company fits without scrolling');
+    await card('Heron Finance').click(); await within('#pane-details', { headings: 5 }); // owned, owns, part of something and with a footnote
+  },
   async 'layouts'() {
-    await fresh(); await template('Falcon'); await tab('Layouts');
-    await page.locator('#pane-layouts .busy, #pane-layouts [aria-busy="true"]').waitFor({ state: 'detached' });
-    await page.waitForTimeout(1500); await shot('layouts');
+    await fresh(); await template('Falcon'); await tab('Design');
+    await page.locator('button.layout').first().click();
+    await page.getByRole('button', { name: 'Go back to the automatic layout' }).waitFor(); await shot('layouts');
+    assert.ok((await model()).layout_hint);
   },
   async 'downloads'() {
     await fresh(); await template('Heron');
@@ -281,8 +446,8 @@ const tests = {
     const png = await get(/^Picture/); assert.match(png.name, /\.png$/); assert.equal(png.bytes.readUInt32BE(16), 1920);
     const yaml = await get(/^Chart file/); assert.match(yaml.bytes.toString(), /entities:/);
     // Put a changed chart back into the deck it came from.
-    const deck = await get(/^PowerPoint/);
-    const file = join(data, 'deck.pptx'); await writeFile(file, deck.bytes);
+    const [deck] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download PowerPoint' }).click()]);
+    const file = join(data, 'deck.pptx'); await writeFile(file, await readFile(await deck.path()));
     await card('Heron Logistik').dblclick(); await type('Heron Cargo GmbH'); await press('Enter'); await saved();
     await more(/^Update a chart/);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: /Choose a deck/ }).click()]);
@@ -296,7 +461,7 @@ const tests = {
     if (await page.locator('#statusChip.bad').count() === 0) return;
     await page.getByRole('button', { name: 'Download PowerPoint' }).click();
     await page.getByRole('dialog').waitFor(); await shot('large-refused');
-    const draft = await pptx(() => page.getByRole('button', { name: 'Download a draft' }).click()); assert.match(draft.slides[0], /DRAFT/);
+    const draft = await pptx(() => page.getByRole('button', { name: 'Download a watermarked draft' }).click()); assert.match(draft.slides[0], /DRAFT/);
     await page.getByRole('button', { name: 'Download PowerPoint' }).click();
     const deck = await pptx(() => page.getByRole('button', { name: 'Split into several slides' }).click());
     assert.ok(deck.slides.length > 1);
@@ -344,7 +509,7 @@ const tests = {
     await fresh(); await seven();
     const nasty = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
     await card('Falcon UK').click(); await page.locator('#pane-details').getByLabel('Name', { exact: true }).fill(nasty); await press('Enter'); await saved();
-    await tab('Table'); await tab('Checks'); await page.getByRole('button', { name: 'All charts' }).click(); await page.locator('.recent .thumb.drawn').first().waitFor();
+    await tab('Table'); await page.locator('#statusChip').click(); await page.getByRole('button', { name: 'All charts' }).click(); await page.locator('.recent .thumb.drawn').first().waitFor();
     assert.equal(await page.evaluate(() => window.pwned), undefined);
   },
   async 'a small laptop, a tablet and a phone'() {
@@ -361,6 +526,29 @@ const tests = {
       if (width < 900) await go(page.getByRole('button', { name: 'Close the side panel' }));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scrolling at ${width}`);
     }
+  },
+  async 'a drawing changed in place is the drawing the renderer makes'() {
+    await fresh(); await template('Heron');
+    const at = await page.evaluate(() => document.querySelector('script[type=module]').src.replace(/app\.mjs$/, ''));
+    /** What differs between the screen and a drawing made afresh, and whether it was redrawn whole. */
+    const look = () => page.evaluate(async (at) => {
+      const [{ S }, { parseSVG }, { renderSVG }] = await Promise.all(['js/state.mjs', 'js/dom.mjs'].map((f) => import(at + f)).concat(import(`${at}engine/render/svg.mjs`)));
+      const on = document.querySelector('#paper svg'), text = (e) => new XMLSerializer().serializeToString(e), whole = on !== window.lastDrawing;
+      window.lastDrawing = on;
+      return { same: text(on) === text(parseSVG(renderSVG(S.geometry))), whole };
+    }, at);
+    const settle = async () => { await saved(); await page.waitForTimeout(300); return look(); };
+    await settle();
+    await card('Heron Logistik').dblclick(); await type('Heron Logistica GmbH'); await press('Enter');
+    assert.deepEqual(await settle(), { same: true, whole: false });
+    for (const name of ['Smith & "Sons" <Holdings> Ltd', 'A Rather Longer Company Name That Has to Wrap Limited', 'B']) {
+      await page.locator('#overlay .card.on').dblclick(); await press('Control+A'); await type(name); await press('Enter');
+      assert.equal((await settle()).same, true, name);
+    }
+    await press('Control+Z', 'Control+Z');
+    assert.equal((await settle()).same, true);
+    await page.locator('#overlay .card').last().click(); await press('Delete');
+    assert.equal((await settle()).same, true);
   },
 };
 

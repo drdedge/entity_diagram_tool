@@ -1,7 +1,6 @@
 // Saving. Every change is a patch: applied to the copy on screen at once, sent to the
-// server in order, and replaced by the server's new drawing when it answers. Changes
-// made while one is on its way are merged into the next request.
-import { applyPatch } from './patch.mjs';
+// server in order, and replaced by the server's new drawing when it answers.
+import { applyPatch, sameThings } from './patch.mjs';
 import { wrap } from '/engine/core/metrics.mjs';
 import { S, emit, pruneSelection, edgeId } from './state.mjs';
 import { post } from './api.mjs';
@@ -80,7 +79,9 @@ export async function reload() {
 
 /* ---------------------------------------------------------------- editing -- */
 const removes = (p) => Object.keys(p).some((k) => k.startsWith('remove_'));
-/** Later upserts can join an earlier patch; nothing can follow a removal in the same one. */
+/** Two changes as one patch, if they can be. Only for changes that are one step to the
+ * person making them, since a patch is also what Undo takes back. Nothing can follow a
+ * removal in the same patch. */
 function joined(a, b) {
   if (removes(a) || a.layout_hint !== undefined || b.layout_hint !== undefined) return null;
   const out = { ...a };
@@ -100,7 +101,7 @@ export function commit(patch, { amend = false } = {}) {
   S.geometry = foresee(S.geometry, patch);
   pruneSelection();
   const last = ops.at(-1);
-  const merged = last && last !== running && last.kind === 'patch' ? joined(last.patch, patch) : null;
+  const merged = last && last !== running && last.kind === 'patch' && (amend || sameThings(last.patch, patch)) ? joined(last.patch, patch) : null;
   const done = new Promise((resolve) => {
     if (merged) { last.patch = merged; last.waiting.push(resolve); } else ops.push({ kind: 'patch', patch, amend, waiting: [resolve] });
   });
