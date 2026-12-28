@@ -6,6 +6,7 @@ import { runAssertions } from '../src/core/assertions.mjs';
 import { RULES, inventory, clashes, distance, alongside } from '../src/core/layout/clearance.mjs';
 import { charts, examine } from './audit.mjs';
 import { structure } from './corpus.mjs';
+import { wrapRows } from '../src/core/order.mjs';
 
 const theme = loadTheme('house-default@1.0');
 const draw = (m) => computeLayout(m, theme, {});
@@ -94,4 +95,10 @@ test('small edits do not rearrange a chart', async () => {
     }
   }
   assert.ok(restacked <= count * 0.05, `${restacked} of ${count} charts were stacked differently`);
+});
+
+test('stacked rows are as even as a line down the middle allows, widest first', () => {
+  const sizes = (n, rows) => wrapRows(Array.from({ length: n }, (_, i) => i), rows, 6).map((r) => r.length).join('/');
+  assert.deepEqual([[8, 2], [11, 2], [14, 3], [20, 4], [24, 4]].map(([n, r]) => sizes(n, r)), ['4/4', '6/5', '6/4/4', '6/6/4/4', '6/6/6/6']);
+  assert.deepEqual(wrapRows(['a', 'b', 'c', 'd', 'e'], 2, 4).flat(), ['a', 'b', 'c', 'd', 'e']);
 });

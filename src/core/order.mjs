@@ -28,11 +28,15 @@ export function wrapRows(list, rowCount, maxPer) {
   const cut = (sizes) => { let i = 0; return sizes.map((s) => list.slice(i, i += s)); };
   const bestFor = (rows) => {
     let best = null;
-    for (let even = 2; even <= Math.min(cap, n - 1); even += 2) {
-      const last = n - (rows - 1) * even;
-      if (last < 1 || last > cap) continue;
-      const key = Math.max(even, last) * 1e4 + Math.abs(even - last) * 100 - even;
-      if (!best || key < best.key) best = { key, sizes: [...Array(rows - 1).fill(even), last] };
+    for (let last = 1; last <= cap; last++) {
+      const pairs = (n - last) / 2, base = Math.floor(pairs / (rows - 1)), extra = pairs - base * (rows - 1);
+      if (!Number.isInteger(pairs) || base < 1) continue;
+      // As level as even numbers allow, wider rows first.
+      const sizes = [...Array(rows - 1).fill(0).map((_, i) => 2 * (base + (i < extra ? 1 : 0))), last];
+      const most = Math.max(...sizes), grows = Math.max(0, last - sizes[rows - 2]);
+      if (most > cap) continue;
+      const key = most * 1e4 + (most - Math.min(...sizes)) * 100 + grows * 150;
+      if (!best || key < best.key) best = { key, sizes };
     }
     return best;
   };
