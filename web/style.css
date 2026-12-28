@@ -442,7 +442,7 @@ kbd { font: 12px/16px system-ui, sans-serif; color: var(--ink); background: var(
   #start { --facts: 56px; } .obligors, .heads .num, .facts .num, .heads .state, .when, .heads .when { display: none !important; }
   .heads, .chart-row, .templates .chart-row, .heads:has(+ .templates) { grid-template-columns: 64px minmax(0, 1fr) auto; } .templates .chart-row { padding-right: 16px; } .facts, .templates .facts { grid-column: 3; grid-template-columns: auto; }
   .chart-row { height: 56px; } .state.ok { font-size: 0; gap: 0; } .charts .icon-btn { top: 6px; width: 44px; height: 44px; right: 0; }
-  .search { width: 100%; order: 3; } .listing > header .grow { display: none; } .search .icon { top: 10px; } .ways, .first .ways { flex-direction: row; gap: 4px; order: 4; width: 100%; } .ways button { flex: 1 1 auto; padding: 0 4px; } .ways .icon { display: none; } .drop .link { margin: 0; }
+  .search { width: 100%; order: 3; } .listing > header .grow { display: none; } .search .icon { top: 10px; } .ways, .first .ways { flex-flow: row wrap; gap: 4px; order: 4; width: 100%; } .ways button { flex: 1 1 auto; padding: 0 4px; } .ways .icon { display: none; } .drop .link { margin: 0; }
   button, input:not([type=checkbox], [type=radio]), textarea, select { min-height: 36px; } .icon-btn { width: 36px; } .pills button { min-height: 34px; } button.link { min-height: 24px; }
   #topbar { gap: 0; padding: 0 4px; } #titleBox { flex: 1; } .grow, .slash, #statusChip.ok, #statusChip .words, #btnRedo { display: none; }
   #start .grow { display: none; }
