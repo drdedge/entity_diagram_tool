@@ -22,6 +22,7 @@ async function work() {
     if (!drawings.has(key)) {
       const v = await post('/api/open', { path: chart.path });
       drawings.set(key, v.geometry ? renderSVG(v.geometry) : '');
+      if (drawings.size > 100) drawings.delete(drawings.keys().next().value);
     }
     const svg = drawings.get(key);
     if (svg) { const s = parseSVG(svg); s.removeAttribute('width'); s.removeAttribute('height'); box.replaceChildren(s); } else box.replaceChildren(icon('chart', 28));

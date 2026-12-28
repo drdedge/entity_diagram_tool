@@ -131,7 +131,7 @@ for (const t of TABS) $(`tab-${t}`).onclick = () => setTab(t);
 $('tabs').addEventListener('keydown', (e) => {
   const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
   if (!d) return;
-  const t = TABS[(TABS.indexOf(S.tab) + d + TABS.length) % TABS.length];
+  const shown = TABS.filter((x) => !$(`tab-${x}`).hidden), t = shown[(shown.indexOf(S.tab) + d + shown.length) % shown.length];
   setTab(t); $(`tab-${t}`).focus(); e.preventDefault();
 });
 
@@ -150,10 +150,10 @@ on('elsewhere', () => banner('This chart was just changed in another tab or by s
 on('conflict', async (r) => {
   const gone = r.status === 404;
   const text = gone ? 'This chart has been deleted, so your last change was not saved.' : 'This chart was changed in another tab or by someone else, so your last change was not saved.';
-  banner(text, gone);
+  $('banner').hidden = true;
   const pick = await dialog(gone ? 'This chart was deleted' : 'This chart changed somewhere else', (close) => [h('p', text),
     h('div.dialog-actions', gone ? null : h('button', { type: 'button', onclick: () => close('latest') }, 'Load latest'), h('button.primary', { type: 'button', autofocus: true, onclick: () => close('mine') }, 'Keep mine as a copy'))]);
-  if (pick === 'latest') latest(); else if (pick === 'mine') mine();
+  if (pick === 'latest') latest(); else if (pick === 'mine') mine(); else banner(text, gone); // closed without choosing: the choice stays in view
 });
 
 details.mount(); canvas.mount(); handles.mount(); table.mount(); layouts.mount(); checks.mount(); exporting.mount(); keyboard.mount();
