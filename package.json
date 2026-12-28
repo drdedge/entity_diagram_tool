@@ -10,10 +10,12 @@
   },
   "scripts": {
     "start": "node server/index.mjs",
+    "build:browser": "node browser/build.mjs",
     "dev": "node server/index.mjs --dev",
     "mcp": "node src/cli.mjs mcp",
     "test": "node --test \"test/*.test.mjs\"",
     "test:web": "node test/web.e2e.mjs",
+    "test:browser": "EDITION=browser node test/web.e2e.mjs",
     "audit": "node test/audit.mjs 600",
     "scale": "node test/scale.mjs"
   },
@@ -26,6 +28,8 @@
   },
   "devDependencies": {
     "@betteroffice/pptx-native": "^0.8.0",
+    "@noble/hashes": "^1.8.2",
+    "buffer": "^6.0.3",
     "esbuild": "^0.28.2"
   },
   "engines": {

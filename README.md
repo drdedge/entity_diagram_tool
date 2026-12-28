@@ -67,6 +67,15 @@ npm ci --omit=dev
 npm start
 ```
 
+### On a web page
+
+`npm ci && npm run build:browser` makes `dist/browser/`: the whole app as a folder of files for any
+web host, with no server behind it. Charts are drawn, checked and exported in the visitor's own
+browser and kept there, so clearing the browser's data removes them. Nothing is sent anywhere.
+Sharing, the command line, AI agents and *Ask Claude* need one of the other two. The headers to
+send with it are in `browser/headers.mjs`. There is a copy to try at
+[dave-edgeley.uk/structchart](https://dave-edgeley.uk/structchart/).
+
 ## Make a chart
 
 - **Import a spreadsheet.** Drop an Excel or CSV file, or paste cells from Excel. One row
@@ -233,6 +242,7 @@ footnotes:
     web/       the browser client, plain ES modules with no build step
     samples/   the examples on the start screen; all names are fictional
     desktop/   the Windows package: launcher, installer and build
+    browser/   the edition for a web page: the same handlers and engine in a worker, and its build
     docs/      how charts are arranged (layout-rules.md), what fits a page (large-groups.md) and
                what a screen may show (ui-principles.md)
     themes/  templates/  schemas/  test/
@@ -242,6 +252,7 @@ npm test                 # engine, export, import, server, desktop, agents
 npm run audit            # draws 600 generated groups and reports anything that touches
 npm run scale            # how many companies each paper size can hold
 npm run test:web         # drives the editor in a browser (needs Playwright)
+npm run test:browser     # the same, for the edition that runs on a web page
 ```
 
 MIT licensed. Pictures for agents are drawn by

@@ -17,6 +17,7 @@ jobs:
       - run: npx --yes playwright@1 install --with-deps chromium
         timeout-minutes: 6 # the download has been known to hang
       - run: npm i --no-save playwright@1 && node test/web.e2e.mjs
+      - run: npm run test:browser
   image:
     runs-on: ubuntu-latest
     steps:

@@ -15,6 +15,7 @@ import { brotliCompressSync, constants } from 'node:zlib';
 import { build, transform } from 'esbuild';
 import { unzipSync, zipSync } from 'fflate';
 import { toPNG } from '../src/render/png.mjs';
+import { ENGINE_LIBRARIES, licences } from './licences.mjs';
 
 // Published at https://nodejs.org/dist/<version>/SHASUMS256.txt
 const NODE = { version: 'v22.24.0', sha256: '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366' };
@@ -58,11 +59,7 @@ put('node_modules/ajv-formats/package.json', JSON.stringify({ name: 'ajv-formats
 put('node_modules/ajv-formats/index.mjs', "export { formats as default } from 'ajv';");
 put('node_modules/@resvg/resvg-wasm/index_bg.wasm.br', pack(readFileSync(join(MODULES, '@resvg/resvg-wasm/index_bg.wasm'))));
 
-const LIBRARIES = ['ajv', 'ajv-formats', 'fast-deep-equal', 'fast-uri', 'fflate', 'json-schema-traverse', 'require-from-string', 'yaml', '@resvg/resvg-wasm'];
-put('THIRD-PARTY-LICENSES.txt', LIBRARIES.map((lib) => {
-  const { version: v, license, homepage, repository } = JSON.parse(readFileSync(join(MODULES, lib, 'package.json'), 'utf8')), file = readdirSync(join(MODULES, lib)).find((f) => /^licen[cs]e/i.test(f));
-  return `${lib} ${v} (${license}) ${homepage ?? repository?.url ?? repository ?? ''}\n\n${file ? readFileSync(join(MODULES, lib, file), 'utf8').trim() : `Licensed under ${license}. The source is at the address above.`}\n`;
-}).join(`\n${'-'.repeat(78)}\n\n`));
+put('THIRD-PARTY-LICENSES.txt', licences([...ENGINE_LIBRARIES, '@resvg/resvg-wasm']));
 
 /** The page's own icon, as a Windows icon file: a small directory followed by PNGs. */
 async function icon() {

@@ -1,12 +1,14 @@
 // The page, driven the way a person would: node test/web.e2e.mjs
 // Starts its own server on a free port with an empty data folder. Needs Playwright
 // (npm i --no-save playwright@1) and its Chromium. SHOTS=<folder> keeps screenshots,
+// EDITION=browser tests the browser edition instead, as files on a plain web host.
 // ONLY=<words> runs the tests with those words in their name, PART=1/2 every other one.
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { mkdtemp, rm, readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -34,7 +36,21 @@ function serve(folder, env = {}) {
     server.on('exit', (c) => no(new Error(`the server stopped (${c}): ${out}`)));
   });
 }
-const { base, stop } = await serve(data);
+/** The browser edition in a folder of a web host that only hands out files. */
+async function host() {
+  const folder = join(data, 'site'), types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' };
+  execFileSync(process.execPath, [join(root, 'browser/build.mjs'), folder], { stdio: 'ignore' });
+  const { HEADERS } = await import('../browser/headers.mjs');
+  const server = createServer(async (req, res) => {
+    const name = /^\/structchart\/([\w.-]*)$/.exec(req.url)?.[1], body = name === undefined ? null : await readFile(join(folder, name || 'index.html')).catch(() => null);
+    asked.push(req.url);
+    res.writeHead(body ? 200 : 404, { ...HEADERS, 'content-type': types[extname(name || 'index.html')] ?? 'application/octet-stream' }).end(body);
+  });
+  await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+  return { base: `http://127.0.0.1:${server.address().port}/structchart/`, stop: () => server.close() };
+}
+const files = process.env.EDITION === 'browser', asked = [];
+const { base, stop } = await (files ? host() : serve(data));
 const browser = await chromium.launch();
 
 /* --------------------------------------------------------------- helpers -- */
@@ -710,6 +726,24 @@ const tests = {
     await card('Falcon France').waitFor(); assert.ok(idOf(await model(), 'Falcon France'));
   },
 };
+
+/** What only a server does or, for the last, only separate modules can show; and what only the browser edition does. */
+const SERVER = ['on the desktop', 'two people', 'a drawing changed in place'];
+const inBrowser = {
+  async 'browser edition: charts stay in the browser, for every tab'() {
+    await fresh(); await template('Falcon'); await card('Falcon France').dblclick(); await type('Falcon Lyon SAS'); await press('Enter'); await saved();
+    await page.reload(); await card('Falcon Lyon').waitFor();
+    const other = await page.context().newPage(); watch(other);
+    await other.goto(base); await other.locator('.recent .name').getByText('Project Falcon').waitFor(); await other.getByText('Kept in this browser only').waitFor();
+    await other.goto(page.url()); await card('Falcon Lyon', other).dblclick(); await other.keyboard.type('Falcon Nice SAS'); await other.keyboard.press('Enter'); await saved(other);
+    await page.bringToFront(); await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await page.getByText('This chart was just changed somewhere else.').waitFor().catch(() => {});
+    await page.reload(); await card('Falcon Nice').waitFor();
+    assert.deepEqual([...new Set(asked.map((u) => u.replace(/-[0-9a-f]{10}/, '')))].filter((u) => !/^\/structchart\/((app|worker)\.js|style\.css|font-(regular|bold)\.ttf)?$/.test(u)), [], 'it asks its host for nothing but its own files');
+  },
+};
+for (const name of Object.keys(tests)) if (files && SERVER.some((w) => name.includes(w))) delete tests[name];
+if (files) Object.assign(tests, inBrowser);
 
 /* ------------------------------------------------------------------- run -- */
 let failed = 0;
