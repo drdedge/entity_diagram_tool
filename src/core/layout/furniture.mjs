@@ -1,7 +1,7 @@
 // The parts of the slide that are not the chart: title, date, legend, footnotes, source.
 // They take the room they need and the chart gets what is left.
 import { measure, wrap, clip } from '../metrics.mjs';
-import { resolveNodeStyle } from '../theme.mjs';
+import { resolveNodeStyle, outlineLooks } from '../theme.mjs';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export function formatDate(d) {
@@ -21,10 +21,8 @@ function legendItems(raw, entities, theme, key) {
   const styles = entities.map((e) => resolveNodeStyle(e, theme)).sort((a, b) => (a.role < b.role ? -1 : a.role > b.role ? 1 : 0));
   if (key) for (const i of key) add(i.label, i.swatch, i.dash);
   else for (const s of styles) add(ROLE[s.role] ?? 'Group company', { fill: s.fill, stroke: s.stroke }, s.dash);
-  for (const o of (raw.overlays || []).slice().sort((a, b) => ((a.style || 'dashed-accent') < (b.style || 'dashed-accent') ? -1 : 1))) {
-    const s = theme.colour.overlay[o.style || 'dashed-accent'] || theme.colour.overlay['dashed-accent'];
-    add(o.label, { fill: 'none', stroke: s.stroke }, s.dash);
-  }
+  const looks = outlineLooks(raw, theme);
+  (raw.overlays || []).forEach((o, i) => add(o.label, { fill: 'none', stroke: looks[i].stroke }, looks[i].dash));
   return out;
 }
 

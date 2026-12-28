@@ -63,6 +63,8 @@ function channel(cards, spines, from, to, wantsA, wantB, taken, boxes) {
       for (const g of boxes) {
         if (g.l1 < from || g.l0 > to) continue;
         if (g.foreign && x > g.x0 && x < g.x1) c += 400;
+        // Coming in at the top of a container, stay off its heading.
+        if (g.l0 >= from && g.l0 <= to && x > g.x0 && x < g.x0 + g.heading) c += 90;
         if (Math.min(Math.abs(x - g.x0), Math.abs(x - g.x1)) < 5) c += 60; // too close to the container's edge
       }
       if (!best || c < best.c - 1e-6 || (Math.abs(c - best.c) < 1e-6 && x > best.x)) best = { x, c };
@@ -72,11 +74,13 @@ function channel(cards, spines, from, to, wantsA, wantB, taken, boxes) {
 }
 
 /** Everything that does not depend on heights: channels, ports and the order of lanes. */
-export function planRoutes(st, arr, x, width) {
+export function planRoutes(st, arr, x, width, { braceSpace, spanOf, headingWidth }) {
   const { level, levels } = arr;
   const { bars, longs } = collect(st, arr);
   const cards = Array.from({ length: levels }, () => []);
   for (const id of st.ids) cards[level.get(id)].push({ id, x0: x.get(id) - width(id) / 2, x1: x.get(id) + width(id) / 2 });
+
+  const ids = (l) => (cards[l] ?? []).filter((c) => c.id).map((c) => c.id);
 
   // The line that feeds the lower rows of a stack runs down the middle of the stack.
   const spines = [];
@@ -91,12 +95,16 @@ export function planRoutes(st, arr, x, width) {
     }
   }
 
+  // A bracket and its words take up room on the rows they mark, as a card does.
+  for (const b of st.braces) {
+    const ms = [...b.members], room = braceSpace(b);
+    const x0 = Math.min(...ms.map((m) => x.get(m) - width(m) / 2)), x1 = Math.max(...ms.map((m) => x.get(m) + width(m) / 2));
+    for (let l = Math.min(...ms.map((m) => level.get(m))); l <= Math.max(...ms.map((m) => level.get(m))); l++) cards[l].push(b.side === 'left' ? { x0: x0 - room, x1: x0 } : { x0: x1, x1: x1 + room });
+  }
+
   /* -- channels for lines that pass a level -------------------------------- */
-  const boxesFor = (l) => st.groups.map((g) => {
-    const ms = [...g.members];
-    return { foreign: !g.members.has(l.parent) && !g.members.has(l.child), x0: Math.min(...ms.map((m) => x.get(m) - width(m) / 2)) - 14, x1: Math.max(...ms.map((m) => x.get(m) + width(m) / 2)) + 14,
-      l0: Math.min(...ms.map((m) => level.get(m))), l1: Math.max(...ms.map((m) => level.get(m))) };
-  });
+  const spans = st.groups.map((g) => ({ g, ...spanOf(g) }));
+  const boxesFor = (l) => spans.map(({ g, ...r }) => ({ ...r, heading: headingWidth(g), foreign: !g.members.has(l.parent) && !g.members.has(l.child) }));
   const taken = [];
   longs.sort((a, b) => Math.abs(level.get(a.child) - level.get(a.parent)) - Math.abs(level.get(b.child) - level.get(b.parent)) || (a.id < b.id ? -1 : 1));
   const busy = new Set(bars.flatMap((b) => b.owners));
@@ -140,7 +148,10 @@ export function planRoutes(st, arr, x, width) {
   for (const [k, list] of into) {
     const c = x.get(k), w = width(k);
     list.sort((a, b) => a.ox - b.ox || (a.key < b.key ? -1 : 1));
-    const s = list.findIndex((e) => e.straight);
+    let s = list.findIndex((e) => e.straight);
+    // A straight run down the middle is worth having only while the lines beside it keep
+    // room for their percentages.
+    if (Math.max(s, list.length - 1 - s) > 1) s = -1;
     list.forEach((e, i) => {
       let at;
       if (list.length === 1 || i === s) at = c;
@@ -157,6 +168,16 @@ export function planRoutes(st, arr, x, width) {
     const c = x.get(p.link.child), w = width(p.link.child);
     const others = into.get(p.link.child).filter((e) => e.key !== p.link.id).map((e) => portOf(e.key, p.link.child).x);
     if (!p.link.back && Math.abs(p.cx - c) <= w / 2 - 8 && others.every((o) => Math.abs(o - p.cx) >= 12)) q.x = p.cx;
+  }
+
+  // A line does not leave its owner right above the point where another one comes down.
+  for (const p of paths) {
+    if (Math.abs(p.px - p.cx) < 0.5) continue;
+    const down = ids(p.lp + 1).flatMap((k) => into.get(k).filter((e) => e.key !== p.link.id).map((e) => portOf(e.key, k).x));
+    const others = exits.get(p.link.parent).filter((q) => q !== p).map((q) => q.px);
+    const c = x.get(p.link.parent), w = width(p.link.parent) / 2 - 6;
+    const free = (v) => Math.abs(v - c) <= w && down.every((d) => Math.abs(d - v) >= CLEAR) && [...others, ...(busy.has(p.link.parent) ? [c] : [])].every((o) => Math.abs(o - v) >= LANE);
+    if (!free(p.px)) p.px = [6, -6, 10, -10, 14, -14, 20, -20].map((d) => p.px + d).find(free) ?? p.px;
   }
 
   /* -- horizontals, by corridor (k lies above level k) ----------------------- */
@@ -237,12 +258,13 @@ export function planRoutes(st, arr, x, width) {
 }
 
 /** Least height of each corridor for its lanes, labels and container borders. */
-export function corridorNeeds(plan, foot, head) {
+export function corridorNeeds(plan, { foot, head, over, under }) {
   return plan.corridors.map((list, k) => {
     const n = plan.lanes[k];
     const merge = list.some((h) => h.merge);
-    const top = Math.max(merge ? LABEL : k === plan.lanes.length - 1 ? 10 : 6, foot[k] ? foot[k] + 4 : 0);
-    const bottom = head[k] ? head[k] + (merge ? 8 : 6) : list.every((h) => h.merge) && merge ? 8 : LABEL;
+    const top = Math.max(merge ? LABEL : k === plan.lanes.length - 1 ? 10 : 6, foot[k] ? foot[k] + 4 : 0, under[k] ? under[k] + 4 : 0);
+    // An outline that closes above a row runs between the percentages and the line.
+    const bottom = head[k] ? head[k] + (merge ? 8 : 6) + (over[k] ? 8 : 0) : (list.every((h) => h.merge) && merge ? 8 : LABEL) + (over[k] && k < plan.lanes.length - 1 ? 8 : 0);
     return { top, bottom, merge, need: list.length ? top + Math.max(0, n - 1) * LANE + bottom : foot[k] + head[k] + 8 };
   });
 }

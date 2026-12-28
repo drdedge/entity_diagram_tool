@@ -83,13 +83,13 @@ const bodyProps = (l, t, r, b, anchor) => `<a:bodyPr wrap="none" lIns="${l}" tIn
 function dashXml(dash) {
   const on = parseFloat(dash);
   if (!(on > 0)) return '';
-  return `<a:prstDash val="${on >= 4 ? 'dash' : on >= 2 ? 'sysDash' : 'sysDot'}"/>`;
+  return `<a:prstDash val="${on >= 7 ? (dash.trim().split(/\s+/).length > 2 ? 'lgDashDot' : 'lgDash') : on >= 4 ? 'dash' : on >= 2 ? 'sysDash' : 'sysDot'}"/>`;
 }
 
 const NO_LINE = '<a:ln><a:noFill/></a:ln>';
-function lineXml(st, scale, unit) {
+function lineXml(st, scale, unit, dot = false) {
   const w = Math.max(1, Math.round(st.stroke_width * scale * unit));
-  return `<a:ln w="${w}">${solid(st.stroke)}${dashXml(st.dash)}<a:miter lim="800000"/></a:ln>`;
+  return `<a:ln w="${w}">${solid(st.stroke)}${dashXml(st.dash)}<a:miter lim="800000"/>${dot ? '<a:headEnd type="oval" w="med" len="med"/>' : ''}</a:ln>`;
 }
 
 /* --------------------------------------------------------------- chart */
@@ -332,7 +332,7 @@ function drawChart(c, geo, { font, soft }) {
     const f = freeform(o.points.map((q) => ({ x: X(q.x), y: Y(q.y) })), true);
     c.shape('overlays', `${TAG}:overlay:${o.id}`, f.box, { path: f.path(c), line: line(o.style) });
     const lb = o.label_box;
-    label('overlays', `${TAG}:overlaylabel:${o.id}`, lb, o.label, type(lb.font_size, o.style.stroke, true), lb.font_size * 0.92);
+    if (lb) label('overlays', `${TAG}:overlaylabel:${o.id}`, lb, o.label, type(lb.font_size, o.style.stroke, true), lb.font_size * 0.92);
   }
 
   for (const b of geo.braces || []) {
@@ -471,7 +471,7 @@ function drawChart(c, geo, { font, soft }) {
     const path = (o.leader || []).map((q) => [X(q.x), Y(q.y)]);
     for (let i = 1; i < path.length; i++) {
       if (Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) < 0.02) continue;
-      c.connector('leaders', `${TAG}:calloutleader:${o.id}`, attach(path[i - 1], own, 'leaders'), attach(path[i], own, 'leaders'), line(st));
+      c.connector('leaders', `${TAG}:calloutleader:${o.id}`, attach(path[i - 1], own, 'leaders'), attach(path[i], own, 'leaders'), lineXml(o.leader_style ?? st, s, c.unit, i === 1 && !!o.leader_style?.dot));
     }
   }
 
