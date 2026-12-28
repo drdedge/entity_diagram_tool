@@ -20,6 +20,12 @@ pull in different directions, the earlier one wins.
 
 A pin or a layout setting you choose overrides rules 4 to 6.
 
+When a tree would print too small, the lower levels are listed in columns under their owners
+instead. That keeps rules 1 and 4 and gives up rule 6. A company can appear in only one column,
+so its other owners are named in its box. Containers and outlines cannot be drawn round a
+column, so a chart that has them stays a tree unless you choose *Columns*. How much each page
+holds, and what to do beyond that: [large-groups.md](large-groups.md).
+
 ## Spacing
 
 Every pair of things that can be drawn has a row in one table, `RULES` in
@@ -39,6 +45,7 @@ Strokes may cross at right angles, but may not run along each other.
 | Container heading | Beside the line that comes in at the top. The container widens to fit it. |
 | Percentage | Beside its own line, or on the edge of the box, clear of the company's name. |
 | Note | Beside its company if there is room. Otherwise its connector takes the route with the fewest crossings. |
+| Loan or security | Through the clear space between boxes, on the route with the fewest crossings. Its words sit on its own line. |
 | Bracket | Clear of the edge of any container it reaches past. |
 
 ## Changing the layout

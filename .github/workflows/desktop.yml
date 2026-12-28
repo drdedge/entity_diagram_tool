@@ -5,7 +5,7 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
-    paths: ['desktop/**', 'server/**', 'src/**', 'web/**', 'package*.json', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'server/**', 'src/**', 'web/**', 'schemas/**', 'themes/**', 'templates/**', 'samples/**', 'test/**', 'package*.json', '.github/workflows/desktop.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,4 +37,4 @@ jobs:
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "structchart $GITHUB_REF_NAME" \
-            --notes "Windows: download install.ps1 or structchart-win-x64.zip and see the README."
+            --notes "Windows: download install.ps1 or structchart-windows.zip and see the README."

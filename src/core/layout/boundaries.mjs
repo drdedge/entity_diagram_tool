@@ -3,7 +3,7 @@
 import { measure } from '../metrics.mjs';
 import { distance } from './clearance.mjs';
 
-export const headingHeight = (theme) => theme.type.group_label_size * 1.5 + theme.group_box.label_gap;
+const headingHeight = (theme) => theme.type.group_label_size * 1.5 + theme.group_box.label_gap;
 
 /**
  * How much wider a container has to be on the left for its heading to stand beside the

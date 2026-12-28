@@ -11,10 +11,10 @@
 //   structchart <command> ...  the command line: create, render, export, verify, ...
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const APP = fileURLToPath(new URL('..', import.meta.url));
 // Installed, each version has a folder of its own and `current` points at the one in use, so
@@ -26,6 +26,29 @@ const setting = (() => { try { return JSON.parse(readFileSync(join(APP, '..', 's
 const DATA = resolve(process.env.DATA_DIR ?? setting.dataDir ?? (windows ? join(process.env.LOCALAPPDATA ?? homedir(), 'structchart') : join(homedir(), '.structchart')));
 const FIRST_PORT = Number(process.env.PORT) || 8321;
 mkdirSync(DATA, { recursive: true });
+
+/**
+ * Charts go in Documents, where people look for their files and where most companies back
+ * them up. Windows can forbid that (Controlled folder access), or a redirected folder can be
+ * out of reach; then they go with the program's own data, and the app says so.
+ */
+const WANTED = resolve(process.env.CHARTS_DIR || setting.chartsDir || join(homedir(), 'Documents', 'Org Charts'));
+function chartsFolder() {
+  const probe = join(WANTED, `.${randomBytes(6).toString('hex')}.tmp`);
+  try { mkdirSync(WANTED, { recursive: true }); writeFileSync(probe, ''); unlinkSync(probe); return { dir: WANTED, blocked: '' }; } catch { return { dir: join(DATA, 'charts'), blocked: WANTED }; }
+}
+const { dir: CHARTS, blocked } = chartsFolder();
+const PLACES = { DATA_DIR: DATA, CHARTS_DIR: CHARTS, CHARTS_BLOCKED: blocked, STRUCTCHART_DESKTOP: '1' };
+
+/** Charts that were kept with the program's own data, by an earlier version or while Documents was out of reach. */
+async function gather() {
+  const old = join(DATA, 'charts');
+  if (resolve(old) === CHARTS || !existsSync(old) || !readdirSync(old).length) return;
+  const load = (file) => import(pathToFileURL(join(APP, file)).href);
+  const [{ moveIn }, { parseModel }, { createWorkspaces }] = await Promise.all([load('server/store.mjs'), load('src/core/model.mjs'), load('server/workspace.mjs')]);
+  const { filing } = await createWorkspaces({ chartsDir: CHARTS, dataDir: DATA, samplesDir: join(APP, 'samples'), filing: 'date' })();
+  await moveIn(old, { chartsDir: CHARTS, filing }, parseModel);
+}
 
 function accessKey() {
   const file = join(DATA, 'access-key');
@@ -58,9 +81,10 @@ async function start() {
   const { port, running } = await find();
   if (running) return port;
   if (!port) throw new Error('no free port was found');
+  await gather().catch((e) => console.error(`Charts in ${join(DATA, 'charts')} could not be moved: ${e.message}`));
   const log = openSync(join(DATA, 'server.log'), 'w');
   spawn(process.execPath, [join(APP, 'server/index.mjs')], { detached: true, windowsHide: true, stdio: ['ignore', log, log], cwd: DATA,
-    env: { ...process.env, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), DATA_DIR: DATA, ACCESS_KEY: key, ALLOWED_HOSTS: '127.0.0.1,localhost' } }).unref();
+    env: { ...process.env, ...PLACES, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), ACCESS_KEY: key, ALLOWED_HOSTS: '127.0.0.1,localhost' } }).unref();
   closeSync(log);
   for (let i = 0; i < 100; i++) {
     if (await who(port) === 'ours') { writeFileSync(join(DATA, 'app.json'), JSON.stringify({ url: at(port, '/') })); return port; }
@@ -115,12 +139,12 @@ An agent sends what it reads to the company that runs it. Check that this is all
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
-  if (!cmd || cmd === 'open') browse(`${at(await start(), '/')}?key=${key}${rest[0] ? `#/charts/${encodeURIComponent(rest[0])}` : ''}`);
+  if (!cmd || cmd === 'open') browse(`${at(await start(), '/')}?key=${key}${rest[0] ? `#/charts/${rest[0].split(/[\\/]/).map(encodeURIComponent).join('/')}` : ''}`);
   else if (cmd === 'start') console.log(at(await start(), '/'));
   else if (cmd === 'stop') await stop();
-  else if (cmd === 'status') { const { port, running } = await find(); console.log(JSON.stringify({ running, url: running ? at(port, '/') : null, data: DATA, app: APP })); }
+  else if (cmd === 'status') { const { port, running } = await find(); console.log(JSON.stringify({ running, url: running ? at(port, '/') : null, charts: CHARTS, data: DATA, app: APP })); }
   else if (cmd === 'connect') connect();
-  else { process.env.DATA_DIR = DATA; await import('../src/cli.mjs'); }
+  else { Object.assign(process.env, PLACES); await import('../src/cli.mjs'); }
 } catch (e) {
   console.error(`structchart could not do that: ${e.message}`);
   process.exitCode = 1;

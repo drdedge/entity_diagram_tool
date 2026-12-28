@@ -44,7 +44,7 @@ test('handshake, listing and protocol errors', async (t) => {
   s.child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n\n'); // no reply is due
   assert.deepEqual((await s.rpc('ping')).result, {});
   const { tools } = (await s.rpc('tools/list')).result;
-  assert.deepEqual(tools.map((x) => x.name), ['lint', 'guide', 'create', 'update', 'render', 'facts', 'diff', 'export', 'verify', 'open_in_app', 'list_app_charts']);
+  assert.deepEqual(tools.map((x) => x.name), ['lint', 'guide', 'create', 'update', 'render', 'advise', 'facts', 'diff', 'export', 'verify', 'open_in_app', 'list_app_charts']);
   for (const x of tools) assert.equal(x.inputSchema.type, 'object');
   assert.equal((await s.rpc('nope')).error.code, -32601);
   assert.equal((await s.rpc('tools/call', { name: 'nope' })).error.code, -32602);
@@ -128,10 +128,27 @@ test('the example in the guide is a chart without problems', async (t) => {
 test('a chart can be handed to the user and picked up again', async (t) => {
   const s = start(t);
   const put = (await s.call('open_in_app', { path: 'chart.yaml', title: 'For review' })).structuredContent;
-  assert.deepEqual([put.chart, put.url, put.app_running], ['app:For review.yaml', 'http://127.0.0.1:9/#/charts/For%20review.yaml', false]);
+  const [, day] = /^app:([\d-]+)\/For review\.yaml$/.exec(put.chart);
+  assert.deepEqual([put.url, put.app_running], [`http://127.0.0.1:9/#/charts/${day}/For%20review.yaml`, false]);
   assert.equal((await s.call('list_app_charts', {})).structuredContent.charts[0].chart, put.chart);
   const patch = { entities: [{ id: 'bidco', name: 'Falcon Bidder Limited' }] };
   assert.equal((await s.call('update', { path: put.chart, patch, in_place: true })).structuredContent.out, put.chart);
   assert.ok((await s.call('facts', { path: put.chart })).structuredContent.companies.some((c) => c.name === 'Falcon Bidder Limited'));
+  // A deck of it goes beside it, where the user will look.
+  const deck = (await s.call('export', { path: put.chart })).structuredContent;
+  assert.ok(deck.verified.ok && deck.out.endsWith(join(day, 'For review.pptx')), deck.out);
+  const renamed = (await s.call('update', { path: put.chart, patch: { diagram: { title: 'Agreed' } }, in_place: true })).structuredContent;
+  assert.equal(renamed.out, `app:${day}/Agreed.yaml`);
   assert.equal((await s.call('facts', { path: 'app:../../work/chart.yaml' })).structuredContent.code, 'bad-path');
+});
+
+test('a large group gets advice that can be applied, and a PDF of the page it advises', async (t) => {
+  const s = start(t), { group } = await import('./corpus.mjs');
+  writeFileSync(join(s.root, 'big.json'), JSON.stringify(group(80, 1)));
+  const said = (await s.call('advise', { path: 'big.json' })).structuredContent, best = said.options.find((o) => o.id === said.recommend);
+  assert.equal(said.fits, false);
+  assert.equal((await s.call('update', { path: 'big.json', patch: best.patch, in_place: true })).structuredContent.ok, true);
+  const drawn = await s.call('render', { path: 'big.json', out: 'big.pdf' });
+  assert.deepEqual([drawn.structuredContent.ok, drawn.structuredContent.out, drawn.content[1].type], [true, 'big.pdf', 'image']);
+  assert.equal(readFileSync(join(s.root, 'big.pdf')).subarray(0, 5).toString(), '%PDF-');
 });

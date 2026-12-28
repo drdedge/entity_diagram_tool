@@ -1,11 +1,14 @@
 // The Design panel: how the chart looks, then other arrangements of it, each drawn by the
 // engine. Looking is free: nothing is saved until one is chosen, and leaving stops the search.
 import { renderSVG } from '/engine/render/svg.mjs';
-import { S, on } from './state.mjs';
+import { S, on, companies, ownedBy } from './state.mjs';
 import { $, h, render, parseSVG, icon, toast } from './dom.mjs';
 import { post, toBase64 } from './api.mjs';
 import { commit, settled } from './edits.mjs';
 import { text, field, pick, pills, tick, more, SPACING, spacingOf } from './details.mjs';
+import { problems } from './checks.mjs';
+import { makeItFit } from './fit.mjs';
+import { PAGES } from './words.mjs';
 
 const FIELDS = ['row_target', 'box_width', 'rank_gap', 'sib_gap', 'comb_row_gap', 'external_gap'];
 const CFG = { rowTarget: 'row_target', boxWidth: 'box_width', rankGap: 'rank_gap', sibGap: 'sib_gap', combRowGap: 'comb_row_gap', externalGap: 'external_gap' };
@@ -40,8 +43,12 @@ function wordsFor(geo) {
   return 'Different spacing';
 }
 
+/** Columns have one layout, and a chart of hundreds would take too long to try. */
+const choosable = () => S.geometry && S.geometry.diagnostics?.arrangement !== 'columns' && S.geometry.nodes.length <= 150;
+
 async function search() {
   const me = ++run;
+  if (!choosable()) { found = []; looking = false; draw(); return; }
   found = []; looking = true; forRev = S.doc?.rev;
   draw();
   if (!await settled() || me !== run || !S.geometry) { if (me === run) stop(); return; }
@@ -83,16 +90,23 @@ function settings() {
   const d = S.model.diagram, set = (fields) => { commit({ diagram: fields }); return null; };
   const widths = S.theme?.box?.width_ladder ?? [], size = S.model.layout_hint?.box_width, label = d.label_policy ?? 'grey-100', inCard = d.pct_position === 'box';
   const upload = h('input', { type: 'file', accept: '.potx,.pptx', hidden: true, key: 'chart:file', onchange: (e) => { if (e.target.files[0]) useTemplate(e.target.files[0]); e.target.value = ''; } });
-  return [pills('chart:spacing', 'Spacing', SPACING, spacingOf(d.density) ?? 1, (v) => set({ density: v === 1 ? null : v })),
+  const grouped = S.model.collapse?.length, full = problems().some((p) => p.code === 'too-dense');
+  return [h('div.two', field('Page', pick('chart:page', d.page ?? 'slide', PAGES, (v) => set({ page: v === 'slide' ? null : v }))),
+    field('Arrangement', pick('chart:arrangement', d.arrangement ?? 'auto', [['auto', 'Automatic'], ['tree', 'Tree'], ['columns', 'Columns']], (v) => set({ arrangement: v === 'auto' ? null : v })))),
+    full || grouped || companies().length > 40 ? h('div.row', { key: 'chart:fit' }, full || companies().length > 40 ? h(`button.small${full ? '.primary' : ''}`, { type: 'button', onclick: makeItFit }, 'Make it fit…') : null,
+      grouped ? h('button.small', { type: 'button', onclick: () => commit({ collapse: null }) }, 'Show every company') : null) : null,
+    pills('chart:spacing', 'Spacing', SPACING, spacingOf(d.density) ?? 1, (v) => set({ density: v === 1 ? null : v })),
     S.boot.themes.length > 1 ? field('Colours and fonts', pick('chart:theme', d.theme ?? 'house-default@1.0', S.boot.themes.map((t) => [t, themeName(t)]), (v) => {
       const own = S.boot.templates.find((t) => t === `${v.split('@')[0]}.potx`);
       set({ theme: v, target: { template: own ?? null } });
     })) : null,
     h('button.small', { type: 'button', key: 'chart:upload', onclick: () => $('pane-layouts').querySelector('[data-key="chart:file"]').click() }, icon('upload'), 'Use my PowerPoint template…'), upload,
-    more('chart:more', 'Percentages and card size', [
+    more('chart:more', 'Percentages, numbers and card size', [
       [label !== 'grey-100' && `100% labels: ${LABELS.find(([v]) => v === label)?.[1].toLowerCase()}`, pills('chart:labels', '100% labels', LABELS, label, (v) => set({ label_policy: v }))],
       [inCard && '% in the card', pills('chart:pos', 'Show the %', [['line', 'On the line'], ['box', 'In the card']], inCard ? 'box' : 'line', (v) => set({ pct_position: v === 'line' ? null : v }))],
       [d.dual_pct && 'voting %', tick('chart:dual', 'Show voting % beside the share', !!d.dual_pct, (v) => set({ dual_pct: v || null }))],
+      [d.effective && 'effective shares', field('Effective share, through every chain, held by', pick('chart:effective', d.effective ?? '', [['', 'Not shown'], ...companies().filter((e) => ownedBy(e.id).length).map((e) => [e.id, e.name])], (v) => set({ effective: v || null })))],
+      [d.show_numbers && 'registration numbers', tick('chart:numbers', 'Show registration numbers', !!d.show_numbers, (v) => set({ show_numbers: v || null }))],
       [[d.comb_max && `${d.comb_max} per row`, size && 'card width set'].filter(Boolean).join(', '), h('div.two', field('Most cards in a row', text('chart:max', d.comb_max, (t) => { if (t && !(Number.isInteger(+t) && +t >= 2)) return 'Enter a whole number, 2 or more.'; return set({ comb_max: t ? Number(t) : null }); }, { inputmode: 'numeric', placeholder: '6' })),
         widths.length > 1 ? field('Card width', pick('chart:width', size ?? '', [['', 'Automatic'], ...widths.map((w, i) => [w, i === 0 ? 'Narrowest' : i === widths.length - 1 ? 'Widest' : `Size ${i + 1} of ${widths.length}`])], (v) => commit({ layout_hint: { box_width: v ? Number(v) : null, model_hash: null } }))) : null)]])];
 }
@@ -101,7 +115,7 @@ function settings() {
 function draw() {
   if (S.tab !== 'layouts' || !S.model) return;
   const hint = S.model.layout_hint, chosen = hint && FIELDS.some((f) => hint[f] !== undefined);
-  render($('pane-layouts'), settings(), S.geometry ? [h('h3', 'Layout'),
+  render($('pane-layouts'), settings(), choosable() ? [h('h3', 'Layout'),
     chosen ? h('button.small', { type: 'button', key: 'auto', onclick: () => commit({ layout_hint: null }) }, 'Go back to the automatic layout') : null,
     h('ul.layouts', h('li', { key: 'now' }, h('div.layout.now', picture(S.geometry), h('span', icon('check'), 'In use now'))),
       found.map((f) => h('li', { key: JSON.stringify(f.hint) }, h('button.layout', { type: 'button', onclick: () => {

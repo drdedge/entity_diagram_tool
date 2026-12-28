@@ -1,6 +1,6 @@
 // Shortcuts. They act on the chart only while the chart has the keyboard: never in a
 // text field, a menu or a dialog.
-import { S, emit, select, onlySelected, selectedCompanies, ownersOf, ownedBy, cardOf, nameOf } from './state.mjs';
+import { S, emit, select, onlySelected, selectedCompanies, ownersOf, ownedBy, cardOf, nameOf, pickOf } from './state.mjs';
 import { $, h, dialog, isTyping, toast, announce } from './dom.mjs';
 import { undo, redo, canUndo, canRedo } from './edits.mjs';
 import { fit, zoomBy, focusCard, reveal } from './canvas.mjs';
@@ -18,7 +18,7 @@ const LIST = [
 export const showHelp = () => dialog('Shortcuts', () => h('div.keys', LIST.map(([title, rows]) => h('section', h('h3', title), h('dl', rows.map(([k, what]) => [h('dt', h('kbd', k)), h('dd', what)]))))), { size: 'wide' });
 
 function arrow(key) {
-  const now = onlySelected('node') ?? document.activeElement?.closest?.('[data-node]')?.dataset.node ?? selectedCompanies()[0];
+  const now = onlySelected('node') ?? onlySelected('box') ?? document.activeElement?.closest?.('[data-node]')?.dataset.node ?? selectedCompanies()[0];
   const cards = S.geometry?.nodes ?? [];
   const at = now && cardOf(now), mid = (n) => n.x + n.w / 2;
   let to;
@@ -30,7 +30,7 @@ function arrow(key) {
     to = cards.filter((n) => n !== at && Math.abs(n.y - at.y) < at.h && (mid(n) - mid(at)) * dir > 0).sort((a, b) => (mid(a) - mid(b)) * dir)[0];
   }
   if (!to) return;
-  select({ type: 'node', id: to.id });
+  select(pickOf(to));
   reveal('node', to.id);
   focusCard(to.id);
 }
@@ -46,7 +46,7 @@ function onKey(e) {
   if (typing) return undefined;
   if (cmd && (k === 'y' || (k === 'z' && e.shiftKey))) return act(() => { if (canRedo()) { redo(); announce('Redone'); } });
   if (cmd && k === 'z') return act(() => { if (canUndo()) { undo(); announce('Undone'); } });
-  if (cmd && k === 'a') return act(() => select((S.geometry?.nodes ?? []).map((n) => ({ type: 'node', id: n.id }))));
+  if (cmd && k === 'a') return act(() => select((S.geometry?.nodes ?? []).map(pickOf)));
   if (cmd && k === 'g') return act(() => { const ids = selectedCompanies(); if (ids.length) { createOutline('group', ids); emit('show', { tab: 'details', field: 'label' }); } else toast('Select the companies to group first.'); });
   if (cmd || e.altKey) return undefined;
   if (k === '?') return act(showHelp);
@@ -55,9 +55,9 @@ function onKey(e) {
   // The rest belongs to the canvas; a button elsewhere keeps its own Enter and Tab.
   const onChart = e.target === document.body || !!e.target.closest?.('#viewport') && !e.target.closest('.canvas-ui');
   if (!onChart) return undefined;
-  const node = onlySelected('node'), edge = onlySelected('edge'), card = e.target.closest?.('[data-node]')?.dataset.node;
+  const node = onlySelected('node') ?? onlySelected('box'), edge = onlySelected('edge'), card = e.target.closest?.('[data-node]')?.dataset.node;
   if (k === ' ' && !card) return act(() => holdSpace(true));
-  if ((k === 'Enter' || k === ' ') && card && card !== node) return act(() => { select({ type: 'node', id: card }); announce(`${nameOf(card)} selected`); });
+  if ((k === 'Enter' || k === ' ') && card && card !== node) return act(() => { select(pickOf(cardOf(card))); announce(`${nameOf(card)} selected`); });
   if (k === ' ') return act(() => holdSpace(true));
   if (k === 'Enter' && node) return act(() => newSubsidiary(node));
   if (k === 'Enter' && edge) return act(() => editShare(edge));

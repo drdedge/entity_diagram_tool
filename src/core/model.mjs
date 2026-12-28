@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { resolveBadges } from './theme.mjs';
+import { ROLES, resolveBadges } from './theme.mjs';
 
 export const MODEL_SCHEMA = JSON.parse(readFileSync(new URL('../../schemas/model.schema.json', import.meta.url), 'utf8'));
 // The schemas ship with the code, and a test checks that they are valid, so that is not
@@ -33,7 +33,7 @@ export function modelHash(model) {
   return 'sha256:' + createHash('sha256').update(canonical(rest)).digest('hex');
 }
 
-export const DENSITY_NAMES = { comfortable: 1, compact: 0.6, dense: 0.25 };
+const DENSITY_NAMES = { comfortable: 1, compact: 0.6, dense: 0.25 };
 
 /** A density name or number as a number from 0 to 1, or null when absent or unusable. */
 export function resolveDensity(v) {
@@ -43,12 +43,7 @@ export function resolveDensity(v) {
   return null;
 }
 
-/** Identity of a route hint: one per parent and wrapped row. */
-export const routeKey = (r) => `${r.parent}:${r.row ?? 0}`;
-
 export const parseModel = (text) => YAML.parse(text);
-
-export const loadModel = (path) => parseModel(readFileSync(path, 'utf8'));
 
 /* ---------------------------------------------------------------- schema -- */
 
@@ -195,9 +190,11 @@ export function buildGraph(raw) {
 
 /* ------------------------------------------------------------------ lint -- */
 
+/** What a line that is not ownership stands for, in a sentence. */
+const LINK_NAME = { loan: 'loan', security: 'grant of security', guarantee: 'guarantee', other: 'link' };
 const OTHER_RE = /^other\s+shareholders?$/i;
-const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
+export const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+export const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
 
 /** Ids of groups whose `parent` leads back to themselves. */
 function circularGroups(groups) {
@@ -260,7 +257,7 @@ export function lintModel(raw, g, opts = {}) {
         : `${nm(other)} is shown as owning "${h.child}", but no company has that id. Add the company or remove the holding.`);
     }
   }
-  for (const [items, what] of [[groups, 'group'], [overlays, 'perimeter'], [raw.collapse || [], 'collapsed set']]) {
+  for (const [items, what] of [[groups, 'group'], [overlays, 'perimeter']]) {
     for (const x of items) {
       for (const m of x.members || []) {
         if (!g.byId.has(m)) add('unknown-group-member', 'error', m, `The ${what} "${x.label}" includes "${m}", but no company has that id. Remove it from the ${what} or add the company.`);
@@ -324,7 +321,7 @@ export function lintModel(raw, g, opts = {}) {
   for (const f of raw.footnotes || []) if (!cited.has(f.id)) add('uncited-footnote', 'warn', String(f.id), `Footnote ${f.id} is not attached to any company.`);
 
   for (const h of holdings) {
-    if (typeof h.pct !== 'number' && !h.label && h.parent !== h.child) add('unlabeled-edge', 'warn', `${h.parent}->${h.child}`, `The holding of ${nm(h.parent)} in ${nm(h.child)} has no percentage.`);
+    if (typeof h.pct !== 'number' && !h.label && h.parent !== h.child && g.byId.get(h.child)?.kind !== 'branch') add('unlabeled-edge', 'warn', `${h.parent}->${h.child}`, `The holding of ${nm(h.parent)} in ${nm(h.child)} has no percentage.`);
   }
 
   /* credit roles */
@@ -377,11 +374,7 @@ export function lintModel(raw, g, opts = {}) {
   for (const c of raw.callouts || []) {
     if (!g.byId.has(c.target)) add('unknown-callout-target', 'error', c.target, `The callout "${show(String(c.text))}" points at "${c.target}", which is not on the chart. Point it at a company or remove it.`);
   }
-  for (const c of raw.collapse || []) {
-    add('collapse-not-supported', 'error', c.id || c.label, `"${c.label}" asks for ${(c.members || []).length} companies to be drawn as one stacked box, which is not available. Remove it, and split the chart over several slides if space is short.`);
-  }
   const CHIP = { Management: 'Mgmt' };
-  const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
   for (const e of entities) {
     if (!(e.tags || []).length) continue;
     const shown = resolveBadges(e);
@@ -393,6 +386,14 @@ export function lintModel(raw, g, opts = {}) {
   }
   if (raw.diagram?.subtitle) {
     add('subtitle-not-rendered', 'warn', 'diagram.subtitle', `The subtitle "${show(raw.diagram.subtitle)}" is not printed. Put it in the title if it matters.`);
+  }
+  if (raw.diagram?.effective && !g.byId.has(raw.diagram.effective)) {
+    add('unknown-effective', 'error', 'diagram.effective', `Effective ownership is asked for from "${raw.diagram.effective}", but no company has that id. Choose another or turn it off.`);
+  }
+  for (const l of raw.links || []) {
+    const gone = [l.from, l.to].find((id) => !g.byId.has(id));
+    if (gone) add('unknown-link-end', 'error', gone, `A ${LINK_NAME[l.type]} refers to "${gone}", but no company has that id. Remove it or add the company.`);
+    else if (l.from === l.to) add('self-link', 'error', l.from, `A ${LINK_NAME[l.type]} runs from ${nm(l.from)} to itself. Remove it.`);
   }
   const region = raw.diagram?.target?.region;
   if (region && region !== 'content') {

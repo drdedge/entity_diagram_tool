@@ -4,16 +4,23 @@
 
 .DESCRIPTION
   From the unzipped package:   powershell -ExecutionPolicy Bypass -File .\install.ps1
-  Run it again with a newer package to upgrade. Charts are kept apart from the program, and
-  neither upgrading nor uninstalling touches them.
+  Run it again with a newer package to upgrade. Charts are kept in Documents\Org Charts,
+  apart from the program, and neither upgrading nor uninstalling touches them.
+
+  structchart runs on Node.js. If this computer has it (version 22 or later) that copy is
+  used; if not, it is fetched from nodejs.org and checked before it is used.
+  structchart-windows-offline.zip has it inside, and fetches nothing.
 
 .PARAMETER From
-  The package: structchart-win-x64.zip, or a folder it was unzipped to. Without it, the
+  The package: structchart-windows.zip, or a folder it was unzipped to. Without it, the
   package beside this script is used, and failing that it is downloaded.
 .PARAMETER InstallDir
   Where the program goes. Default: %LOCALAPPDATA%\Programs\structchart
+.PARAMETER ChartsDir
+  Where charts are kept. Default: the folder Org Charts in your Documents
 .PARAMETER DataDir
-  Where charts are kept. Default: %LOCALAPPDATA%\structchart
+  Where the program keeps earlier versions of charts, deleted charts and its settings.
+  Default: %LOCALAPPDATA%\structchart
 .PARAMETER Connect
   Also connect Claude Code and Codex, if they are installed.
 .PARAMETER NoOpen
@@ -24,13 +31,16 @@
 param(
   [string]$From,
   [string]$InstallDir,
+  [string]$ChartsDir,
   [string]$DataDir,
   [switch]$Connect,
   [switch]$NoOpen,
   [switch]$Uninstall
 )
 
-$ReleaseUrl = ''   # filled in when a release is built
+$ReleaseUrl = ''   # these are filled in when a release is built
+$NodeVersion = ''
+$NodeHash = ''
 
 function Install-Structchart {
   $ErrorActionPreference = 'Stop'
@@ -56,10 +66,58 @@ function Install-Structchart {
   if (-not $data -and $settings) { $data = $settings.dataDir }
   if (-not $data) { $data = Join-Path $env:LOCALAPPDATA 'structchart' }
   $data = [IO.Path]::GetFullPath($data)
+  $charts = $ChartsDir
+  if (-not $charts -and $settings) { $charts = $settings.chartsDir }
+  if (-not $charts) { $charts = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Org Charts' }
+  $charts = [IO.Path]::GetFullPath($charts)
 
   function Stop-App { if (Test-Path $node) { & $node $program stop | Out-Null } }
   # Remove-Item can follow a junction and empty the folder behind it; this removes the link alone.
   function Remove-Link { if (Test-Path $current) { [IO.Directory]::Delete($current) } }
+  function Get-NodeVersion($exe) {
+    try { $v = & $exe -p 'process.versions.node' 2>$null; if ($LASTEXITCODE -eq 0) { return [version]"$v" } } catch { }
+    return [version]'0.0'
+  }
+  function Get-File($url, $file) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
+    Invoke-WebRequest $url -OutFile $file -UseBasicParsing
+  }
+  function Expand-Zip($zip, $folder) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $folder)
+  }
+  # Put node.exe at $to, from the first of these places that has a suitable one.
+  function Add-Node($package, $to, $temp) {
+    $cab = Join-Path $package 'node.cab'
+    if (Test-Path $cab) {
+      & (Join-Path $env:SystemRoot 'System32\expand.exe') $cab $to | Out-Null
+      if (Test-Path $to) { return }
+      throw 'The copy of Node.js in the package could not be unpacked.'
+    }
+    $wanted = [version]$NodeVersion.TrimStart('v')
+    if ((Test-Path $node) -and (Get-NodeVersion $node) -ge $wanted) { Copy-Item $node $to; return }   # the one in use
+    foreach ($found in @(Get-Command node.exe -CommandType Application -All -ErrorAction SilentlyContinue)) {
+      if ((Get-NodeVersion $found.Source).Major -lt 22) { continue }
+      # A copy, so that removing or changing that Node later does not break structchart.
+      $real = & $found.Source -p 'process.execPath'
+      Copy-Item $real $to
+      Write-Host "Using the Node.js on this computer ($real)."
+      return
+    }
+    Write-Host 'Fetching Node.js from nodejs.org (33 MB)...'
+    $name = "node-$NodeVersion-win-x64"
+    $zip = Join-Path $temp 'node.zip'
+    try { Get-File "https://nodejs.org/dist/$NodeVersion/$name.zip" $zip }
+    catch {
+      if ((Test-Path $node) -and (Get-NodeVersion $node).Major -ge 22) { Copy-Item $node $to; return }
+      throw "Node.js could not be fetched from nodejs.org ($($_.Exception.Message)). Use structchart-windows-offline.zip, which has it inside."
+    }
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $NodeHash) { throw 'The copy of Node.js that was fetched is damaged or has been changed. Nothing was installed.' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("$name/node.exe"), $to) } finally { $archive.Dispose() }
+  }
 
   if ($Uninstall) {
     if (-not (Test-Path (Join-Path $root 'structchart.cmd'))) { throw "structchart is not installed in $root" }
@@ -74,7 +132,8 @@ function Install-Structchart {
     }
     if (-not (Get-ChildItem $root -Force)) { Remove-Item $root }
     Write-Host 'structchart has been removed.'
-    Write-Host "Your charts are still in $data. Delete that folder if you no longer want them."
+    Write-Host "Your charts are still in $charts."
+    Write-Host "Their earlier versions, and charts you deleted, are in $data. Delete that folder if you do not need them."
     if ($left) { Write-Warning "Some files are in use, probably by an AI agent. Close it, then delete $root" }
     return
   }
@@ -84,34 +143,34 @@ function Install-Structchart {
   New-Item -ItemType Directory $temp | Out-Null
   try {
     $package = $From
-    if (-not $package -and $PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'app\node.exe'))) { $package = $PSScriptRoot }
+    if (-not $package -and $PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'app\package.json'))) { $package = $PSScriptRoot }
     if (-not $package) {
-      if (-not $ReleaseUrl) { throw 'No package was found. Unzip structchart-win-x64.zip and run the install.ps1 inside it, or give its place with -From.' }
+      if (-not $ReleaseUrl) { throw 'No package was found. Unzip structchart-windows.zip and run the install.ps1 inside it, or give its place with -From.' }
       Write-Host 'Downloading structchart...'
-      [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-      [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials
-      $package = Join-Path $temp 'structchart-win-x64.zip'
-      Invoke-WebRequest "$ReleaseUrl/structchart-win-x64.zip" -OutFile $package -UseBasicParsing
+      $package = Join-Path $temp 'structchart-windows.zip'
+      Get-File "$ReleaseUrl/structchart-windows.zip" $package
       $sums = Join-Path $temp 'SHA256SUMS'
-      Invoke-WebRequest "$ReleaseUrl/SHA256SUMS" -OutFile $sums -UseBasicParsing
-      $expected = (Get-Content $sums -Raw).Trim().Split(' ')[0]
+      Get-File "$ReleaseUrl/SHA256SUMS" $sums
+      $expected = (Get-Content $sums | Where-Object { $_ -like '*  structchart-windows.zip' }).Split(' ')[0]
       if ((Get-FileHash $package -Algorithm SHA256).Hash -ne $expected) { throw 'The download is damaged or has been changed. Nothing was installed.' }
     }
     $package = (Resolve-Path $package).ProviderPath
     if (Test-Path $package -PathType Leaf) {
-      Add-Type -AssemblyName System.IO.Compression.FileSystem
       $unzipped = Join-Path $temp 'package'
-      [IO.Compression.ZipFile]::ExtractToDirectory($package, $unzipped)
+      Expand-Zip $package $unzipped
       $package = $unzipped
     }
     $app = Join-Path $package 'app'
-    if (-not (Test-Path (Join-Path $app 'node.exe'))) { throw "$package is not a structchart package." }
+    if (-not (Test-Path (Join-Path $app 'package.json'))) { throw "$package is not a structchart package." }
     $version = (Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json).version
 
     # 2. Put the new version beside the old one, and check that it runs before switching.
     New-Item -ItemType Directory $root -Force | Out-Null
     $new = Join-Path $root ("app-$version-" + (Get-Date -Format 'yyyyMMddHHmmss'))
     Copy-Item $app $new -Recurse
+    if (-not (Test-Path (Join-Path $new 'node.exe'))) {
+      try { Add-Node $package (Join-Path $new 'node.exe') $temp } catch { Remove-Item $new -Recurse -Force; throw }
+    }
     Get-ChildItem $new -Recurse -File | Unblock-File
     $says = $null
     try { $says = & (Join-Path $new 'node.exe') (Join-Path $new 'src\cli.mjs') help } catch { $says = $null }
@@ -124,7 +183,7 @@ function Install-Structchart {
     Stop-App
     Remove-Link
     New-Item -ItemType Junction -Path $current -Value $new | Out-Null
-    $json = @{ dataDir = $data } | ConvertTo-Json
+    $json = @{ dataDir = $data; chartsDir = $charts } | ConvertTo-Json
     [IO.File]::WriteAllText($settingsFile, $json)
     [IO.File]::WriteAllText((Join-Path $root 'structchart.cmd'), "@`"%~dp0current\node.exe`" `"%~dp0current\desktop\desktop.mjs`" %*`r`n")
     $self = Join-Path $package 'install.ps1'
@@ -154,7 +213,7 @@ function Install-Structchart {
     }
 
     Write-Host "structchart $version is installed. Open it from the Start menu."
-    Write-Host "Charts are kept in $data on this computer. That folder is not backed up."
+    Write-Host "Charts are kept in $charts."
     if ($Connect) { & $node $program connect }
     else { Write-Host "To let Claude Code or Codex use it: & '$(Join-Path $root 'structchart.cmd')' connect" }
     if (-not $NoOpen) { & $node $program }

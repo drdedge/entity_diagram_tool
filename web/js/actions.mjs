@@ -1,6 +1,6 @@
 // What a person can do to a chart, each as one patch. Nothing here positions anything:
 // "position" changes are recorded nudges that the engine applies.
-import { S, select, company, companies, groups, perimeters, nameOf, ownersOf, ownedBy, holding, isBelow, cardOf, selectedCompanies } from './state.mjs';
+import { S, select, company, companies, groups, perimeters, nameOf, ownersOf, ownedBy, holding, isBelow, cardOf, selectedCompanies, links, linkId, linkOf, groupingOf, groupingKey } from './state.mjs';
 import { commit, undo, settled } from './edits.mjs';
 import { toast, plural, announce } from './dom.mjs';
 import { post } from './api.mjs';
@@ -23,8 +23,8 @@ export function addCompany() {
 }
 export function addSubsidiary(owner, name) {
   const id = freeId('company');
-  const joins = inherit(owner, id);
-  commit({ entities: [{ id, name: name || NEW }], holdings: [{ parent: owner, child: id, pct: 100 }], ...(joins.length && { groups: joins }) });
+  const joins = inherit(owner, id), folded = groupingOf(owner); // out of sight is no place for something new
+  commit({ entities: [{ id, name: name || NEW }], holdings: [{ parent: owner, child: id, pct: 100 }], ...(joins.length && { groups: joins }), ...(folded && { remove_collapse: [groupingKey(folded)] }) });
   return id;
 }
 export function addSibling(of) {
@@ -166,7 +166,7 @@ export function setRole(ids, role) {
 /* --------------------------------------------------------------- deleting -- */
 export function removeSelected() {
   const by = (t) => S.sel.filter((s) => s.type === t).map((s) => s.id);
-  const nodes = by('node'), edges = by('edge').map(holding).filter(Boolean), boxes = by('group'), rings = by('overlay');
+  const nodes = [...by('node'), ...by('box').flatMap((id) => cardOf(id).stands_for)], edges = by('edge').map(holding).filter(Boolean), boxes = by('group'), rings = by('overlay'), lines = by('link').filter((id) => { const l = linkOf(id); return !nodes.includes(l.from) && !nodes.includes(l.to); });
   if (!S.sel.length) return;
   if (nodes.length === companies().length) { toast('A chart needs at least one company.', { kind: 'warn' }); return; }
   const patch = {};
@@ -187,8 +187,9 @@ export function removeSelected() {
     if (inner.length) patch.groups = inner;
   }
   if (rings.length) patch.remove_overlays = rings;
+  if (lines.length) patch.remove_links = lines;
   const what = nodes.length === 1 && S.sel.length === 1 ? nameOf(nodes[0]) : edges.length === 1 && S.sel.length === 1 ? 'the ownership link'
-    : S.sel.length === 1 ? 'the outline' : plural(S.sel.length, 'item');
+    : S.sel.length === 1 ? lines.length ? 'the link' : nodes.length ? plural(nodes.length, 'company', 'companies') : 'the outline' : plural(S.sel.length, 'item');
   // Deleting a holding company usually means its owner now holds what it held.
   const up = nodes.length === 1 ? ownersOf(nodes[0]) : [], down = nodes.length === 1 ? ownedBy(nodes[0]) : [];
   const relink = up.length === 1 && down.length ? { holdings: down.filter((x) => !ownersOf(x.child).some((o) => o.parent === up[0].parent)).map((x) => ({ ...x, parent: up[0].parent })) } : null;
@@ -215,6 +216,37 @@ export function toggleMember(type, id, member) {
   const members = g.members.includes(member) ? g.members.filter((m) => m !== member) : [...g.members, member];
   if (!members.length) return commit({ [`remove_${kindOf[type].key}`]: [id] });
   return setOutline(type, id, { members });
+}
+
+/* ----------------------------------------- several companies as one box -- */
+/** Whether these can be drawn as one box: the same owner, in the same groups and outlines,
+ * and nothing beneath them. src/core/fold.mjs has the last word. */
+const boundsOf = (id) => [...groups(), ...perimeters()].filter((g) => g.members.includes(id)).map((g) => g.id).join();
+export const canGroup = (ids) => ids.length > 1 && ids.every((id) => boundsOf(id) === boundsOf(ids[0])) && ids.every((id) => { const own = ownersOf(id); return !ownedBy(id).length && own.length === ownersOf(ids[0]).length && own.length < 2 && own[0]?.parent === ownersOf(ids[0])[0]?.parent; });
+export function groupAsOne(ids) {
+  // Any box that some of them are in already becomes part of the new one.
+  const old = (S.model.collapse ?? []).filter((c) => c.members?.some((m) => ids.includes(m))), all = [...new Set([...ids, ...old.flatMap((c) => c.members)])];
+  const made = { label: plural(all.length, 'company', 'companies'), members: all }, gone = old.map(groupingKey).filter((k) => k !== groupingKey(made));
+  select([]);
+  commit({ collapse: [made], ...(gone.length && { remove_collapse: gone }) }).then((ok) => { if (ok && cardOf(`box-${all[0]}`)) select({ type: 'box', id: `box-${all[0]}` }); });
+}
+export const hideBelow = (id) => commit({ collapse: [{ below: id }] });
+export const showAll = (id) => commit({ remove_collapse: [groupingKey(groupingOf(id))] });
+export const setGrouping = (id, fields) => commit({ collapse: [{ ...groupingOf(id), ...fields }] });
+
+/* ------------------------------------------------------ loans and security -- */
+export function addLink(from, to, type = 'loan') {
+  if (links().some((l) => linkId(l) === linkId({ from, to, type }))) { toast('That link is already on the chart.'); return; }
+  commit({ links: [{ from, to, type }] });
+  select({ type: 'link', id: linkId({ from, to, type }) });
+}
+/** Its ends and its type are what tell one link from another, so changing them makes a new one. */
+export function setLink(id, fields) {
+  const was = linkOf(id), now = { ...was, ...fields }, key = linkId(now);
+  if (key === id) { commit({ links: [{ from: was.from, to: was.to, type: was.type, ...fields }] }); return; }
+  if (linkOf(key)) { toast('That link is already on the chart.'); return; }
+  commit({ links: [now], remove_links: [id] });
+  select({ type: 'link', id: key });
 }
 
 /* ------------------------------------------------------------------ notes -- */

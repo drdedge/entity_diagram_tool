@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { zipSync } from 'fflate';
 import YAML from 'yaml';
 import { render } from '../src/engine.mjs';
-import { loadTheme } from '../src/core/theme.mjs';
+import { contrast, loadTheme } from '../src/core/theme.mjs';
 import { exportPptx } from '../src/export/pptx.mjs';
 import { extractTheme } from '../src/export/theme-extract.mjs';
 import { readPackage, writePackage, readRels, related } from '../src/export/package.mjs';
@@ -85,7 +85,7 @@ function checkChart(s, geo) {
     const card = s.named(`node:${n.id}`).find((x) => x.name === `structchart:node:${n.id}`);
     assert.equal(card.prst, 'roundRect');
     assert.ok(Math.abs(card.x - (n.x * t.scale + t.dx) * PT) <= 1 && Math.abs(card.cx - n.w * t.scale * PT) <= 1, `${n.id} is where the layout put it`);
-    const want = [...n.text.lines.map((l, i) => l + (i === n.text.lines.length - 1 ? n.text.footnote_marker ?? '' : '')), ...(n.text.jurisdiction ? [n.text.jurisdiction.text] : [])];
+    const want = [...n.text.lines.map((l, i) => l + (i === n.text.lines.length - 1 ? n.text.footnote_marker ?? '' : '')), ...n.text.small.map((x) => x.text)];
     assert.equal(card.text, want.map(stripIllegal).join('\n'));
   }
   // Every connected pair can still be walked through the glue.
@@ -429,14 +429,14 @@ test('xml: malformed input is refused', () => {
 
 test('a theme extracted from a template loads and inherits the geometry', () => {
   const base = loadTheme('house-default@1.0');
-  const { yaml, theme, report } = extractTheme(template, { id: 'acme', version: '2.1', source: 'acme.potx' });
+  const { yaml, theme } = extractTheme(template, { id: 'acme', version: '2.1', source: 'acme.potx' });
   assert.equal(yaml, extractTheme(template, { id: 'acme', version: '2.1', source: 'acme.potx' }).yaml);
   assert.equal(theme.id, 'acme');
   assert.equal(theme.version, '2.1');
   assert.deepEqual(theme.slide, { width: 960, height: 540, region: { x: 40, y: 74, w: 880, h: 424 } });
   for (const k of ['grid', 'box', 'gaps', 'bus', 'group_box', 'label', 'furniture']) assert.deepEqual(theme[k], base[k]);
   assert.match(theme.colour.role_stroke.borrower, /^#[0-9A-F]{6}$/);
-  assert.ok(report.contrast.worst_ink_soft_on_role_fill >= 4.5);
+  for (const fill of Object.values(theme.colour.role)) assert.ok(contrast(theme.colour.ink_soft, fill) >= 4.5);
   assert.doesNotMatch(yaml.split('\n').slice(0, 7).join(''), /FR-|DL-/);
   assert.throws(() => extractTheme(template, { id: 'Bad Name' }), { code: 'bad-theme-id' });
   const brand = extractTheme(variant((c) => c('ppt/theme/theme1.xml', (x) => x.replace(/(<a:minorFont><a:latin typeface=")[^"]*/, "$1It's: A Font"))));

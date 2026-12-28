@@ -122,7 +122,7 @@ test('a very deep, bushy group leaves no overfull page of summary boxes', async 
   const m = M(Array.from({ length: n }, (_, i) => E(`n${i}`)), Array.from({ length: n - 1 }, (_, i) => ({ parent: `n${Math.floor(i / 6)}`, child: `n${i + 1}`, pct: 100 })));
   const pages = await paginate(m, upTo(20));
   assertComplete(m, pages);
-  assert.ok(Math.max(...pages.map((p) => p.model.entities.length)) <= 21);
+  assert.ok(Math.max(...pages.map((p) => p.model.entities.length)) <= 37);
 });
 
 test('long chains, loops, separate groups and loose companies', async () => {

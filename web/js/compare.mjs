@@ -6,7 +6,7 @@ import { picture, fileNameFor } from './export.mjs';
 import { longDate } from './words.mjs';
 import { ago, twinsOf } from './start.mjs';
 
-const READS = /\.(xlsx|csv|tsv|yaml|yml|json)$/i;
+const READS = /\.(xls[xm]|csv|tsv|yaml|yml|json)$/i;
 const HEADINGS = [['added', 'Added'], ['removed', 'Removed'], ['changed', 'Changed']];
 
 /** Choose what to compare `chart` ({ path, title }) with, then show the result. */
@@ -21,18 +21,20 @@ export async function compareWith(chart) {
       render(list, hits.map((c) => h('li', { key: c.path }, h('button', { type: 'button', onclick: () => close({ version: c.path, title: c.title }) }, h('span', c.title), h('small', [twins(c), `Edited ${ago(c.modified)}`].filter(Boolean).join(' · '))))), hits.length ? null : h('li.hint', 'No chart by that name.'));
     };
     show('');
-    const file = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.yaml,.yml,.json', hidden: true, onchange: async () => {
+    const file = h('input', { type: 'file', accept: '.xlsx,.xlsm,.csv,.tsv,.yaml,.yml,.json', hidden: true, onchange: async () => {
       const f = file.files[0];
       if (!f) return;
       if (!READS.test(f.name)) { toast('Choose an Excel (.xlsx), CSV or chart file.', { kind: 'warn' }); return; }
       close({ version: { name: f.name, data: await toBase64(f) }, title: f.name });
     } });
     return [others.length ? [others.length > 7 ? h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Find a chart', 'aria-label': 'Find a chart', oninput: (e) => show(e.target.value) })) : null, list]
-        : h('p.hint', 'There are no other charts here yet. To keep a version to compare with, duplicate this one from its ⋯ menu under All charts.'),
+        : h('p.hint', 'There are no other charts here yet.'),
       h('button.pick', { type: 'button', onclick: () => file.click() }, icon('file'), 'Choose a file: Excel, CSV or a chart file'), file];
   });
   if (picked) await result({ version: picked.version, title: picked.title }, { version: chart.path, title: chart.title });
 }
+
+export const compareVersion = (chart, id, when) => result({ version: { path: chart.path, version: id }, title: when }, { version: chart.path, title: chart.title }, true);
 
 const ask = (from, to) => ({ from: from.version, to: to.version });
 async function result(from, to, sorted = false) {
@@ -56,7 +58,7 @@ async function result(from, to, sorted = false) {
       if (f.ok && f.blob) { saveBlob(f.blob, f.name); toast('PowerPoint downloaded.'); } else toast(`The download did not work. ${f.reason ?? ''}`, { kind: 'error' });
     } }, icon('download'), 'Download PowerPoint');
     return [h('div.versions', side('Earlier', from, r.from), icon('right'), side('Later', to, r.to), h('button.small', { type: 'button', onclick: () => close('swap') }, 'Swap')),
-      !r.changes.length ? h('div.empty', icon('check', 28), h('h3', 'Nothing has changed'), h('p', 'Both versions have the same companies, owners, percentages, outlines and notes.'))
+      !r.changes.length ? h('div.empty', icon('check', 28), h('h3', 'Nothing has changed'), h('p', 'Both versions show the same companies, owners, percentages, loans, outlines and notes.'))
         : h('div.compare', view.box, h('div.changes', { tabindex: 0, role: 'region', 'aria-label': 'List of changes' }, HEADINGS.map(([type, words]) => {
           const rows = r.changes.filter((c) => c.type === type);
           return rows.length ? h('section', h(`h3.${type}`, h('i.dot'), `${words} `, h('span', String(rows.length))), h('ul', rows.map((c) => h('li', h('button.change', { type: 'button', onclick: (e) => {
@@ -108,7 +110,7 @@ function drawing(r) {
   return { show, box: h('div.drawing-box', paper, h('div.drawing-zoom', button('minus', 'Smaller', 1 / 1.5), button('plus', 'Larger', 1.5), button('fit', 'Fit', 0))) };
 }
 
-export function listCSV(changes) {
+function listCSV(changes) {
   const quote = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const safe = (v) => quote(/^[=+\-@]/.test(v) ? `'${v}` : v); // Excel would run it as a formula
   return `\uFEFF${[['Change', 'Company or outline', 'What changed'], ...changes.flatMap((c) => (c.lines.length ? c.lines : ['']).map((l) => [HEADINGS.find(([t]) => t === c.type)[1], c.title, l]))].map((r) => r.map(safe).join(',')).join('\r\n')}\r\n`;

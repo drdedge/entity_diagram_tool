@@ -1,11 +1,9 @@
-// The page's own logic that needs no browser: spreadsheet rows, words, and the page's
-// copy of the patch, which has to agree with the engine's.
+// The page's own logic that needs no browser: spreadsheet rows, words and undo steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import YAML from 'yaml';
-import { applyPatch as here, sameThings } from '../web/js/patch.mjs';
-import { applyPatch as engine } from '../src/core/patch.mjs';
+import { sameThings } from '../src/core/patch.mjs';
 import { rowsOf, rowsToPatch, parseCells, readColumns, toRegister, countryCode } from '../web/js/rows.mjs';
 import { parsePct, equalShares } from '../web/js/words.mjs';
 
@@ -16,29 +14,11 @@ const model = {
   holdings: [{ parent: 'top', child: 'mid', pct: 100 }, { parent: 'mid', child: 'op', pct: 100 }],
 };
 
-test('the page and the engine agree on every kind of change the page makes', async () => {
-  const full = { ...await sample('guarantors-and-jv.yaml'), pins: [{ id: 'es', dx: 4 }], routes: [{ parent: 'europe', row: 0, bar_shift: 1 }], callouts: [{ target: 'es', text: 'x' }] };
-  const patches = [
-    { entities: [{ id: 'uk', name: 'Renamed', tags: null }] },
-    { entities: [{ id: 'new', name: 'New company' }], holdings: [{ parent: 'europe', child: 'new', pct: 100 }], groups: [{ id: 'restricted', members: ['bidco', 'new'] }] },
-    { holdings: [{ parent: 'parent', child: 'es', pct: 75 }], remove_holdings: [{ parent: 'europe', child: 'es' }], remove_pins: ['es'] },
-    { remove_entities: ['es', 'uk'] },
-    { move_entities: [{ id: 'es', before: 'uk' }, { id: 'uk', after: 'es' }], remove_pins: ['es'] }, { entities: [{ id: 'new', name: 'N' }], move_entities: [{ id: 'new', after: 'bidco' }] },
-    { diagram: { title: 'Other', source: null, target: { template: null } } },
-    { layout_hint: { box_width: 120, model_hash: null } }, { layout_hint: null },
-    { pins: [{ id: 'es', dx: 8, dy: 0, model_hash: null }, { id: 'uk', dx: 4, dy: 4 }] },
-    { routes: [{ parent: 'europe', row: 0, bar_shift: 2, model_hash: null }] }, { remove_routes: [{ parent: 'europe', row: 0 }] },
-    { overlays: [{ id: 'p', label: 'P', members: ['uk'], style: 'dashed-green' }] }, { remove_overlays: ['guarantors'] }, { remove_groups: ['restricted'] },
-    { callouts: [{ target: 'uk', text: 'Sold' }] }, { remove_callouts: ['es'] },
-    { footnotes: [{ id: 1, text: 'Changed' }], remove_footnotes: [2], entities: [{ id: 'jv', footnotes: null }] },
-  ];
-  for (const p of patches) assert.deepEqual(here(full, p).model, engine(full, p).model, JSON.stringify(p));
-});
-
 test('only changes to the same thing share an undo step', () => {
   const h = (child, pct) => ({ holdings: [{ parent: 'a', child, pct }] });
   assert.ok(sameThings(h('b', 1), h('b', 2)));
   assert.ok(!sameThings(h('b', 1), h('c', 1)));
+  assert.ok(sameThings({ collapse: null }, { collapse: null }) && !sameThings({ collapse: null }, { diagram: {} }));
   assert.ok(!sameThings({ entities: [{ id: 'x' }], ...h('x', 1) }, { entities: [{ id: 'y' }], ...h('y', 1) }));
   assert.ok(!sameThings({ diagram: { title: 'A' } }, { diagram: { source: 'A' } }));
   assert.ok(!sameThings({ move_entities: [{ id: 'a', before: 'b' }] }, { move_entities: [{ id: 'a', before: 'c' }] }));

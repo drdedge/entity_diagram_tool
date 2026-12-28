@@ -6,7 +6,7 @@ import { parseXml, stripIllegal } from '../export/xml.mjs';
 import { readPackage, readRels, related } from '../export/package.mjs';
 
 export const MAX_ROWS = 20000;
-export const MAX_COLS = 200;
+const MAX_COLS = 200;
 const LIMITS = { maxBytes: 100 * 1024 * 1024 };
 
 class XlsxError extends Error {

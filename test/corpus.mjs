@@ -69,3 +69,28 @@ export function structure(seed) {
   if (chance(0.3)) { m.footnotes = [{ id: 1, text: 'Borrower under the senior facilities.' }, { id: 2, text: 'Unrestricted subsidiary.' }]; entities[1].footnotes = [1]; entities[entities.length - 1].footnotes = [2]; }
   return m;
 }
+
+/** A large group of `n` companies in up to eight tiers: holding companies, divisions,
+ * regions and operating companies, with some minority interests. */
+export function group(n, seed = 1) {
+  const rnd = random(seed), pick = (k) => Math.floor(rnd() * k), one = (l) => l[pick(l.length)];
+  const REGION = ['Europe', 'Americas', 'Asia', 'Africa', 'UK', 'Nordics'], TRADE = ['Trading', 'Operations', 'Holdings', 'Leasing', 'Services', 'Projects', 'Supply', 'Assets'];
+  const entities = [], holdings = [];
+  const add = (parent, name, pct = 100) => {
+    const [form, jurisdiction] = one(FORM), id = `c${entities.length}`;
+    entities.push({ id, name: `${name} ${form}`, jurisdiction });
+    if (parent) holdings.push({ parent, child: id, pct });
+    return id;
+  };
+  const top = add(add(add(null, 'Atlas Group Holdings'), 'Atlas Midco'), 'Atlas Finance');
+  const open = WORK.slice(1, 1 + Math.min(8, Math.max(2, Math.ceil(n / 40)))).map((d) => ({ id: add(top, `Atlas ${d}`), name: d, tier: 1 }));
+  while (entities.length < n) {
+    const { id, name, tier } = open.shift(), kids = Math.min(n - entities.length, tier === 1 ? 3 + pick(4) : 2 + pick(7));
+    for (let i = 0; i < kids; i++) {
+      const called = tier === 1 ? `${name} ${REGION[i % 6]}` : `${name.split(' ').slice(0, 2).join(' ')} ${one(TRADE)} ${1 + pick(99)}`;
+      const child = add(id, called, rnd() < 0.85 ? 100 : one([51, 60, 75, 80]));
+      if (tier < 7 && (rnd() < 0.45 || open.length < 3)) open.push({ id: child, name: called, tier: tier + 1 });
+    }
+  }
+  return { diagram: { title: `Atlas group, ${n} companies`, as_at: '2026-06-30' }, entities, holdings };
+}

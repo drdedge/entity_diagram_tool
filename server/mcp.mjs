@@ -7,17 +7,18 @@
 //
 // Files are read and written only inside one folder: STRUCTCHART_ROOT, or the current
 // directory. Paths are checked after following symbolic links. Charts in the app are
-// reached by name, as `app:Project Falcon.yaml`, through the app's own store.
+// reached by name, as `app:2026-06-30/Project Falcon.yaml`, through the app's own store.
 import { constants, realpathSync } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as engine from '../src/engine.mjs';
 import { createAssets } from './assets.mjs';
-import { createStore, StoreError } from './store.mjs';
+import { config, ROOT as APP } from './config.mjs';
+import { StoreError } from './store.mjs';
+import { createWorkspaces } from './workspace.mjs';
+import { parseModel } from '../src/core/model.mjs';
 import { facts, verifyDeck } from '../src/verify.mjs';
 
-const APP = fileURLToPath(new URL('..', import.meta.url));
 // The native form, because on Windows it alone spells out short names such as C:\Users\LONGNA~1.
 const ROOT = realpathSync.native(resolve(process.env.STRUCTCHART_ROOT || process.cwd()));
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -25,8 +26,7 @@ const MAX_FILE = 50 * 1024 * 1024, MAX_LINE = 64 * 1024 * 1024;
 const READABLE = ['.yaml', '.yml', '.json', '.csv', '.tsv', '.xlsx', '.xlsm'];
 const DECKS = ['.potx', '.pptx'];
 
-const DATA = resolve(process.env.DATA_DIR ?? join(APP, 'data'));
-const assets = createAssets({ root: APP, dataDir: DATA });
+const assets = createAssets({ root: APP, dataDir: config.dataDir });
 
 /* ----------------------------------------------------------------- files -- */
 
@@ -53,9 +53,9 @@ async function readInput(path, allowed = READABLE) {
 }
 
 const APP_CHART = /^app:(?:charts\/)?(.+)$/;
-let appStore;
-const store = () => (appStore ??= createStore({ dataDir: DATA, samplesDir: join(APP, 'samples') }));
+const workspace = createWorkspaces(config), store = async () => (await workspace()).store;
 const inApp = async (path) => (await store()).read(`charts/${APP_CHART.exec(path)[1]}`);
+const appName = (path) => `app:${path.slice('charts/'.length)}`;
 
 async function source(path) {
   if (!APP_CHART.test(path)) return { name: path.split(/[\\/]/).pop(), bytes: await readInput(path) };
@@ -122,6 +122,7 @@ const text = (description) => ({ type: 'string', description });
 const flag = (description, byDefault = false) => ({ type: 'boolean', default: byDefault, description });
 const PATH = text('Model (.yaml, .json) or company register (.csv, .tsv, .xlsx), relative to the server folder; or app:<file name> for a chart in the app');
 const IMAGE = flag('Return a picture of the result, to look at', true);
+const PAGE = text('Paper to lay it out on, in place of what the chart says: slide, a4, a3, a2, a1 or a0');
 const SHEET = text('Sheet to read from a workbook; the first one if omitted');
 const DRAFT = flag('Produce the chart even with problems, watermarked DRAFT');
 const IMAGES = Symbol('images'); // pictures travel beside the payload, not in it
@@ -164,40 +165,44 @@ async (a) => {
   if (a.in_place && !MODEL.includes(extname(a.path).toLowerCase())) throw new Refused('unsupported-output', 'a register cannot be changed in place; pass `out` with a .yaml name');
   const ours = a.in_place && !a.out && APP_CHART.test(a.path) && await inApp(a.path);
   const out = (a.out || a.in_place) && !ours && await target(a.out ?? a.path, MODEL);
-  const src = await source(a.path);
-  const r = await engine.update(src, a.patch, a.base);
+  const r = await (a.in_place && !a.out ? engine.amend : engine.update)(await source(a.path), a.patch, a.base);
   if (!r.yaml) return r.payload;
   const yaml = a.include_yaml === false ? undefined : r.yaml;
-  if (!a.out && a.in_place) {
-    const key = (f) => `${f.code}|${f.subject}`;
-    const before = new Set(((await engine.lint(src, a.base)).payload.findings ?? []).map(key));
-    const added = r.payload.findings.filter((f) => f.severity === 'error' && !before.has(key(f)));
-    if (added.length) return { ...r.payload, ok: false, code: 'lint-errors', findings: added, yaml, reason: `${added[0].message} Nothing was written.` };
-  }
+  if (r.refused) return { ...r.payload, yaml };
   if (ours) await (await store()).save(ours.path, ours.rev, asModelFile(ours.file, r)); // refused if someone has edited it since
-  return { ...r.payload, out: ours ? a.path : out ? await write(out, asModelFile(out, r)) : undefined, yaml };
+  if (ours) ours.path = await (await store()).follow(ours.path, parseModel(ours.text), r.model); // a new title is a new file name
+  return { ...r.payload, out: ours ? appName(ours.path) : out ? await write(out, asModelFile(out, r)) : undefined, yaml };
 });
 
-tool('render', 'Draw a chart and look at it', 'Lay the chart out, write it as SVG (out/chart.svg unless `out` is given) and return a picture of it to check by eye. On a large chart use `focus` for a close view of one company and its neighbours. A chart that would not be legible on one slide is refused with the '
+tool('render', 'Draw a chart and look at it', 'Lay the chart out, write it as SVG or, when `out` ends in .pdf, as a PDF of the paper size (out/chart.svg unless `out` is given) and return a picture of it to check by eye. On a large chart use `focus` for a close view of one company and its neighbours. A chart that would not be legible on one slide is refused with the '
   + 'reasons and no picture, unless allow_draft is set. A refusal is an answer, not a failure to retry: read `findings` and change the model. If `split.available` is true, export it with split.',
-{ path: PATH, out: text('File to write, .svg'), geometry_out: text('Also write the laid-out geometry here, .json'), allow_draft: DRAFT, sheet: SHEET, image: IMAGE,
+{ path: PATH, out: text('File to write, .svg or .pdf'), page: PAGE, geometry_out: text('Also write the laid-out geometry here, .json'), allow_draft: DRAFT, sheet: SHEET, image: IMAGE,
   focus: text('Id or name of a company to show close up'), split: flag('Show it as it would be spread over several slides'), include_svg: flag('Return the SVG text as well') }, ['path'], WRITES,
 async (a) => {
+  const pdf = /\.pdf$/i.test(a.out ?? '') && await target(a.out, ['.pdf']), opts = { ...a.base, page: a.page, draft: a.allow_draft, split: a.split };
+  const made = pdf && await engine.exportPdf(await source(a.path), opts);
+  if (pdf && !made.bytes) return made.payload;
+  if (pdf) await write(pdf, made.bytes);
   if (a.split) {
-    const r = await engine.split(await source(a.path), a.base);
+    const r = await engine.split(await source(a.path), opts);
     if (!r.pages) return r.payload;
     const { images, note } = await pictures(r.pages.map((p) => p.svg), r.pages[0].geometry);
-    return { ...r.payload, picture_note: note, [IMAGES]: a.image === false ? [] : images };
+    return { ...r.payload, out: pdf ? shown(pdf) : undefined, picture_note: note, [IMAGES]: a.image === false ? [] : images };
   }
-  const out = await target(a.out ?? 'out/chart.svg', SVG), geo = a.geometry_out && await target(a.geometry_out, GEOMETRY);
-  const r = await engine.render(await source(a.path), { ...a.base, draft: a.allow_draft });
+  const out = pdf || await target(a.out ?? 'out/chart.svg', SVG), geo = a.geometry_out && await target(a.geometry_out, GEOMETRY);
+  const r = await engine.render(await source(a.path), opts);
   if (!r.svg) return r.payload;
   const { images, note } = a.image === false ? {} : await pictures([r.svg], r.geometry, a.focus);
-  return { ...r.payload, out: await write(out, r.svg), geometry_out: geo && await write(geo, json(r.geometry)), svg: a.include_svg ? r.svg : undefined, picture_note: note, [IMAGES]: images };
+  return { ...r.payload, out: pdf ? shown(pdf) : await write(out, r.svg), geometry_out: geo && await write(geo, json(r.geometry)), svg: a.include_svg ? r.svg : undefined, picture_note: note, [IMAGES]: images };
 });
 
+tool('advise', 'How to show a large group', 'For a chart too full for its page: which paper size would hold it, what grouping would make it fit a slide or A3, and how many slides it would split into. Each option has been laid out, not '
+  + 'guessed, and carries the `patch` to give to update (for a split, use split with render or export). `recommend` names the best. Tell the user what grouping hides before applying it.',
+{ path: PATH, sheet: SHEET }, ['path'], READS,
+async (a) => (await engine.advise(await source(a.path), a.base)).payload);
+
 tool('facts', 'Read a chart back as statements', 'What the data says, to compare with its source line by line: every company with its direct owners and percentages, and what each owner at the top holds in it through every '
-  + 'route (`through`, worked out by multiplying down the chain; null where a percentage is missing or ownership is circular). A picture can look right and still be wrong: use this to check the figures.',
+  + 'route (`through`, worked out by multiplying down the chain; null where a percentage is missing, or companies own each other and nobody owns them). A picture can look right and still be wrong: use this to check the figures.',
 { path: PATH, sheet: SHEET }, ['path'], READS,
 async (a) => {
   const r = await engine.create(await source(a.path), a.base);
@@ -217,51 +222,53 @@ async (a) => {
 });
 
 tool('export', 'Export to PowerPoint', 'Write the chart as an editable PowerPoint slide (out/chart.pptx unless `out` is given): boxes, connectors and labels are native shapes in the firm\'s template. Refuses a chart '
-  + 'that would not be legible, unless allow_draft. With split, a large group becomes an overview slide and one slide per sub-group. With `into` and `slide`, the chart is refreshed inside a copy of an existing deck and '
+  + 'that would not be legible, unless allow_draft. A chart from the app, app:<file name>, is saved beside the chart in the user\'s own folder unless `out` is given. With split, a large group becomes an overview slide and one slide per sub-group. With `into` and `slide`, the chart is refreshed inside a copy of an existing deck and '
   + 'the other slides are left alone.',
 { path: PATH, out: text('File to write, .pptx'), template: text('PowerPoint template (.potx or .pptx) to draw into; the house template if omitted'), into: text('Existing deck (.pptx) whose chart is to be refreshed'),
   slide: { type: 'integer', minimum: 1, description: 'Slide number in that deck' }, replace_other: flag('Replace the chart on that slide even though it is a different one. Only when the user wants that'), split: flag('Spread a large group over several slides'), allow_draft: DRAFT, sheet: SHEET }, ['path'], WRITES,
 async (a) => {
-  const out = await target(a.out ?? 'out/chart.pptx', PPTX);
+  const beside = !a.out && APP_CHART.test(a.path) && await inApp(a.path), out = !beside && await target(a.out ?? 'out/chart.pptx', PPTX);
   const template = a.template && await readInput(a.template, DECKS), into = a.into && await readInput(a.into, DECKS);
   const r = await engine.exportDeck(await source(a.path), { ...a.base, draft: a.allow_draft, split: a.split, slide: a.slide, into: into || undefined, replace: a.replace_other,
     template: (name) => template ?? assets.template(name) });
   if (!r.bytes) return r.payload;
   // Read the finished file back before calling it done.
-  const { differences } = a.into ? {} : verifyDeck(r.model, r.bytes);
-  return { ...r.payload, out: await write(out, r.bytes), verified: differences && { ok: !differences.length, differences } };
+  const { differences } = verifyDeck(r.model, r.bytes, { slide: a.into && r.payload.exporter.first_slide });
+  const saved = beside && await (await store()).find(await (await store()).saveBeside(beside.path, `${beside.file.replace(/\.\w+$/, '')}.pptx`, Buffer.from(r.bytes)));
+  return { ...r.payload, out: saved || await write(out, r.bytes), verified: { ok: !differences.length, differences } };
 });
 
 tool('verify', 'Check a deck against its data', 'Open a PowerPoint file and compare what its chart slides say with a model or register: every company, every line and every percentage, read from the file itself. Finds mistakes, edits made by hand in PowerPoint, '
   + 'and charts that are out of date because the data has moved on. ok is true only when nothing differs. It compares words and lines; it does not judge appearance, so look at a render as well.',
-{ deck: text('PowerPoint file to check, .pptx'), path: PATH, sheet: SHEET }, ['deck', 'path'], READS,
+{ deck: text('PowerPoint file to check, .pptx'), path: PATH, slide: { type: 'integer', minimum: 1, description: 'Only this slide, for a deck that holds other charts too' }, sheet: SHEET }, ['deck', 'path'], READS,
 async (a) => {
   const bytes = await readInput(a.deck, ['.pptx']), r = await engine.create(await source(a.path), a.base);
   if (!r.model) return r.payload;
-  const v = verifyDeck(r.model, new Uint8Array(bytes));
+  const v = verifyDeck(r.model, new Uint8Array(bytes), { slide: a.slide });
   return { ok: !v.differences.length, stage: 'verify', code: v.differences.length ? 'deck-differs' : undefined, reason: v.differences[0]?.message, ...v };
 });
 
 /** Where the app is, and whether it is running. */
 async function appAddress() {
-  const url = process.env.STRUCTCHART_URL ?? await readFile(join(DATA, 'app.json'), 'utf8').then((t) => JSON.parse(t).url, () => 'http://localhost:8321/');
+  const url = process.env.STRUCTCHART_URL ?? await readFile(join(config.dataDir, 'app.json'), 'utf8').then((t) => JSON.parse(t).url, () => 'http://localhost:8321/');
   const running = await fetch(new URL('/healthz', url), { signal: AbortSignal.timeout(1500) }).then((r) => r.ok, () => false);
   return { url, running };
 }
 
 tool('open_in_app', 'Hand a chart to the user', 'Put a copy of a chart in the structchart app, where the user can see it, edit it and download it, and return its address to give them. It is then a chart of its own, called app:<file name>: '
   + 'render or update it by that name to see or build on what the user has changed.',
-{ path: PATH, title: text('Name for it in the app; the chart title if omitted'), sheet: SHEET }, ['path'], { ...WRITES, destructiveHint: false, idempotentHint: false },
+{ path: PATH, title: text('A new title for the copy; unchanged if omitted'), sheet: SHEET }, ['path'], { ...WRITES, destructiveHint: false, idempotentHint: false },
 async (a) => {
-  const r = await engine.create(await source(a.path), { ...a.base, keepNotes: true });
+  let r = await engine.create(await source(a.path), { ...a.base, keepNotes: true });
+  if (r.yaml && a.title) r = await engine.update({ name: 'chart.yaml', text: r.yaml }, { diagram: { title: a.title } }, a.base);
   if (!r.yaml) return r.payload;
-  const { path } = await (await store()).create(a.title ?? r.model.diagram?.title, r.yaml), { url, running } = await appAddress();
-  return { ok: true, stage: 'open_in_app', chart: `app:${path.slice('charts/'.length)}`, url: `${url}#/${encodeURI(path)}`, app_running: running,
+  const { path } = await (await store()).create(r.model, r.yaml), { url, running } = await appAddress();
+  return { ok: true, stage: 'open_in_app', chart: appName(path), url: `${url}#/${encodeURI(path)}`, app_running: running,
     note: running ? undefined : 'The app does not seem to be running; the user needs to start structchart before opening the address.' };
 });
 
 tool('list_app_charts', 'Charts in the app', 'The charts the user has in the structchart app, newest first, with the name to use for each.', {}, [], READS,
-  async () => ({ ok: true, charts: (await (await store()).charts()).map(({ path, title, modified }) => ({ chart: `app:${path.slice('charts/'.length)}`, title, modified })) }));
+  async () => ({ ok: true, charts: (await (await store()).charts()).map(({ path, title, modified }) => ({ chart: appName(path), title, modified })) }));
 
 const TYPES = { string: (v) => typeof v === 'string' && v.length > 0, boolean: (v) => typeof v === 'boolean', integer: Number.isInteger,
   object: (v) => v !== null && typeof v === 'object' && !Array.isArray(v) };

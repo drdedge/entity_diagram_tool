@@ -2,8 +2,10 @@
 import { renderSVG } from '/engine/render/svg.mjs';
 import { S, emit } from './state.mjs';
 import { summary } from './checks.mjs';
-import { $, h, render, icon, iconButton, menu, dialog, confirmBox, promptBox, toast, parseSVG, plural } from './dom.mjs';
-import { get, post, postForFile, saveBlob, toBase64 } from './api.mjs';
+import { $, h, render, icon, iconButton, menu, dialog, promptBox, toast, parseSVG, plural } from './dom.mjs';
+import { get, post, saveBlob, toBase64 } from './api.mjs';
+import { fileFrom, here } from './export.mjs';
+import { versionsOf } from './versions.mjs';
 import { parseCells, readColumns, toRegister, COLUMNS, COLUMN_TITLES, EXAMPLE_CSV } from './rows.mjs';
 
 let go = () => {}; // (view, options) → the editor
@@ -52,7 +54,7 @@ export const blank = () => begin(post('/api/create', { title: 'Untitled structur
   text: JSON.stringify({ diagram: { title: 'Untitled structure', as_at: new Date().toLocaleDateString('sv') }, entities: [{ id: 'company-1', name: 'New company' }], holdings: [] }) }), { nameFirst: true });
 const useSample = (s) => begin(post('/api/duplicate', { path: s.path }));
 
-const READS = /\.(xlsx|csv|tsv|yaml|yml|json)$/i;
+const READS = /\.(xls[xm]|csv|tsv|yaml|yml|json)$/i;
 /** Turn a file into a chart and open it, or say in words what is wrong with it. */
 export async function importFile(file) {
   if (/\.xls$/i.test(file.name)) { toast('Old .xls files cannot be read. Save it as .xlsx in Excel and try again.', { kind: 'warn' }); return; }
@@ -77,9 +79,9 @@ function cannotRead(v) {
     h('div.dialog-actions', h('button', { type: 'button', onclick: example }, 'Download an example'), h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); browse(); } }, 'Choose another file'))]);
 }
 const example = () => saveBlob(new Blob([EXAMPLE_CSV], { type: 'text/csv' }), 'Structure chart example.csv');
-const browse = () => { const f = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.yaml,.yml,.json', onchange: () => f.files[0] && importFile(f.files[0]) }); f.click(); };
+const browse = () => { const f = h('input', { type: 'file', accept: '.xlsx,.xlsm,.csv,.tsv,.yaml,.yml,.json', onchange: () => f.files[0] && importFile(f.files[0]) }); f.click(); };
 
-export function pasteBox(given = '') {
+function pasteBox(given = '') {
   return dialog('Paste from Excel', (close) => {
     const area = h('textarea.paste', { rows: 5, autofocus: true, 'aria-label': 'Rows copied from Excel', placeholder: 'Paste here', spellcheck: 'false' });
     const out = h('div.preview'), make = h('button.primary', { type: 'button', disabled: true }, 'Make the chart');
@@ -117,11 +119,16 @@ export function ago(iso) {
   for (const [unit, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(s) >= n) return Math.abs(s) > 86400 * 14 ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : rel.format(Math.round(s / n), unit);
   return 'just now';
 }
-/** Charts can share a title. Then their file names, which cannot, tell them apart. */
+const fileOf = (path) => path.split('/').at(-1).replace(/\.\w+$/, '');
+/** Charts can share a title. Then their folders and file names, which cannot, tell them apart. */
 export function twinsOf(charts) {
   const seen = new Map();
   for (const c of charts) seen.set(c.title, (seen.get(c.title) ?? 0) + 1);
-  return (c) => (seen.get(c.title) > 1 ? `No. ${/ (\d+)\.\w+$/.exec(c.path)?.[1] ?? 1}` : '');
+  return (c) => {
+    if (seen.get(c.title) < 2) return '';
+    const no = / (\d{1,3})$/.exec(fileOf(c.path))?.[1], folder = c.path.split('/').slice(1, -1).join('/');
+    return [folder, `No. ${no ?? 1}`].filter(Boolean).join(', ');
+  };
 }
 async function refresh() { const b = await get('/api/bootstrap'); if (b.ok) S.boot = b; draw(); }
 const manage = (c) => [
@@ -135,16 +142,51 @@ const manage = (c) => [
   } },
   { label: 'Duplicate', icon: 'copy', run: async () => { const r = await post('/api/duplicate', { path: c.path, title: `${c.title} (copy)` }); if (!r.ok) toast(r.reason, { kind: 'error' }); refresh(); } },
   { label: 'Compare with another version…', icon: 'compare', run: async () => (await import('./compare.mjs')).compareWith({ path: c.path, title: c.title }) },
-  { label: 'Download PowerPoint', icon: 'download', run: async () => { const r = await postForFile('/api/export', { path: c.path, format: 'pptx' }); if (r.ok && r.blob) saveBlob(r.blob, r.name); else toast('This chart has things to fix first. Open it to see them.', { kind: 'warn' }); } },
-  '-',
-  { label: 'Delete…', icon: 'trash', danger: true, run: async () => {
-    if (!await confirmBox('Delete this chart?', `“${c.title}” will be deleted for good.`, 'Delete')) return;
-    const r = await post('/api/delete', { path: c.path });
-    if (r.ok) toast('Chart deleted.'); else toast(r.reason, { kind: 'error' });
+  { label: `${here() ? 'Save' : 'Download'} PowerPoint`, icon: 'download', run: async () => { const r = await fileFrom({ path: c.path, format: 'pptx' }); if (r) toast(r.code === 'gate-failed' ? 'This chart has things to fix first. Open it to see them.' : r.reason, { kind: 'warn' }); } },
+  { label: 'Earlier versions…', icon: 'undo', run: async () => { if (await versionsOf(c)) refresh(); } },
+  here() ? { label: 'Show in folder', icon: 'file', run: () => post('/api/show', { path: c.path }) } : null,
+  S.boot.person ? { label: c.path.startsWith('shared/') ? 'Move to my own charts' : 'Move to the shared charts', hint: c.path.startsWith('shared/') ? 'Others will no longer see it' : 'Everyone here can open and change it', icon: 'right', run: async () => {
+    const r = await post('/api/move', { path: c.path, to: c.path.startsWith('shared/') ? 'charts' : 'shared' });
+    toast(r.ok ? 'Moved.' : r.reason, { kind: r.ok ? '' : 'error' });
     refresh();
+  } } : null,
+  '-',
+  { label: 'Delete', icon: 'trash', danger: true, run: async () => {
+    const r = await post('/api/delete', { path: c.path });
+    await refresh();
+    if (r.ok) toast(`“${c.title}” is in the bin.`, { actions: [['Undo', async () => { await post('/api/bin/restore', r); refresh(); }]] }); else toast(r.reason, { kind: 'error' });
   } },
 ];
-const card = (c, twin) => h('li', { key: c.path }, h('button.chart-card', { type: 'button', onclick: () => begin(post('/api/open', { path: c.path })) }, thumb(c), h('span.name', c.title), h('small', [twin, `Edited ${ago(c.modified)}`].filter(Boolean).join(' · '))),
+async function bin() {
+  const r = await post('/api/bin', {});
+  if (!r.ok) { toast(r.reason, { kind: 'error' }); return; }
+  await dialog('Bin', (close) => {
+    const list = h('ul.choices.rows');
+    let left = r.charts;
+    const act = async (c, what) => {
+      const done = await post(`/api/bin/${what}`, c);
+      if (!done.ok) { toast(done.reason, { kind: 'error' }); return; }
+      left = left.filter((x) => x !== c);
+      if (left.length) show(); else close();
+    };
+    const show = () => render(list, left.map((c) => h('li', { key: `${c.from}/${c.id}` }, h('span', c.title, h('small', `Deleted ${ago(c.deleted)}`)),
+      h('button.small', { type: 'button', onclick: () => act(c, 'restore') }, 'Put back'), h('button.small.danger', { type: 'button', onclick: () => act(c, 'delete') }, 'Delete for good'))));
+    show();
+    return [h('p.hint', `Charts stay here for ${r.days} days.`), list];
+  });
+  refresh();
+}
+/** On the user's own computer: the folder charts are in, and how they are sorted into folders there. */
+function whereSaved() {
+  const { dir, filing, blocked } = S.boot.saving;
+  return dialog('Where charts are saved', () => [
+    h('p.path', dir), blocked ? h('p.warn-text', `Windows did not allow saving in ${blocked}. Ask whoever looks after this computer to allow it, then open structchart again.`) : null,
+    h('fieldset.radios', h('legend', 'Put new charts in a folder for'), [['date', 'The day', 'Such as 2026-03-04'], ['company', 'The company at the top', 'With the date in the file name'], ['none', 'Nothing: all in one folder', '']].map(([v, words, eg]) =>
+      h('label.tick', h('input', { type: 'radio', name: 'filing', checked: filing === v, onchange: async () => { const r = await post('/api/filing', { filing: v }); if (r.ok) S.boot.saving = r.saving; else toast(r.reason, { kind: 'error' }); } }), h('span', words, eg ? h('small', eg) : null)))),
+    h('p.hint', 'PowerPoint files and PDFs are saved beside their chart. Charts you already have stay where they are.'),
+    h('div.dialog-actions', h('button', { type: 'button', onclick: () => post('/api/show', {}) }, 'Open the folder'))]);
+}
+const card = (c, twin) => h('li', { key: c.path }, h('button.chart-card', { type: 'button', onclick: () => begin(post('/api/open', { path: c.path })) }, thumb(c), h('span.name', c.title), h('small', [c.path.startsWith('shared/') && 'Shared', twin, `Edited ${ago(c.modified)}`].filter(Boolean).join(' · '))),
   iconButton('dots', `More for ${c.title}`, (e) => menu(e.currentTarget, manage(c)), { 'aria-haspopup': 'menu' }));
 
 /** The same example can ship in two formats; show it once. */
@@ -157,7 +199,8 @@ export function draw() {
   const { charts } = S.boot, twins = twinsOf(charts), q = find.trim().toLowerCase();
   const hits = q ? charts.filter((c) => c.title.toLowerCase().includes(q)) : charts, list = q || all ? hits : hits.slice(0, FEW);
   const way = (cls, pic, label, hint, run) => h(`button.way${cls}`, { type: 'button', onclick: run }, icon(pic, 22), h('span', label, hint ? h('small', hint) : null));
-  render($('start'), h('header', icon('chart', 22), h('strong', 'structchart')),
+  render($('start'), h('header', icon('chart', 22), h('strong', 'structchart'), h('i.grow'), S.boot.person ? h('span.who', S.boot.person) : null,
+    S.boot.saving ? h(`button.link${S.boot.saving.blocked ? '.warn-text' : ''}`, { type: 'button', key: 'where', onclick: whereSaved }, 'Where charts are saved') : null),
     h('div.start-body',
       h('h1', 'Make an ownership chart for PowerPoint'),
       h('div.ways', way('.primary', 'table', 'Import a spreadsheet', 'Excel or CSV, or drop it here', browse), way('', 'copy', 'Paste from Excel', null, () => pasteBox()), way('', 'plus', 'Blank chart', null, blank)),
@@ -165,6 +208,7 @@ export function draw() {
       charts.length ? [h('div.start-head', { key: 'rh' }, h('h2', 'Recent charts'), charts.length > FEW ? h('label.search', icon('search'), h('input', { type: 'search', key: 'find', placeholder: 'Find a chart', 'aria-label': 'Find a chart', value: find, oninput: (e) => { find = e.target.value; draw(); } })) : null),
         h('ul.cards.recent', { key: 'rl' }, list.map((c) => card(c, twins(c)))),
         !hits.length ? h('p.hint', `No chart called “${find}”.`) : list.length < hits.length ? h('button.small', { type: 'button', key: 'all', onclick: () => { all = true; draw(); } }, `Show all ${hits.length} charts`) : null] : null,
+      S.boot.binned ? h('button.link', { type: 'button', key: 'bin', onclick: bin }, icon('trash'), `Bin (${S.boot.binned})`) : null,
       h('div.start-head', { key: 'eh' }, h('h2', 'Examples')),
       h('ul.cards.templates', { key: 'el' }, samples().slice(0, 4).map((s) => h('li', { key: s.path }, h('button.chart-card', { type: 'button', title: s.title, onclick: () => useSample(s) }, thumb(s), h('span.name', kindOf(s.title))))))));
   lookForThumbs();

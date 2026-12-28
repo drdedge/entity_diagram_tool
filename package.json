@@ -1,6 +1,6 @@
 {
   "name": "structchart",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -14,7 +14,8 @@
     "mcp": "node src/cli.mjs mcp",
     "test": "node --test \"test/*.test.mjs\"",
     "test:web": "node test/web.e2e.mjs",
-    "audit": "node test/audit.mjs 600"
+    "audit": "node test/audit.mjs 600",
+    "scale": "node test/scale.mjs"
   },
   "dependencies": {
     "@resvg/resvg-wasm": "^2.6.2",
@@ -24,7 +25,8 @@
     "yaml": "^2.5.0"
   },
   "devDependencies": {
-    "@betteroffice/pptx-native": "^0.8.0"
+    "@betteroffice/pptx-native": "^0.8.0",
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=20.11"

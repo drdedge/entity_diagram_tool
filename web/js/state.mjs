@@ -8,14 +8,14 @@ export const S = {
   payload: null,
   undrawn: null,    // why the saved chart has no drawing, if it has none
   theme: null,
-  sel: [],          // [{ type: 'node' | 'edge' | 'group' | 'overlay', id }]
+  sel: [],          // [{ type: 'node' | 'edge' | 'group' | 'overlay' | 'link' | 'box', id }]
   status: 'saved',  // saved | saving | offline | conflict
   tab: 'details',
 };
 
 const listeners = new Map();
 /** Events: open, doc, select, leaving, status, history, tab, show, view, hover, dragging,
- * editing, theme, split, elsewhere, conflict. */
+ * editing, theme, split, moved, elsewhere, conflict. */
 export const on = (event, fn) => { (listeners.get(event) ?? listeners.set(event, []).get(event)).push(fn); };
 export const emit = (event, arg) => { for (const fn of listeners.get(event) ?? []) fn(arg); };
 
@@ -25,11 +25,20 @@ export const holdings = () => S.model?.holdings ?? [];
 export const groups = () => S.model?.groups ?? [];
 export const perimeters = () => S.model?.overlays ?? [];
 export const company = (id) => companies().find((e) => e.id === id);
-export const nameOf = (id) => company(id)?.name ?? 'a missing company';
+export const nameOf = (id) => company(id)?.name ?? cardOf(id)?.text.full_name ?? 'a missing company';
 export const ownersOf = (id) => holdings().filter((x) => x.child === id);
 export const ownedBy = (id) => holdings().filter((x) => x.parent === id);
 export const holding = (id) => holdings().find((x) => edgeId(x.parent, x.child) === id);
 export const cardOf = (id) => S.geometry?.nodes.find((n) => n.id === id);
+/** Loans, security and guarantees. */
+export const links = () => S.model?.links ?? [];
+export const linkId = (l) => `${l.from}->${l.to}:${l.type}`;
+export const linkOf = (id) => links().find((l) => linkId(l) === id);
+/** A card can stand for several companies: 'box' is that, 'node' is one company. */
+export const pickOf = (card) => ({ type: card.stands_for ? 'box' : 'node', id: card.id });
+/** The setting that hides companies inside this box, or below this company. */
+export const groupingOf = (id) => { const card = cardOf(id); return (S.model?.collapse ?? []).find((c) => (card?.stands_for ? c.members?.includes(card.stands_for[0]) : c.below === id)); };
+export const groupingKey = (c) => (c.below ? `below:${c.below}` : `box:${c.members[0]}`);
 
 /** Is `id` at or below `top` in the ownership tree? */
 export function isBelow(id, top) {
@@ -56,5 +65,6 @@ export function select(items, { toggle = false } = {}) {
 const exists = {
   node: company, edge: holding,
   group: (id) => groups().some((g) => g.id === id), overlay: (id) => perimeters().some((g) => g.id === id),
+  link: linkOf, box: (id) => !!cardOf(id)?.stands_for,
 };
 export function pruneSelection() { S.sel = S.sel.filter((s) => exists[s.type](s.id)); }

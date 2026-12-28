@@ -2,10 +2,11 @@
 import { renderSVG } from '/engine/render/svg.mjs';
 import { S, on, emit } from './state.mjs';
 import { $, h, menu, dialog, toast, icon } from './dom.mjs';
-import { postForFile, saveBlob, toBase64 } from './api.mjs';
+import { post, postForFile, saveBlob, toBase64 } from './api.mjs';
 import { settled } from './edits.mjs';
 import { closeInline } from './inline.mjs';
 import { problems, focusOn } from './checks.mjs';
+import { pageWord } from './words.mjs';
 
 export const fileNameFor = (title, ext) => `${title.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 100) || 'chart'}.${ext}`;
 const fileName = (ext) => fileNameFor(S.model.diagram.title, ext);
@@ -16,16 +17,40 @@ async function ready() {
   toast('The last changes are not saved yet, so nothing was downloaded.', { kind: 'error' });
   return false;
 }
+const WHAT = { pptx: 'PowerPoint', pdf: 'PDF', svg: 'Drawing', yaml: 'Chart file' };
+/** On the user's own computer files go beside the chart; from a server, to the browser's downloads. */
+export const here = () => !!S.boot?.saving;
+const showFile = async (path, open) => { const r = await post('/api/show', { path, open }); if (!r.ok) toast(r.reason, { kind: 'error' }); };
+/** Make a file from a stored chart, and say where it went. Returns the refusal if there is one. */
+export async function fileFrom(options) {
+  if (here()) {
+    const r = await post('/api/export', { ...options, save: true });
+    if (!r.ok) return r;
+    toast(`Saved as ${r.saved.split('/').at(-1)}.`, { ms: 12_000, actions: [['Open', () => showFile(r.saved, true)], ['Show in folder', () => showFile(r.saved)]] });
+    return null;
+  }
+  const r = await postForFile('/api/export', options);
+  if (!r.ok || !r.blob) return r;
+  saveBlob(r.blob, r.name);
+  toast(`${WHAT[options.format]} downloaded.`);
+  return null;
+}
+/** What the main button makes: a chart for a sheet of paper is a PDF, and any other a slide. */
+const main = () => ((S.model?.diagram.page ?? 'slide') === 'slide' ? 'pptx' : 'pdf');
+const verb = () => (here() ? 'Save' : 'Download');
+export function label() {
+  const btn = $('btnExport'), words = `${verb()} ${WHAT[main()]}`;
+  if (btn.dataset.says === words) return;
+  btn.dataset.says = words;
+  btn.replaceChildren(icon('download'), h('span', words));
+}
 export async function download(options) {
   if (!S.doc || !await ready()) return;
   const btn = $('btnExport');
   btn.classList.add('working'); btn.disabled = true;
   try {
-    const r = await postForFile('/api/export', { path: S.doc.path, rev: S.doc.rev, ...options });
-    if (r.ok && r.blob) {
-      saveBlob(r.blob, r.name);
-      toast(options.format === 'pptx' ? 'PowerPoint downloaded.' : 'Downloaded.');
-    } else await refused(r, options);
+    const r = await fileFrom({ path: S.doc.path, rev: S.doc.rev, ...options });
+    if (r) await refused(r, options);
   } finally { btn.classList.remove('working'); btn.disabled = false; }
 }
 const splitOffer = () => S.payload?.split?.available === true;
@@ -39,8 +64,14 @@ async function refused(r, options) {
     return;
   }
   const must = problems().filter((p) => p.error);
+  if (!must.length && r.code === 'gate-failed' && options.format === 'pptx') { // drawn for paper, and too full for a slide
+    const pick = await dialog('This chart is too full for one slide', (close) => [h('p', `It is drawn for ${pageWord(S.model.diagram.page)}. A PDF keeps it on one page.`),
+      h('div.dialog-actions', h('button', { type: 'button', onclick: () => close({ format: 'pptx', split: true }) }, 'Split into several slides'), h('button.primary', { type: 'button', autofocus: true, onclick: () => close({ format: 'pdf' }) }, `${verb()} a PDF`))]);
+    if (pick) await download(pick);
+    return;
+  }
   if (!must.length || r.code !== 'gate-failed') { toast(`The download did not work. ${r.reason ?? ''}`, { kind: 'error' }); return; }
-  const canSplit = splitOffer() && options.format === 'pptx' && !options.split;
+  const canSplit = splitOffer() && !options.split && options.format !== 'svg';
   await dialog(must.length === 1 ? 'Fix this before downloading' : `Fix these ${must.length} things before downloading`, (close) => {
     const show = h('button.primary', { type: 'button', autofocus: true, onclick: () => { close(); focusOn(must[0]); emit('show', { tab: 'checks', about: must[0].about[0] }); } }, 'Show me');
     return [h('ul.plain', must.slice(0, 5).map((p) => h('li', p.message))),
@@ -71,7 +102,7 @@ async function png(times) {
   saveBlob(await now(times), fileName('png'));
   toast('Picture downloaded.');
 }
-export async function copyImage() {
+async function copyImage() {
   if (!await ready()) return;
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': now(3) })]);
@@ -108,10 +139,14 @@ export async function compareThis() {
 
 export function mount() {
   on('split', () => download({ format: 'pptx', split: true }));
-  $('btnExport').onclick = () => download({ format: 'pptx' });
+  label();
+  on('doc', label);
+  $('btnExport').onclick = () => download({ format: main() });
   $('btnExportMore').onclick = (e) => menu(e.currentTarget, [
+    main() === 'pdf' ? { label: 'PowerPoint', hint: 'Drawn again for a slide', icon: 'download', run: () => download({ format: 'pptx' }) }
+      : { label: 'PDF', hint: 'One page', icon: 'download', run: () => download({ format: 'pdf' }) },
     splitOffer() ? { label: 'PowerPoint, split into several slides', hint: S.payload.split.reason, icon: 'download', run: () => download({ format: 'pptx', split: true }) } : null,
-    problems().some((p) => p.error) ? { label: 'Draft PowerPoint', hint: 'With a watermark', icon: 'download', run: () => download({ format: 'pptx', draft: true }) } : null,
+    problems().some((p) => p.error) ? { label: `Draft ${WHAT[main()]}`, hint: 'With a watermark', icon: 'download', run: () => download({ format: main(), draft: true }) } : null,
     { label: 'Update a chart in my existing deck…', icon: 'file', run: () => updateDeck() }, '-',
     { label: 'Copy as a picture', icon: 'copy', run: copyImage },
     { label: 'Picture (PNG)', icon: 'image', run: () => png(2) }, { label: 'Large picture for print (PNG)', icon: 'image', run: () => png(4) },

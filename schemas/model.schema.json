@@ -38,6 +38,18 @@
           "default": 6,
           "description": "Most companies in one row before the row wraps."
         },
+        "page": {
+          "enum": ["slide", "a4", "a3", "a2", "a1", "a0"],
+          "default": "slide",
+          "description": "The sheet the chart is drawn for, landscape. PowerPoint exports are always for a slide."
+        },
+        "arrangement": {
+          "enum": ["auto", "tree", "columns"],
+          "default": "auto",
+          "description": "tree: owners above what they own. columns: the lower levels are listed in columns, which takes far less room. auto: a tree if it can be read, else columns."
+        },
+        "show_numbers": { "type": "boolean", "default": false, "description": "Print registration numbers." },
+        "effective": { "type": "string", "description": "Id of a company or person: print the share of every company that it holds through all the chains between them." },
         "density": {
           "description": "Whitespace: comfortable, compact, dense, or a number from 0 (densest) to 1 (comfortable). Part of the model hash.",
           "oneOf": [
@@ -67,7 +79,7 @@
     "entities": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 1000,
+      "maxItems": 6000,
       "items": {
         "type": "object",
         "required": ["id", "name"],
@@ -84,7 +96,14 @@
           },
           "kind": {
             "enum": ["entity", "jv", "person", "management", "sponsor", "branch", "trust"],
-            "default": "entity"
+            "default": "entity",
+            "description": "person, trust and branch are drawn in shapes of their own; jv has a dashed border."
+          },
+          "number": { "type": "string", "maxLength": 40, "description": "Registration number, printed when diagram.show_numbers is set." },
+          "status": {
+            "enum": ["active", "dormant", "proposed", "in-liquidation", "in-administration", "dissolved"],
+            "default": "active",
+            "description": "Printed beneath the name unless active."
           },
           "external": { "type": "boolean", "default": false, "description": "A third party: drawn in grey, to the side, outside every group." },
           "footnotes": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
@@ -97,7 +116,7 @@
 
     "holdings": {
       "type": "array",
-      "maxItems": 3000,
+      "maxItems": 12000,
       "items": {
         "type": "object",
         "required": ["parent", "child"],
@@ -163,16 +182,33 @@
 
     "collapse": {
       "type": "array",
-      "description": "Reserved: not drawn yet, and reported as an error if used.",
+      "maxItems": 2000,
+      "description": "Companies drawn as one box to save room. Give either \"below\", which hides everything under a company and says so in its box, or \"members\" with a \"label\", which draws companies with the same owner and nothing beneath them as one box.",
       "items": {
         "type": "object",
-        "required": ["label", "members"],
+        "additionalProperties": false,
+        "oneOf": [{ "required": ["below"] }, { "required": ["label", "members"] }],
+        "properties": {
+          "below": { "type": "string", "description": "Id of the company whose holdings are hidden." },
+          "label": { "type": "string", "minLength": 1 },
+          "members": { "type": "array", "items": { "type": "string" }, "minItems": 2 }
+        }
+      }
+    },
+
+    "links": {
+      "type": "array",
+      "maxItems": 300,
+      "description": "Relationships other than ownership, drawn as lines of their own with an arrow: a loan from lender to borrower, security from giver to holder, a guarantee from guarantor to the party guaranteed.",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "type"],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string" },
-          "label": { "type": "string" },
-          "members": { "type": "array", "items": { "type": "string" }, "minItems": 2 },
-          "when": { "enum": ["always", "page-overflow", "never"], "default": "page-overflow" }
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "type": { "enum": ["loan", "security", "guarantee", "other"] },
+          "label": { "type": "string", "maxLength": 80, "description": "Printed on the line, e.g. £25m shareholder loan." }
         }
       }
     },

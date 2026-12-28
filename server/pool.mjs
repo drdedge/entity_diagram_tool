@@ -23,7 +23,7 @@ export function createPool({ size, timeoutMs, workerData, restMs = 60_000 }) {
     w.ready = false;
     all.add(w);
     w.on('message', (msg) => {
-      if (msg.ready) { w.ready = true; rest(w); pump(); } else settle(w, msg.error ? { reject: new Error(msg.error) } : { resolve: msg.result });
+      if (msg.ready) { w.ready = true; rest(w); pump(); } else settle(w, msg.error ? { reject: Object.assign(new Error(msg.error), { code: msg.code, fromJob: true }) } : { resolve: msg.result });
     });
     w.on('error', (e) => replace(w, e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? Object.assign(new Error('this file is too large to work with'), { code: 'too-large' }) : e));
     w.on('exit', () => replace(w, new Error('the layout worker stopped')));

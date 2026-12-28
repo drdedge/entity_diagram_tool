@@ -6,6 +6,7 @@
 import { parseXml, serializeXml, escapeText, escapeAttr, stripIllegal } from './xml.mjs';
 import { readPackage, writePackage, readRels, related, relsName, relXml, relativeTarget, REL_NS } from './package.mjs';
 import { fmtPct } from '../core/layout/percent.mjs';
+import { outlineOf, cutOf } from '../core/shapes.mjs';
 
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -22,7 +23,7 @@ const FALLBACK_INK = '#5A5F66';
 
 const utf8 = new TextEncoder();
 
-export class ExportError extends Error {
+class ExportError extends Error {
   constructor(code, message) {
     super(message);
     this.name = 'ExportError';
@@ -88,9 +89,9 @@ function dashXml(dash) {
 }
 
 const NO_LINE = '<a:ln><a:noFill/></a:ln>';
-function lineXml(st, scale, unit, dot = false) {
+function lineXml(st, scale, unit, dot = false, arrow = false) {
   const w = Math.max(1, Math.round(st.stroke_width * scale * unit));
-  return `<a:ln w="${w}">${solid(st.stroke)}${dashXml(st.dash)}<a:miter lim="800000"/>${dot ? '<a:headEnd type="oval" w="med" len="med"/>' : ''}</a:ln>`;
+  return `<a:ln w="${w}">${solid(st.stroke)}${dashXml(st.dash)}<a:miter lim="800000"/>${dot ? '<a:headEnd type="oval" w="med" len="med"/>' : ''}${arrow ? '<a:tailEnd type="triangle" w="med" len="med"/>' : ''}</a:ln>`;
 }
 
 /* --------------------------------------------------------------- chart */
@@ -119,13 +120,13 @@ class Canvas {
   }
 
   /** An autoshape, freeform (`path` markup) or text box. Returns its frame in EMU. */
-  shape(layer, name, b, { radius, path, fill, line = NO_LINE, body, textBox, rot }) {
+  shape(layer, name, b, { radius, path, inset = 0, fill, line = NO_LINE, body, textBox, rot }) {
     const id = this.newId(name);
-    const s = { id, x: this.x(b.x), y: this.y(b.y), cx: this.len(b.w), cy: this.len(b.h), radius: 0 };
+    const s = { id, x: this.x(b.x), y: this.y(b.y), cx: this.len(b.w), cy: this.len(b.h), inset: this.len(inset) };
     let geom = path ?? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
     if (radius !== undefined) {
       const adj = Math.round(Math.min(0.5, radius / Math.max(0.01, Math.min(b.w, b.h))) * 100000);
-      s.radius = (Math.min(s.cx, s.cy) * adj) / 100000;
+      s.inset = Math.round(((Math.min(s.cx, s.cy) * adj) / 100000) * (1 - Math.SQRT1_2));
       geom = `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
     }
     this.add(layer, s, `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escapeAttr(name)}"/>`
@@ -172,7 +173,7 @@ class Canvas {
 }
 
 // Back to front, matching the drawn chart: lines run under the cards they join.
-const LAYERS = ['groups', 'rules', 'overlays', 'lines', 'braces', 'cards', 'labels', 'leaders', 'callouts', 'furniture', 'watermark'];
+const LAYERS = ['groups', 'rules', 'overlays', 'lines', 'links', 'braces', 'cards', 'labels', 'leaders', 'callouts', 'furniture', 'watermark'];
 
 /** Connection sites of a rectangle, in the order DrawingML numbers them. */
 const sites = (s) => {
@@ -195,6 +196,19 @@ function freeform(points, close) {
       + points.map((q, i) => (i ? `<a:lnTo>${pt(q)}</a:lnTo>` : `<a:moveTo>${pt(q)}</a:moveTo>`)).join('')
       + `${close ? '<a:close/>' : ''}</a:path></a:pathLst></a:custGeom>`;
   } };
+}
+
+/** A card's outline. Each of these shapes numbers its connection sites as sites() does. */
+function form(c, b, kind, radius) {
+  const preset = (name, guides = '') => `<a:prstGeom prst="${name}"><a:avLst>${guides}</a:avLst></a:prstGeom>`;
+  if (kind === 'person') return { radius: b.h / 2 };
+  if (kind === 'branch') return { path: preset('flowChartPredefinedProcess') };
+  if (kind === 'trust') {
+    const cut = Math.round((cutOf(b) / Math.min(b.w, b.h)) * 100000);
+    return { path: preset('plaque', `<a:gd name="adj" fmla="val ${cut}"/>`), inset: cutOf(b) * Math.SQRT1_2 };
+  }
+  if (kind === 'line') return { path: freeform(outlineOf(kind, b).points, false).path(c) };
+  return { radius };
 }
 
 /**
@@ -290,7 +304,9 @@ function joinLines(geo, X, Y) {
       const { style } = shared ?? own.find((s) => isPlain(s.style)) ?? own[0] ?? over[0];
       const owner = edges.length === 1 ? edges[0] : null;
       const bus = over.find((s) => s.bus)?.bus ?? buses.get(edges[0]?.bus);
-      const name = owner ? `${TAG}:edge:${owner.id}` : `${TAG}:bus:${bus?.id ?? edges[0]?.id}`;
+      // Where several owners share a company's line, it is named after all of them.
+      const joint = edges.length > 1 && edges.every((e) => e.child === edges[0].child);
+      const name = owner || joint ? `${TAG}:edge:${edges.map((e) => e.id).sort().join(' ')}` : `${TAG}:bus:${bus?.id ?? edges[0]?.id}`;
       const ends = new Set(edges.flatMap((e) => [e.parent, e.child]).concat(bus ? [bus.parent, ...bus.children] : []));
       if (prev && prev.name === name && sameStyle(prev.style, style) && !crossed(lo)) {
         prev.hi = hi;
@@ -345,10 +361,8 @@ function drawChart(c, geo, { font, soft }) {
       { align: lb.align === 'right' ? 'r' : 'l' });
   }
 
-  // Text inside a rounded rectangle starts inside its corners, so the insets give
-  // back that distance.
-  const cornerInset = (sh) => Math.round(sh.radius * (1 - Math.SQRT1_2));
-  const less = (v, sh) => Math.max(0, c.len(Math.max(0, v)) - cornerInset(sh));
+  // Text starts inside the corners of a shape, so the insets give back that distance.
+  const less = (v, sh) => Math.max(0, c.len(Math.max(0, v)) - sh.inset);
 
   const cards = new Map();
   for (const n of geo.nodes) {
@@ -364,15 +378,16 @@ function drawChart(c, geo, { font, soft }) {
       lines.forEach((l, i) => {
         out += para(l, c.type(st), { exact: i ? lh * s * c.fit.k : undefined, marker: i === lines.length - 1 && T.footnote_marker });
       });
-      const j = T.jurisdiction;
-      if (j) {
-        const before = lh - 1.06 * T.font_size - (1 - SVG_ASCENT) * j.font_size;
+      let above = T.font_size;
+      for (const j of T.small ?? []) {
+        const before = (T.line_height ?? 1.18) * above - 1.06 * above - (1 - SVG_ASCENT) * j.font_size;
         out += para(j.text, c.type(type(j.font_size, j.colour, false, T.font || font)), { before: before * s * c.fit.k });
+        above = j.font_size;
       }
       return out;
     };
     cards.set(n.id, { name: n.id, style: n.style, frame: c.shape('cards', `${TAG}:node:${n.id}`, box(n),
-      { radius: n.style.radius * s, fill: n.style.fill, line: line(n.style), body }) });
+      { ...form(c, box(n), n.style.shape, n.style.radius * s), fill: n.style.fill, line: line(n.style), body }) });
     (n.badges || []).forEach((b, i) => {
       const bst = type(b.font_size ?? 6.5, b.colour ?? soft);
       c.shape('cards', `${TAG}:badge:${n.id}:${i}`, box(b), {
@@ -452,6 +467,13 @@ function drawChart(c, geo, { font, soft }) {
     c.shape('lines', `${TAG}:arrow:${e.id}`, f.box, { path: f.path(c), fill: e.style.stroke });
   }
 
+  for (const l of geo.links || []) {
+    const ends = [cards.get(l.from), cards.get(l.to)], path = l.points.map((q) => [X(q.x), Y(q.y)]);
+    for (let i = 1; i < path.length; i++) c.connector('links', `${TAG}:link:${l.id}`, attach(path[i - 1], ends, 'links'), attach(path[i], ends, 'links'), lineXml(l.style, s, c.unit, false, i === path.length - 1));
+    const b = l.label_box;
+    if (b) label('labels', `${TAG}:linklabel:${l.id}`, b, b.text, type(b.font_size, l.style.stroke), b.h * 0.76, { align: 'ctr', fill: '#FFFFFF' });
+  }
+
   for (const l of geo.labels || []) {
     label('labels', `${TAG}:label:${l.edge}`, l, l.text, type(l.font_size, l.colour ?? soft), l.h * 0.76,
       { align: 'ctr', fill: l.knockout && l.knockout !== 'none' ? l.knockout : undefined });
@@ -480,7 +502,9 @@ function drawChart(c, geo, { font, soft }) {
   for (const it of lg?.items || []) {
     const w = it.swatch_box;
     const t = it.text_box;
-    c.shape('furniture', `${TAG}:legendswatch`, w, { fill: it.swatch.fill === 'none' ? undefined : it.swatch.fill,
+    // A sample of a line is its own height; the others fill the space for them.
+    const mid = { ...w, y: w.y + w.h / 2, h: 0 };
+    c.shape('furniture', `${TAG}:legendswatch`, it.shape === 'line' ? mid : w, { ...form(c, w, it.shape), fill: it.swatch.fill === 'none' ? undefined : it.swatch.fill,
       line: lineXml({ stroke: it.swatch.stroke, stroke_width: 0.75, dash: it.dash }, 1, c.unit) });
     c.text('furniture', `${TAG}:legendlabel`, t, it.label, { size: lg.font_size, colour: soft, font },
       { baseline: t.y + lg.font_size * 0.86 });
@@ -685,8 +709,8 @@ function composeSlide({ geo, theme, draft, size, slots, slide }) {
 
 /** An open presentation with the few edits an export makes to it. */
 class Deck {
-  constructor(bytes, limits) {
-    this.parts = readPackage(bytes, limits);
+  constructor(bytes) {
+    this.parts = readPackage(bytes);
     this.main = related(this.parts, '', 'officeDocument');
     this.docs = new Map();
     if (!this.main || !this.doc(this.main).root.is(P, 'presentation')) {
@@ -829,9 +853,9 @@ function neutralProperties(deck, geo) {
 
 const bySlide = (n, r) => ({ slide: n, group_name: r.group_name, shapes: r.shapes, nodes: r.nodes, connectors: r.connectors });
 
-function create({ list, theme, template, layout: wanted, draft, limits }) {
+function create({ list, theme, template, layout: wanted, draft }) {
   if (!template) throw new ExportError('template-required', 'no template was supplied to build the presentation from');
-  const deck = new Deck(template, limits);
+  const deck = new Deck(template);
   const warnings = [];
   const layouts = deck.layouts();
   if (!layouts.length) throw new ExportError('no-layouts', 'the template has no slide layouts');
@@ -878,12 +902,12 @@ function otherChart(xml, geo) {
   return names.filter((n) => n && words.includes(n)).length * 2 < names.length ? title.replace(/&amp;/g, '&') : null;
 }
 
-function refresh({ list, theme, into, slide, replace, draft, limits }) {
+function refresh({ list, theme, into, slide, replace, draft }) {
   if (list.length > 1) {
     throw new ExportError('pages-into-deck', 'a chart split over several pages cannot refresh a slide in place; export it as a new deck');
   }
   const [geo] = list;
-  const deck = new Deck(into, limits);
+  const deck = new Deck(into);
   const count = deck.slides.length;
   const text = new TextDecoder();
   const holds = deck.slides.map((s) => text.decode(deck.parts.get(s)).includes(`"${TAG}:chart:`));
@@ -929,12 +953,12 @@ function refresh({ list, theme, into, slide, replace, draft, limits }) {
  * its bytes. Otherwise a new deck is made from `template`. Refusals throw an Error
  * with a `code`.
  */
-export function exportPptx({ geometry, pages, theme, template, into, layout, slide, replace = false, draft = false, limits } = {}) {
+export function exportPptx({ geometry, pages, theme, template, into, layout, slide, replace = false, draft = false } = {}) {
   const list = pages ?? (geometry ? [geometry] : []);
   if (!list.length || list.some((g) => !g?.nodes?.length || !g.canvas || !g.manifest)) {
     throw new ExportError('bad-geometry', 'there is no laid-out chart to export');
   }
-  const run = { list, theme, draft: !!draft, limits };
+  const run = { list, theme, draft: !!draft };
   const { deck, done, layout: used, warnings, mode, first } = into
     ? refresh({ ...run, into, slide, replace })
     : create({ ...run, template, layout: layout || 'Structure Chart' });
@@ -944,7 +968,7 @@ export function exportPptx({ geometry, pages, theme, template, into, layout, sli
   return {
     bytes: deck.bytes(),
     report: {
-      ok: true, mode, slides: deck.slides.length, replaced_tagged_groups: sum('replaced'),
+      ok: true, mode, first_slide: first, slides: deck.slides.length, replaced_tagged_groups: sum('replaced'),
       placeholders_filled: [...new Set(done.flatMap((d) => d.filled))], shapes: sum('shapes'), nodes: sum('nodes'), connectors: sum('connectors'),
       group_name: done[0].group_name, manifest: { ...list[0].manifest }, layout: used.name, warnings,
       ...(pages ? { pages: done.map((r, i) => bySlide(first + i, r)) } : {}),

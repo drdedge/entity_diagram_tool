@@ -16,6 +16,13 @@ export function roleSwatch(role, theme) {
   const c = theme?.colour, k = ROLE_THEME[role] ?? 'default';
   return [c?.role?.[k] ?? c?.role?.default ?? '#fff', c?.role_stroke?.[k] ?? c?.role_stroke?.default ?? '#5a5f66'];
 }
+export const STATUSES = [['', 'Active'], ['dormant', 'Dormant'], ['proposed', 'Proposed'], ['in-liquidation', 'In liquidation'], ['in-administration', 'In administration'], ['dissolved', 'Dissolved']];
+export const statusWord = (status) => STATUSES.find(([v]) => v === status)?.[1] ?? status;
+export const LINK_TYPES = [['loan', 'Loan'], ['security', 'Security'], ['guarantee', 'Guarantee'], ['other', 'Other']];
+/** What the two ends of each are called: from, to. */
+export const LINK_ENDS = { loan: ['Lender', 'Borrower'], security: ['Given by', 'Given to'], guarantee: ['Guarantor', 'Guaranteed'], other: ['From', 'To'] };
+export const PAGES = [['slide', 'Slide'], ['a4', 'A4'], ['a3', 'A3'], ['a2', 'A2'], ['a1', 'A1'], ['a0', 'A0']];
+export const pageWord = (page) => PAGES.find(([v]) => v === (page ?? 'slide'))[1];
 export const KINDS = [['', 'Company'], ['sponsor', 'Fund or sponsor'], ['jv', 'Joint venture'], ['management', 'Management'], ['person', 'Individual'], ['trust', 'Trust'], ['branch', 'Branch']];
 
 const CODES = 'AD AE AR AT AU BE BG BM BR BS CA CH CL CN CO CY CZ DE DK EE EG ES FI FR GB GG GI GR HK HR HU ID IE IL IM IN IS IT JE JP KR KW KY LI LT LU LV MA MC MT MU MX MY NG NL NO NZ PA PE PH PL PT QA RO RS SA SE SG SI SK TH TR TW UA US VG VN ZA'.split(' ');

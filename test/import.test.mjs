@@ -135,7 +135,7 @@ test('role, type and status columns never refuse a file', () => {
   assert.equal(by.D.kind, 'trust');
   assert.deepEqual(by.P.tags, ['JV Partner']);
   assert.equal(r.errors.length, 0);
-  assert.match(r.has('register-value-not-used').map((f) => f.message).join(' '), /Limited Company.*Dormant/s);
+  assert.match(r.has('register-value-not-used').map((f) => f.message).join(' '), /Limited Company/);
 });
 
 test('a row with an owner but no company continues the company above', () => {
@@ -247,4 +247,10 @@ test('a date above the table dates the chart, unless it can be read two ways', (
 test('a second owner column, and a name without its legal form, are pointed out', () => {
   assert.equal(read(['Company,Shareholder,%,Shareholder,%', 'B,A,70,C,30']).has('register-more-owners').length, 1);
   assert.match(read(['Company,Owner,%', 'Falcon Bidco Limited,A,100', 'Opco,Falcon Bidco,100']).has('register-implied-parent')[0].message, /Did you mean "Falcon Bidco Limited"/);
+});
+
+test('the status and the company number of a register are read', () => {
+  const r = read(['Company,Company number,Status,Parent,%', 'A,00123,Active,,', 'B,00456,Dormant,A,100', 'C,00789,In liquidation,A,100']);
+  assert.deepEqual(r.model.entities.map((e) => [e.number, e.status]), [['00123', undefined], ['00456', 'dormant'], ['00789', 'in-liquidation']]);
+  assert.ok(!r.has('register-value-not-used').length);
 });

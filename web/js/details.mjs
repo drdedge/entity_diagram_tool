@@ -1,13 +1,14 @@
 // The Details panel: a form for whatever is selected, or for the chart's own words. Every
 // field saves when it is left or Enter is pressed; there is no Apply.
-import { S, on, emit, select, onlySelected, selectedCompanies, company, companies, nameOf, ownersOf, ownedBy, holding, groups, perimeters, edgeId } from './state.mjs';
+import { S, on, emit, select, onlySelected, selectedCompanies, company, companies, nameOf, ownersOf, ownedBy, holding, groups, perimeters, edgeId, links, linkId, linkOf, cardOf, groupingOf } from './state.mjs';
 import { $, h, render, icon, iconButton, toast, plural } from './dom.mjs';
-import { commit, undo } from './edits.mjs';
+import { commit } from './edits.mjs';
 import * as act from './actions.mjs';
 import { reveal } from './canvas.mjs';
 import { finder } from './finder.mjs';
 import { compareThis } from './export.mjs';
-import { ROLES, KINDS, COUNTRIES, roleOf, parsePct } from './words.mjs';
+import { versionsOfThis } from './versions.mjs';
+import { ROLES, KINDS, STATUSES, LINK_TYPES, LINK_ENDS, COUNTRIES, roleOf, statusWord, parsePct } from './words.mjs';
 import { countryCode } from './rows.mjs';
 
 /* ---------------------------------------------------------------- fields -- */
@@ -45,7 +46,7 @@ const link = (id) => h('button.link', { type: 'button', onclick: () => { select(
 const same = (list) => (new Set(list).size === 1 ? list[0] : null);
 
 /* --------------------------------------------------------------- company -- */
-let adding = null; // 'add-note' or 'callout', once asked for: neither has a field until then
+let adding = null; // 'add-note', 'callout' or 'add-link', once asked for: none has a field until then
 /** Which group boxes and outlines `ids` are in, if the chart has any. */
 const partOf = (ids, toggle) => {
   const sets = [...groups().map((g) => ['group', g]), ...perimeters().map((g) => ['overlay', g])];
@@ -53,6 +54,7 @@ const partOf = (ids, toggle) => {
 };
 function companyForm(id) {
   const e = company(id), k = (f) => `${id}:${f}`, owners = ownersOf(id), owned = ownedBy(id), notes = act.notesOf(id);
+  const mine = links().filter((l) => l.from === id || l.to === id), hidden = groupingOf(id), num = !!e.number && !S.model.diagram.show_numbers;
   const sum = Math.round(owners.reduce((a, x) => a + (x.pct ?? 0), 0) * 1e4) / 1e4;
   const set = (f, v) => { act.setCompany(id, { [f]: v === '' ? null : v }); return null; };
   const call = (S.model.callouts ?? []).find((c) => c.target === id), side = call?.side ?? 'auto', kind = e.kind === 'entity' ? '' : e.kind ?? '';
@@ -73,6 +75,11 @@ function companyForm(id) {
 
     owned.length ? [h('h3', 'Owns'),
       h('ul.holders', owned.map((x) => h('li', { key: `sub:${edgeId(id, x.child)}` }, link(x.child), share(`share:${edgeId(id, x.child)}`, x, (n) => act.setShare(id, x.child, n)))))] : null,
+    hidden ? h('button.small', { type: 'button', key: k('unhide'), onclick: () => act.showAll(id) }, 'Show the companies below it') : null,
+
+    mine.length || adding === 'add-link' ? [h('h3', 'Loans and security'),
+      h('ul.holders', mine.map((l) => h('li', { key: `link:${linkId(l)}` }, h('button.link', { type: 'button', onclick: () => select({ type: 'link', id: linkId(l) }) }, `${l.label ?? LINK_TYPES.find(([v]) => v === l.type)[1]} ${l.from === id ? 'to' : 'from'} ${nameOf(l.from === id ? l.to : l.from)}`)))),
+      adding === 'add-link' ? finder(k('add-link'), 'Who is it with?', { may: (x) => x !== id, choose: (hit) => act.addLink(id, hit) }) : null] : null,
 
     partOf([id], (type, g) => act.toggleMember(type, g.id, id)),
 
@@ -83,16 +90,20 @@ function companyForm(id) {
     call || adding === 'callout' ? field('Callout beside the card', text(k('callout'), call?.text, (t) => { act.setCallout(id, { text: t }); return null; }, { multiline: true, placeholder: 'e.g. To be sold in Q3' })) : null,
 
     h('div.row.adds', add('Footnote', () => emit('show', { tab: 'details', field: 'add-note' })), call ? null : add('Callout', () => emit('show', { tab: 'details', field: 'callout' })),
-      add('Group box', outline('group')), add('Guarantor outline', outline('overlay'))),
+      add('Loan or security', () => emit('show', { tab: 'details', field: 'add-link' })), add('Group box', outline('group')), add('Guarantor outline', outline('overlay'))),
 
-    more(k('more'), 'Type, short name and position', [
-      [kind && KINDS.find(([v]) => v === kind)?.[1], field('Type', pick(k('kind'), kind, KINDS, (v) => set('kind', v)))],
+    more(k('more'), 'Type, status, number and position', [
+      [[kind && KINDS.find(([v]) => v === kind)?.[1], e.status && e.status !== 'active' && statusWord(e.status).toLowerCase()].filter(Boolean).join(', '), h('div.two', field('Type', pick(k('kind'), kind, KINDS, (v) => set('kind', v))),
+        field('Status', pick(k('status'), e.status === 'active' ? '' : e.status, STATUSES, (v) => set('status', v))))],
+      [e.number && `no. ${e.number}`, field('Registration number', text(k('number'), e.number, (t) => (t.length > 40 ? 'That is too long.' : set('number', t))))],
+      num ? [null, h('button.small', { type: 'button', key: k('numbers'), onclick: () => commit({ diagram: { show_numbers: true } }) }, 'Show registration numbers on the chart')] : [],
       [e.short, field('Short name', text(k('short'), e.short, (t) => set('short', t)), 'Used only if the full name does not fit')],
       [e.other_holders, field('Rest is held by', text(k('other_holders'), e.other_holders, (t) => set('other_holders', t), { placeholder: 'e.g. 25% held by minorities' }))],
       [e.external && 'outside the group', tick(k('external'), 'Outside the group', !!e.external, (v) => act.setCompany(id, { external: v || null }), 'Drawn to the side, like a JV partner')],
       [e.wide && 'wider card', tick(k('wide'), 'Wider card', !!e.wide, (v) => act.setCompany(id, { wide: v || null }))],
       [e.rank_hint && `level ${e.rank_hint}`, field('Level from the top', text(k('rank_hint'), e.rank_hint, (t) => { if (t && !/^\d+$/.test(t)) return 'Enter a whole number, or leave it empty.'; act.setCompany(id, { rank_hint: t ? Number(t) : null }); return null; }, { inputmode: 'numeric', placeholder: 'Automatic' }))],
       call ? [side !== 'auto' && `callout on the ${side}`, pills(k('callout-side'), 'Callout side', [['auto', 'Either'], ['left', 'Left'], ['right', 'Right']], side, (v) => act.setCallout(id, { side: v === 'auto' ? null : v }))] : [],
+      owned.length && !hidden ? [null, h('button.small', { type: 'button', key: k('hide'), onclick: () => act.hideBelow(id) }, 'Hide the companies below it')] : [],
       act.isMoved(id) ? ['moved by hand', h('button.small', { type: 'button', onclick: () => act.resetPosition([id]) }, 'Reset position')] : []])];
 }
 function manyForm(ids) {
@@ -102,8 +113,31 @@ function manyForm(ids) {
   return [h('h2', plural(ids.length, 'company', 'companies')),
     h('div.two', field('Country', text(`many:country:${ids.join()}`, country, (t) => { if (t) commit({ entities: ids.map((id) => ({ id, jurisdiction: countryCode(t) })) }); return null; }, { list: 'countries', placeholder: country === null ? 'Various' : 'e.g. LU' })),
       field('Role', pick(`many:role:${ids.join()}`, role ?? 'various', [...(role === null ? [['various', 'Various']] : []), ...ROLES], (v) => { if (v !== 'various') act.setRole(ids, v); }))),
+    act.canGroup(ids) ? h('button.small', { type: 'button', onclick: () => act.groupAsOne(ids) }, 'Show them as one box') : null,
     field('Move under', finder(`many:owner:${ids.join()}`, 'Choose an owner', { may: (x) => ids.every((c) => act.canOwn(x, c)), choose: (hit) => act.reparent(ids, hit), refuse: (name) => `${name} cannot own all of these.` })),
     partOf(ids, set)];
+}
+
+/** One card that stands for several companies. */
+function boxForm(id) {
+  const ids = cardOf(id).stands_for;
+  return [h('h2', 'Several companies in one box'),
+    field('Name', text(`${id}:label`, groupingOf(id).label, (t) => { if (!t) return 'It needs a name.'; act.setGrouping(id, { label: t }); return null; })),
+    h('button.small', { type: 'button', onclick: () => act.showAll(id) }, 'Show each company'),
+    h('h3', plural(ids.length, 'company', 'companies')),
+    h('ul.plain', ids.slice(0, 200).map((x) => h('li', nameOf(x))), ids.length > 200 ? h('li', `…and ${ids.length - 200} more.`) : null)];
+}
+
+/* ------------------------------------------- loan, security, guarantee -- */
+function linkForm(id) {
+  const l = linkOf(id), k = (f) => `link:${id}:${f}`, [from, to] = LINK_ENDS[l.type];
+  const end = (label, side, other) => field(label, pick(k(side), l[side], companies().filter((e) => e.id !== l[other]).map((e) => [e.id, e.name]), (v) => act.setLink(id, { [side]: v })));
+  return [h('h2', 'Loan or security'),
+    pills(k('type'), 'What it is', LINK_TYPES, l.type, (v) => act.setLink(id, { type: v })),
+    end(from, 'from', 'to'), end(to, 'to', 'from'),
+    h('button.small', { type: 'button', onclick: () => act.setLink(id, { from: l.to, to: l.from }) }, 'Swap the two'),
+    field('Text on the line', text(k('label'), l.label, (t) => { if (t.length > 80) return 'Keep it under 80 characters.'; act.setLink(id, { label: t || null }); return null; }, { placeholder: 'e.g. £25m shareholder loan' })),
+    h('button.small.danger', { type: 'button', onclick: act.removeSelected }, icon('trash'), 'Remove it')];
 }
 
 /* -------------------------------------------------------- ownership line -- */
@@ -156,15 +190,16 @@ function chartForm() {
     field('Title', text('chart:title', d.title, (t) => (t ? set({ title: t }) : 'The chart needs a title.'), { multiline: true })),
     field('As at', h('input', { type: 'date', key: 'chart:as_at', value: d.as_at ?? '', 'data-shown': d.as_at ?? '', onchange: (e) => set({ as_at: e.target.value || null }) })),
     field('Source', text('chart:source', d.source, (t) => set({ source: t || null }), { multiline: true, placeholder: 'e.g. Company information' })),
-    h('button.small', { type: 'button', key: 'chart:compare', onclick: compareThis }, icon('compare'), 'Compare with another version…')];
+    h('div.row.adds', h('button.small', { type: 'button', key: 'chart:compare', onclick: compareThis }, icon('compare'), 'Compare…'),
+      h('button.small', { type: 'button', key: 'chart:versions', onclick: versionsOfThis }, icon('undo'), 'Earlier versions…'))];
 }
 
 /* ------------------------------------------------------------------ wiring -- */
 function draw() {
   if (!S.model || S.tab !== 'details') return;
-  const node = onlySelected('node'), edge = onlySelected('edge'), group = onlySelected('group'), ring = onlySelected('overlay'), many = selectedCompanies();
+  const node = onlySelected('node'), edge = onlySelected('edge'), group = onlySelected('group'), ring = onlySelected('overlay'), box = onlySelected('box'), link = onlySelected('link'), many = selectedCompanies();
   render($('pane-details'), node && company(node) ? companyForm(node) : edge && holding(edge) ? lineForm(edge) : group && groups().some((g) => g.id === group) ? outlineForm('group', group)
-    : ring && perimeters().some((g) => g.id === ring) ? outlineForm('overlay', ring) : many.length > 1 ? manyForm(many)
+    : box && groupingOf(box) ? boxForm(box) : link && linkOf(link) ? linkForm(link) : ring && perimeters().some((g) => g.id === ring) ? outlineForm('overlay', ring) : many.length > 1 ? manyForm(many)
       : S.sel.length ? [h('h2', plural(S.sel.length, 'item')), h('button.small.danger', { type: 'button', onclick: act.removeSelected }, icon('trash'), 'Delete them')] : chartForm());
 }
 /** Save whatever is half typed in the panel. The table keeps its place when the selection
@@ -182,7 +217,7 @@ export function mount() {
   on('doc', draw); on('select', draw); on('tab', draw); on('theme', draw);
   on('show', ({ tab, field: f }) => {
     if (tab !== 'details' || !f) return;
-    if (f === 'add-note' || f === 'callout') { adding = f; draw(); }
+    if (f === 'add-note' || f === 'callout' || f === 'add-link') { adding = f; draw(); }
     const el = $('pane-details').querySelector(`[data-key="${CSS.escape(ALIAS[f] ?? '')}"]`) ?? $('pane-details').querySelector(`input[data-key$=":${f}"], textarea[data-key$=":${f}"]`);
     if (!el) return;
     el.closest('details')?.setAttribute('open', '');

@@ -1,11 +1,11 @@
 // The slide on screen: the engine's own renderer paints it, and a transparent layer on
 // top carries what can be clicked, focused and highlighted. No chart ink is added here.
 import { renderSVG } from '/engine/render/svg.mjs';
-import { S, on, emit, isSelected, nameOf, company, ownersOf, ownedBy, cardOf } from './state.mjs';
+import { S, on, emit, isSelected, nameOf, company, ownersOf, ownedBy, holding, cardOf, linkOf, pickOf } from './state.mjs';
 import { $, svgEl, parseSVG, reducedMotion } from './dom.mjs';
 import { between, ease } from './tween.mjs';
 import { problemsOn } from './checks.mjs';
-import { roleOf, roleWord, countryName, pctText } from './words.mjs';
+import { roleOf, roleWord, countryName, pctText, statusWord } from './words.mjs';
 import * as gestures from './gestures.mjs';
 
 const PT = 4 / 3; // CSS pixels in a point
@@ -151,12 +151,15 @@ const groupId = (o) => String(o.id).split('#')[0];
 
 function describe(id) {
   const e = company(id);
-  if (!e) return '';
+  if (!e) return `${nameOf(id)}, one box for ${cardOf(id)?.stands_for?.length ?? 'several'} companies`;
   const owners = ownersOf(id).map((x) => `${pctText(x.pct)} ${nameOf(x.parent)}`.trim());
   const kids = ownedBy(id).length;
-  return [e.name, e.jurisdiction && countryName(e.jurisdiction), roleOf(e) && roleWord(roleOf(e)),
+  return [e.name, e.jurisdiction && countryName(e.jurisdiction), roleOf(e) && roleWord(roleOf(e)), e.status && e.status !== 'active' && statusWord(e.status),
     owners.length ? `owned by ${owners.join(', ')}` : 'top of the chart', kids ? `owns ${kids}` : null].filter(Boolean).join(', ');
 }
+
+/** What a line on the chart stands for: a holding or, into a box for several companies, that box. */
+const lineTo = (id) => (holding(id) ? ['edge', id] : ['box', id.slice(id.indexOf('->') + 2)]);
 
 function buildOverlay() {
   const g = S.geometry;
@@ -188,19 +191,26 @@ function buildOverlay() {
   for (const e of g.edges ?? []) {
     if (!(e.points?.length > 1)) continue;
     if (isSelected('edge', e.id)) chart.append(svgEl('path', { d: path(e.points), class: 'line-on' }));
-    hit(chart, svgEl('path', { d: path(e.points), class: 'line' }), 'edge', e.id);
+    const [type, id] = lineTo(e.id);
+    hit(chart, svgEl('path', { d: path(e.points), class: 'line' }), type, id);
   }
-  for (const l of g.labels ?? []) if (l.edge) hit(chart, box(l, `hit pct${isSelected('edge', l.edge) ? ' on' : ''}`, 1.5, { rx: 2 }), 'edge', l.edge);
+  for (const l of g.links ?? []) {
+    if (!linkOf(l.id)) continue; // one end is in a box that stands for several
+    if (isSelected('link', l.id)) chart.append(svgEl('path', { d: path(l.points), class: 'line-on' }));
+    hit(chart, svgEl('path', { d: path(l.points), class: 'line' }), 'link', l.id);
+    if (l.label_box) hit(chart, box(l.label_box, 'hit', 1.5), 'link', l.id);
+  }
+  for (const l of g.labels ?? []) if (l.edge) hit(chart, box(l, `hit pct${isSelected('edge', l.edge) ? ' on' : ''}`, 1.5, { rx: 2 }), ...lineTo(l.edge));
   for (const c of g.callouts ?? []) if (c.box) hit(chart, box(c.box, 'hit'), 'callout', c.target ?? String(c.id).replace(/^callout:/, ''));
 
   // Cards are one Tab stop; the arrow keys move between them.
-  const stop = g.nodes.some((n) => n.id === held) ? held : S.sel.find((s) => s.type === 'node')?.id ?? g.nodes[0]?.id;
+  const stop = g.nodes.some((n) => n.id === held) ? held : S.sel.find((s) => s.type === 'node' || s.type === 'box')?.id ?? g.nodes[0]?.id;
   for (const n of g.nodes) {
-    const on = isSelected('node', n.id);
+    const { type } = pickOf(n), on = isSelected(type, n.id);
     const card = svgEl('g', { class: `card${on ? ' on' : ''}`, role: 'button', tabindex: n.id === stop ? 0 : -1, 'data-node': n.id, 'aria-label': describe(n.id), 'aria-pressed': String(on) },
       box(n, 'card-ring', 2.5, { rx: (n.style?.radius ?? 3) + 2 }), box(n, 'hit'));
     if (n.pinned) card.append(svgEl('circle', { cx: n.x + 5, cy: n.y + 5, r: 1.8, class: 'moved-dot' }, svgEl('title', {}, 'Moved by hand')));
-    hit(chart, card, 'node', n.id);
+    hit(chart, card, type, n.id);
     for (const b of n.badges ?? []) if (b.kind === 'pct' && b.edge) hit(chart, box(b, 'hit pct', 1), 'edge', b.edge);
   }
   for (const n of g.nodes) {

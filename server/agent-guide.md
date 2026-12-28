@@ -16,6 +16,15 @@ PowerPoint. You never place boxes: to change the picture, change the data.
 6. **open_in_app** when the user will want to look or edit. Give them the address. To pick up
    their changes later, use the `app:` name it returned.
 
+A chart too full for its page is refused, with `too-dense`. Call **advise**: it tries larger
+paper, grouping and splitting, and gives the `patch` for each option that worked. Tell the user
+what each would mean and let them choose. Grouping hides nothing
+from facts, diff or a split; verify can only compare what is on the slide, and gives the number
+of companies that are not as `not_shown`.
+
+**render** writes a PDF when `out` ends in `.pdf`; `page` picks the paper (slide, a4 to a0).
+**export** always makes slides. `split: true` spreads a large group over several, in either.
+
 To refresh a chart inside an existing deck, export with `into`. If that slide holds a different
 chart you are told; set `replace_other` only if the user says so.
 
@@ -66,6 +75,18 @@ direct one is used, or you are asked to name it "Ownership %". `sheet` picks a s
 - `external: true` marks a third party; a holding with `style: dashed` is drawn dashed.
 - `other_holders: "10% held by others"` on a company says why its owners stop short of 100%.
 - `diagram.dual_pct: true` shows voting percentages beside economic ones.
+- `diagram.effective: <id>` prints the share that company or person holds in every other,
+  through all the chains between them. It is worked out; never type one in.
+- `status` is active, dormant, proposed, in-liquidation, in-administration or dissolved.
+  `number` is the registration number, printed when `diagram.show_numbers` is true.
+- `kind` sets the shape: entity, jv, person, trust, branch, sponsor or management.
+- `links` are relationships other than ownership, drawn from one party to the other: lender to
+  borrower, giver of security to holder, guarantor to the party guaranteed.
+  `{ from: topco, to: bidco, type: loan, label: "£25m shareholder loan" }`; `type` is loan,
+  security, guarantee or other.
+- `callouts: [{ target: opco, text: "To be sold in Q3" }]` puts a note beside a company.
+- `collapse: [{ below: opco }]` hides what is under a company and says how many;
+  `[{ label: Dormant companies, members: [a, b, c] }]` draws alike companies as one box.
 - Companies under the same owner are drawn in the order they are listed.
 
 ## A change
@@ -75,4 +96,8 @@ direct one is used, or you are asked to name it "Ownership %". `sheet` picks a s
      "remove_entities": ["old-co"]}
 
 List entries are added, or merged into the one with the same id (for a holding, the same
-parent and child). A field set to null is removed.
+parent and child; for a link, the same two parties and type). A field set to null is removed.
+Every list has a `remove_` of its own: `remove_holdings: [{parent, child}]`, `remove_links:
+[{from, to, type}]`, `remove_collapse: ["below:opco"]`, and ids for the rest.
+`rename_entities: [{from: old-id, to: new-id}]` changes an id everywhere it is used, and `move_entities:
+[{id, before}]` changes the order along a row.

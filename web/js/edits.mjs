@@ -1,6 +1,6 @@
 // Saving. Every change is a patch: applied to the copy on screen at once, sent to the
 // server in order, and replaced by the server's new drawing when it answers.
-import { applyPatch, sameThings } from './patch.mjs';
+import { applyPatch, sameThings } from '/engine/core/patch.mjs';
 import { wrap } from '/engine/core/metrics.mjs';
 import { S, emit, pruneSelection, edgeId } from './state.mjs';
 import { get, post } from './api.mjs';
@@ -13,7 +13,6 @@ const tabs = 'BroadcastChannel' in globalThis ? new BroadcastChannel('structchar
 
 export const canUndo = () => history.undo.length > 0 || ops.some((o) => o.kind === 'patch');
 export const canRedo = () => history.redo.length > 0;
-export const isPending = () => ops.length > 0;
 
 function setStatus(s) { if (S.status !== s) { S.status = s; emit('status'); } }
 
@@ -40,6 +39,12 @@ function loadHistory() {
     if (e?.rev === S.doc.rev) { history.undo = e.undo.map((text) => ({ text })); history.redo = e.redo.map((text) => ({ text })); }
   } catch { /* nothing stored */ }
 }
+/** A new title gives the chart's file a new name, and with it a new address. */
+function moved(was) {
+  if (S.doc.path === was) return;
+  try { sessionStorage.removeItem(KEY(was)); } catch { /* fine */ }
+  emit('moved');
+}
 const snapshot = () => ({ text: S.doc.text, model: S.doc.model, geometry: S.doc.geometry, payload: S.doc.payload });
 
 /* ---------------------------------------------------------------- loading -- */
@@ -52,10 +57,13 @@ function adopt(view) {
   replayWaiting();
   pruneSelection();
 }
+/** The model with a change made. One that cannot be made yet, because the chart changed
+ * under it, is left for the server to answer. */
+function ahead(patch) { try { return applyPatch(S.model, patch).model; } catch { return S.model; } }
 /** Changes still queued stay visible over whatever the server last returned. */
 function replayWaiting() {
   for (const op of ops) if (op !== running && op.kind === 'patch') {
-    S.model = applyPatch(S.model, op.patch).model;
+    S.model = ahead(op.patch);
     S.geometry = foresee(S.geometry, op.patch);
   }
 }
@@ -72,8 +80,8 @@ export function load(view) {
 }
 export function unload() { writeHistory(); S.doc = null; S.model = null; S.geometry = null; S.payload = null; S.sel = []; }
 export async function reload() {
-  const view = await post('/api/open', { path: S.doc.path });
-  if (view.ok) load(view); else toast(view.reason, { kind: 'error' });
+  const was = S.doc.path, view = await post('/api/open', { path: was });
+  if (view.ok) { load(view); moved(was); } else toast(view.reason, { kind: 'error' });
   return view.ok;
 }
 
@@ -87,7 +95,7 @@ function joined(a, b) {
   const out = { ...a };
   for (const [k, v] of Object.entries(b)) {
     if (k === 'diagram') out.diagram = { ...a.diagram, ...v, ...((a.diagram?.target || v.target) && { target: { ...a.diagram?.target, ...v.target } }) };
-    else out[k] = [...(a[k] ?? []), ...v];
+    else out[k] = v === null ? null : [...(a[k] ?? []), ...v];
   }
   return out;
 }
@@ -97,7 +105,7 @@ function joined(a, b) {
 export function commit(patch, { amend = false } = {}) {
   if (!S.doc || !S.model) return Promise.resolve(false);
   if (!amend) hideToast(); // its Undo would now undo this instead
-  S.model = applyPatch(S.model, patch).model;
+  S.model = ahead(patch);
   S.geometry = foresee(S.geometry, patch);
   pruneSelection();
   const last = ops.at(-1);
@@ -172,10 +180,11 @@ async function pump() {
     if (history.undo.length > 60) history.undo.shift();
   } else if (op.kind === 'undo') { history.undo.pop(); history.redo.push(before); } else { history.redo.pop(); history.undo.push(before); }
   adopt(r);
+  moved(path);
   finish(op, true);
   emit('doc', { animate: true });
   storeHistory();
-  tabs?.postMessage({ path, rev: r.rev });
+  tabs?.postMessage({ path, now: r.path, rev: r.rev });
 }
 function finish(op, ok) {
   ops.shift(); running = null;
@@ -196,7 +205,9 @@ let told;
 async function lookForChanges() {
   if (!S.doc || ops.length || S.status !== 'saved' || document.hidden) return;
   const { doc } = S, { rev } = doc, r = await get(`/api/rev?path=${encodeURIComponent(doc.path)}`);
-  if (!r.ok || r.rev === rev || r.rev === told || S.doc !== doc || doc.rev !== rev || ops.length) return;
+  if (S.doc !== doc || doc.rev !== rev || ops.length) return;
+  if (r.status === 404 && told !== doc.path) { told = doc.path; emit('conflict', r); }
+  if (!r.ok || r.rev === rev || r.rev === told) return;
   told = r.rev;
   emit('elsewhere', { path: doc.path, rev: r.rev });
 }
@@ -232,7 +243,7 @@ function foresee(geo, patch) {
       if (!e) return n;
       const text = { ...n.text };
       if (e.name) text.lines = wrap(e.name, n.w - 8, text.font_size) ?? [e.name];
-      if (e.jurisdiction && text.jurisdiction) text.jurisdiction = { ...text.jurisdiction, text: [e.jurisdiction, ...text.jurisdiction.text.split('  ·  ').slice(1)].join('  ·  ') };
+      if (e.jurisdiction && text.small.length && S.doc.model.entities.find((x) => x.id === n.id)?.jurisdiction) text.small = [{ ...text.small[0], text: [e.jurisdiction, ...text.small[0].text.split(' \u00b7 ').slice(1)].join(' \u00b7 ') }, ...text.small.slice(1)];
       return { ...n, text };
     }),
     labels: geo.labels.map((l) => (shares.has(l.edge) && !/voting/.test(l.text) ? { ...l, text: `${shares.get(l.edge)}%` } : l)),

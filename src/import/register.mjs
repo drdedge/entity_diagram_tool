@@ -10,6 +10,8 @@
 // example "# title: Project Falcon". Output order follows the file, so the same register
 // always gives the same model.
 import YAML from 'yaml';
+import { ROLES } from '../core/theme.mjs';
+import { list, some } from '../core/model.mjs';
 import { deriveId } from './json.mjs';
 
 /* --------------------------------------------------------------- decoding -- */
@@ -32,7 +34,7 @@ export function decodeText(bytes) {
 /** Delimited text to rows of strings. Quoted fields may span lines. A quote mark that is
  * not a pair around a whole field is ordinary text, so one stray mark cannot swallow the
  * rows that follow it. */
-export function parseDelimited(text, d) {
+function parseDelimited(text, d) {
   const rows = [];
   let row = [], field = '', unclosed = 0;
   const ends = (ch) => ch === undefined || ch === d || ch === '\n' || ch === '\r';
@@ -254,10 +256,13 @@ function readPct(raw) {
     words: /\p{L}/u.test(m[6] ?? '') ? m[6] : '', text: raw.replace(/\s*\([^)]*\)$/, '').replace(/(\d)(\+?)$/, '$1%$2') };
 }
 
-const ROLES = ['Borrower', 'Issuer', 'Guarantor', 'Non-Guarantor', 'Sponsor', 'Management', 'JV Partner'];
 const ROLE_OF = new Map([...ROLES.map((r) => [looseKey(r), r]), ['mgmt', 'Management'], ['jointventurepartner', 'JV Partner'], ['coborrower', 'Borrower']]);
 const KIND_OF = [[/\bjv\b|joint venture/i, 'jv'], [/\b(individual|natural person|person)\b/i, 'person'], [/^management( team)?$/i, 'management'],
   [/^sponsor$/i, 'sponsor'], [/\bbranch\b/i, 'branch'], [/\btrust\b(?! (co|ltd|limited))/i, 'trust'], [/^entity$/i, 'entity']];
+
+/** What a status column can say that the chart shows. */
+const STATUS_OF = [[/\bdormant\b/i, 'dormant'], [/\b(proposed|to be (formed|incorporated)|newco|not yet)\b/i, 'proposed'], [/\bliquidation|liquidating|winding up\b/i, 'in-liquidation'],
+  [/\badministration|receivership|insolven/i, 'in-administration'], [/\b(dissolved|struck off|closed|liquidated|deregistered)\b/i, 'dissolved'], [/^(active|trading|live|good standing|registered|normal)$/i, 'active']];
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 /** The date in a line such as "As at 30 June 2026", or null. "03/04/2026" is a day either way, so it is left. */
@@ -272,8 +277,6 @@ function dateIn(line) {
 }
 
 const quote = (s) => `"${String(s).length > 60 ? `${String(s).slice(0, 60)}…` : s}"`;
-const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-const some = (xs, n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : list(xs));
 const round = (n) => Math.round(n * 1e8) / 1e8; // clears what binary arithmetic adds, and nothing else
 
 /** Whether two names are a slip of one or two letters apart. Different numbers never are. */
@@ -326,7 +329,7 @@ function readDirectives(rows, delimiter, add) {
 
 /* ----------------------------------------------------------- rows to model -- */
 
-const MAX_ROWS = 10_000;
+const MAX_ROWS = 20_000;
 
 /** Returns { model, findings }; model is null when the table cannot be read at all. */
 export function importRows(rows, opts = {}) {
@@ -460,6 +463,8 @@ export function importRows(rows, opts = {}) {
       if (/^(external|third[ -]party)$/i.test(part)) { out.external = true; continue; }
       const kind = KIND_OF.find(([re]) => re.test(part))?.[1];
       if (kind) { out.kind = kind; continue; }
+      const status = field !== 'tags' && STATUS_OF.find(([re]) => re.test(part))?.[1];
+      if (status) { out.status = status; continue; }
       const title = at[field].title;
       leftOut.set(title, (leftOut.get(title) ?? new Set()).add(part));
     }
@@ -499,6 +504,8 @@ export function importRows(rows, opts = {}) {
       if (yes(v)) found.tags.push(is); else if (no(v)) { if (isNot) found.tags.push(isNot); } else if (v) classify(field, v, found);
     }
     set(e, 'tags', [...new Set(found.tags)], n, 'role');
+    if (registered) set(e, 'number', get(row, 'number'), n, 'number');
+    if (found.status && found.status !== 'active') set(e, 'status', found.status, n);
     if (found.kind && found.kind !== 'entity') set(e, 'kind', found.kind, n, 'type');
     if (found.external || yes(get(row, 'external'))) e.external = true;
     if (yes(get(row, 'wide'))) e.wide = true;
@@ -719,7 +726,7 @@ export function importRows(rows, opts = {}) {
   const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
   const model = {
     diagram: pick({ ...directives.diagram, title: directives.diagram.title || opts.title || 'Group structure' }, [...DIAGRAM_KEYS, 'target']),
-    entities: [...ents.values()].map((e) => pick(e, ['id', 'name', 'short', 'jurisdiction', 'tags', 'kind', 'external', 'footnotes', 'other_holders', 'wide'])),
+    entities: [...ents.values()].map((e) => pick(e, ['id', 'name', 'short', 'jurisdiction', 'number', 'status', 'tags', 'kind', 'external', 'footnotes', 'other_holders', 'wide'])),
     holdings: holdings.map((h) => pick(h, ['parent', 'child', 'pct', 'voting_pct', 'style', 'label'])),
   };
   for (const [key, map, what] of [['groups', groups, 'group'], ['overlays', overlays, 'perimeter']]) {
@@ -741,7 +748,7 @@ export function columnsOf(source) {
 /** Import delimited text: CSV, semicolon-separated, or cells pasted from a spreadsheet. */
 export function importRegister(source, opts = {}) {
   const text = String(source).replace(/^\uFEFF/, '').replace(/^sep=.\r?\n/i, '');
-  const delimiter = opts.delimiter ?? sniffDelimiter(text);
+  const delimiter = sniffDelimiter(text);
   return importRows(parseDelimited(text, delimiter), { ...opts, delimiter });
 }
 

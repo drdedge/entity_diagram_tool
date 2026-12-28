@@ -2,35 +2,39 @@
 // structchart command line: files in, files out, over the engine in engine.mjs.
 // Contract: every run prints exactly one JSON object, and exits 0 only when `ok` is true.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as engine from './engine.mjs';
 import { createAssets } from '../server/assets.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const USAGE = [
-  'structchart lint     <model.yaml | model.json | register.csv | register.xlsx>',
-  'structchart create   <any input> --out model.yaml [--sheet name]',
-  'structchart render   <model> --out chart.svg [--geometry g.json] [--allow-draft]',
+  'structchart lint     <model.yaml | model.json | register.csv | register.xlsx> [--sheet name]',
+  'structchart create   <any input> --out model.yaml [--sheet name] [--no-yaml]',
+  'structchart render   <model> --out chart.svg|chart.pdf [--page a4|a3|a2|a1|a0|slide] [--split] [--geometry g.json] [--allow-draft]',
+  'structchart advise   <model>     how best to show a large group',
+  'structchart verify   <deck.pptx> --against <model> [--slide N]',
   'structchart export   <model> --out chart.pptx [--template t.potx] [--into deck.pptx --slide N [--replace]] [--split] [--allow-draft]',
-  'structchart update   <model> --patch patch.json | --patch-json \'{...}\' [--out new.yaml | --in-place]',
-  'structchart diff     --from a.yaml --to b.yaml [--render --out diff.svg]',
+  'structchart update   <model> --patch patch.json | --patch-json \'{...}\' [--out new.yaml | --in-place] [--no-yaml]',
+  'structchart diff     --from a.yaml --to b.yaml [--render --out diff.svg] [--title t] [--theme id@1.0] [--geometry g.json] [--allow-draft]',
   'structchart geometry <model> --out geometry.json [--layout-hint \'{"row_target":2}\']',
   'structchart theme    extract --template t.potx --id house [--version 1.0] [--out themes]',
   'structchart theme    list',
   'structchart mcp      serve the same commands to an AI agent over stdio',
 ];
-const BOOLEAN = new Set(['allow-draft', 'in-place', 'render', 'split', 'no-yaml']);
+const BOOLEAN = new Set(['allow-draft', 'in-place', 'render', 'split', 'no-yaml', 'replace']);
+const VALUED = new Set(['sheet', 'out', 'geometry', 'page', 'template', 'into', 'slide', 'patch', 'patch-json', 'from', 'to', 'title', 'theme', 'layout-hint', 'id', 'version', 'against']);
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = {};
 const positional = [];
+let unusable;
 for (let i = 0; i < rest.length; i++) {
   if (!rest[i].startsWith('--')) { positional.push(rest[i]); continue; }
   const [name, inline] = rest[i].slice(2).split(/=(.*)/s);
-  if (inline !== undefined) flags[name] = inline;
-  else if (BOOLEAN.has(name)) flags[name] = true;
-  else flags[name] = rest[++i];
+  if (BOOLEAN.has(name) && inline === undefined) flags[name] = true;
+  else if (!VALUED.has(name)) unusable ??= `there is no option --${name}${BOOLEAN.has(name) ? ` with a value` : ''}`;
+  else if ((flags[name] = inline ?? rest[++i]) === undefined) unusable ??= `--${name} needs a value`;
 }
 
 const finish = (payload) => {
@@ -60,8 +64,13 @@ function json(text, what) {
 }
 
 const assets = createAssets({ root: ROOT, dataDir: resolve(process.env.DATA_DIR ?? join(ROOT, 'data')) });
-const base = { sheet: flags.sheet, loadTheme: assets.theme };
+const base = { sheet: flags.sheet, page: flags.page, loadTheme: assets.theme };
 const model = positional[0];
+async function checked(raw, bytes, slide) {
+  const { verifyDeck } = await import('./verify.mjs');
+  const v = verifyDeck(raw, new Uint8Array(bytes), { slide: slide === undefined ? undefined : Number(slide) });
+  return { ok: !v.differences.length, stage: 'verify', code: v.differences.length ? 'deck-differs' : undefined, reason: v.differences[0]?.message, ...v };
+}
 
 const commands = {
   async lint() { return (await engine.lint(source(model), base)).payload; },
@@ -80,10 +89,24 @@ const commands = {
   },
 
   async render() {
-    const r = await engine.render(source(model), { ...base, draft: flags['allow-draft'] });
+    const opts = { ...base, draft: flags['allow-draft'], split: flags.split };
+    if (extname(flags.out ?? '').toLowerCase() === '.pdf') {
+      const r = await engine.exportPdf(source(model), opts);
+      return r.bytes ? { ...r.payload, out: write(flags.out, r.bytes) } : r.payload;
+    }
+    if (flags.split) throw new Stop('bad-arguments', 'pages can be written to a .pdf, or exported to a .pptx');
+    const r = await engine.render(source(model), opts);
     if (!r.svg) return r.payload;
     if (flags.geometry) write(flags.geometry, `${JSON.stringify(r.geometry, null, 2)}\n`);
     return { ...r.payload, out: write(flags.out ?? 'out/chart.svg', r.svg) };
+  },
+
+  async advise() { return (await engine.advise(source(model), base)).payload; },
+
+  async verify() {
+    const r = await engine.create(source(flags.against, 'model to check against (--against)'), base);
+    if (!r.model) return r.payload;
+    return checked(r.model, read(model, 'deck'), flags.slide);
   },
 
   async export() {
@@ -91,24 +114,20 @@ const commands = {
       template: (name) => (flags.template ? read(flags.template, 'template') : assets.template(name)),
       into: flags.into && read(flags.into, 'deck'), replace: flags.replace, slide: flags.slide === undefined ? undefined : Number(flags.slide) });
     if (!r.bytes) return r.payload;
-    return { ...r.payload, out: write(flags.out ?? 'out/chart.pptx', r.bytes) };
+    // Read the finished file back before calling it done.
+    const { differences } = await checked(r.model, r.bytes, flags.into && r.payload.exporter.first_slide);
+    return { ...r.payload, out: write(flags.out ?? 'out/chart.pptx', r.bytes), verified: { ok: !differences.length, differences } };
   },
 
   async update() {
     if (!flags.patch && !flags['patch-json']) throw new Stop('missing-argument', 'no patch given', { usage: USAGE });
     const patch = json(flags['patch-json'] ?? read(flags.patch, 'patch').toString('utf8'), 'the patch');
     const src = source(model);
-    const r = await engine.update(src, patch, base);
+    const inPlace = flags['in-place'] && !flags.out;
+    const r = await (inPlace ? engine.amend : engine.update)(src, patch, base);
     if (!r.yaml) return r.payload;
-    const yaml = flags['no-yaml'] ? undefined : r.yaml;
-    if (flags.out) return { ...r.payload, out: write(flags.out, r.yaml), yaml };
-    if (!flags['in-place']) return { ...r.payload, yaml };
-    // In place, a patch may leave old problems alone but must not add new ones.
-    const key = (f) => `${f.code}|${f.subject}`;
-    const before = new Set((await engine.lint(src, base)).payload.findings.map(key));
-    const added = r.payload.findings.filter((f) => f.severity === 'error' && !before.has(key(f)));
-    if (added.length) return { ...r.payload, ok: false, code: 'lint-errors', findings: added, yaml, reason: `${r.payload.reason}; nothing was written` };
-    return { ...r.payload, ok: true, code: undefined, reason: undefined, out: write(model, r.yaml), yaml };
+    const out = r.refused ? undefined : flags.out ? write(flags.out, r.yaml) : inPlace ? write(model, r.yaml) : undefined;
+    return { ...r.payload, out, yaml: flags['no-yaml'] ? undefined : r.yaml };
   },
 
   async diff() {
@@ -130,11 +149,13 @@ const commands = {
 };
 
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
-  process.stdout.write(`structchart ${engine.VERSION}\n\n  ${USAGE.join('\n  ')}\n`);
+  process.stdout.write(`structchart ${engine.VERSION}\n\n  ${USAGE.join('\n  ')}\n\nEach command reads YAML, JSON, CSV or Excel and prints one JSON object;\n--sheet picks the sheet of a workbook, and --no-yaml leaves the model out of what is printed.\n`);
 } else if (cmd === 'mcp') {
   await import('../server/mcp.mjs');
 } else if (!Object.hasOwn(commands, cmd)) {
   finish({ ok: false, stage: 'cli', code: 'unknown-command', reason: `unknown command "${cmd}"`, usage: USAGE });
+} else if (unusable) {
+  finish({ ok: false, stage: cmd, code: 'bad-arguments', reason: unusable, usage: USAGE });
 } else {
   try { finish(await commands[cmd]()); } catch (e) {
     finish(e instanceof Stop ? e.payload : { ok: false, stage: cmd, code: e.code ?? 'internal-error', reason: e.message });
