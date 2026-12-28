@@ -106,10 +106,12 @@ footnotes:
     server/    the web server, layout workers, chart storage, MCP server
     web/       the browser client, plain ES modules with no build step
     samples/   the templates on the start screen; all names are fictional
+    docs/      layout-rules.md: how charts are arranged and spaced
     themes/  templates/  schemas/  test/
 
 ```sh
 npm test                 # engine, export, import, server
+npm run audit            # draws 600 generated groups and reports anything that touches
 node test/web.e2e.mjs    # drives the editor in a browser (needs Playwright)
 ```
 

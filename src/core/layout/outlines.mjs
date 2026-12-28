@@ -93,14 +93,14 @@ export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, g
   const drawn = [], out = [], looks = outlineLooks(raw, theme);
 
   /** Price of drawing a side of an outline somewhere inside `area`. */
-  const pricer = (area, mine) => {
+  const pricer = (area, mine, kin = []) => {
     const near = (list) => list.filter((r) => distance(r, area) < 7);
-    const cards = near(all), S = near(strokes), T = near(texts), H = near(headings), B = near(borders), D = near(drawn);
+    const cards = near(all), S = near(strokes), T = near(texts), H = near(headings), B = near(borders), D = near([...drawn, ...kin]);
     return (seg) => {
       let c = 0;
       for (const n of cards) { const d = distance(seg, n); if (d < 0) c += 400; else if (d < 2) c += 60; else if (!mine.has(n.id) && d < 4) c += 6; }
       for (const s of S) { const d = alongside(seg, s, 2); if (d < 2.5) c += 120; else if (d < 4) c += 40; else if (d < 7) c += 4 * (7 - d); }
-      for (const t of T) if (distance(seg, t) < 0.6) c += 50;
+      for (const t of T) if (distance(seg, t) < 0.6) c += 90;
       for (const t of H) if (distance(seg, t) < 1) c += 30;
       for (const b of B) { const d = alongside(seg, b, 2); if (d < 2) c += 80; else if (d < 3.5) c += 25; }
       for (const o of D) { const d = alongside(seg, o, 2); if (d < 2) c += 100; else if (d < 3.5) c += 30; }
@@ -149,12 +149,14 @@ export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, g
 
     // The sides and the levels depend on each other a little, so both are settled twice.
     for (const pass of [0, 1]) {
+      // The other parts of the same outline, once they have a place, are kept clear of too.
+      const parts = (b) => (pass ? bands.filter((o) => find(o) !== find(b)).flatMap((o) => sidesOf([{ x: o.x0, y: o.y0 }, { x: o.x1, y: o.y0 }, { x: o.x1, y: o.y1 }, { x: o.x0, y: o.y1 }])) : []);
       // Left and right edges, then drop steps too small to mean anything.
       for (const b of bands) {
         const up = kept.find((j) => j.q === b), down = kept.find((j) => j.p === b);
         const y0 = pass ? b.y0 : up ? (up.p.base + b.top) / 2 : b.top - off, y1 = pass ? b.y1 : down ? (b.base + down.q.top) / 2 : b.base + off;
         const at = (x) => ({ x, y: y0, w: 0, h: y1 - y0 });
-        const side = pricer({ x: b.in0 - 2 * off, y: y0, w: b.in1 - b.in0 + 4 * off, h: y1 - y0 }, mine);
+        const side = pricer({ x: b.in0 - 2 * off, y: y0, w: b.in1 - b.in0 + 4 * off, h: y1 - y0 }, mine, parts(b));
         b.fits = (x) => side(at(x)) < 40;
         b.x0 = slide(b.in0 - off, Math.max(b.in0 - off - 4, Math.min(b.wallL + 2, b.in0 - 3)), b.in0 - 3, (v) => side(at(v)));
         b.x1 = slide(b.in1 + off, b.in1 + 3, Math.min(b.in1 + off + 4, Math.max(b.wallR - 2, b.in1 + 3)), (v) => side(at(v)));
@@ -185,8 +187,8 @@ export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, g
         }
         return spans;
       };
-      const across = (spans, lo, hi) => {
-        const priced = spans.map(([a, b]) => [a, b, pricer({ x: a, y: lo, w: b - a, h: hi - lo }, mine)]);
+      const across = (spans, lo, hi, kin) => {
+        const priced = spans.map(([a, b]) => [a, b, pricer({ x: a, y: lo, w: b - a, h: hi - lo }, mine, kin)]);
         return (y) => priced.reduce((c, [a, b, price]) => c + price({ x: a, y, w: b - a, h: 0 }), 0);
       };
       // Moving an edge makes the sides it joins longer or shorter, so they are priced with
@@ -199,13 +201,13 @@ export function drawOutlines({ raw, theme, nodes, tops, heights, texts, lines, g
       for (const s of steps) {
         const lo = Math.max(...[...s.up].map((b) => b.base)) + 3, hi = Math.min(...[...s.dn].map((b) => b.top)) - 3;
         const near = skipped.some((j) => s.up.has(j.p) || s.dn.has(j.q)) ? off + 4 : 0;
-        const edge = across(exposed(s.up, s.dn), lo, hi), sides = uprights([...[...s.up].map((b) => ({ b, down: true })), ...[...s.dn].map((b) => ({ b }))], lo - 3, hi + 3);
+        const edge = across(exposed(s.up, s.dn), lo, hi, parts([...s.up][0])), sides = uprights([...[...s.up].map((b) => ({ b, down: true })), ...[...s.dn].map((b) => ({ b }))], lo - 3, hi + 3);
         const y = lo + near < hi ? slide((lo + hi) / 2, lo + near, hi, (v) => edge(v) + sides(v)) : (lo + hi) / 2;
         for (const b of s.up) b.y1 = y;
         for (const b of s.dn) b.y0 = y;
       }
       for (const b of bands) {
-        const lo = b.top - 3 * off - 40, hi = b.base + 3 * off + 40, edge = across([[b.x0, b.x1]], lo, hi);
+        const lo = b.top - 3 * off - 40, hi = b.base + 3 * off + 40, edge = across([[b.x0, b.x1]], lo, hi, parts(b));
         const over = uprights([{ b }], lo, b.top), under = uprights([{ b, down: true }], b.base, hi);
         if (!kept.some((j) => j.q === b)) b.y0 = slide(b.top - off, b.l ? Math.min(bottom(b.l - 1) + 3, b.top - 3) : b.top - 3 * off, b.top - 3, (v) => edge(v) + over(v));
         if (!kept.some((j) => j.p === b)) b.y1 = slide(b.base + off, b.base + 3, b.l + 1 < tops.length ? Math.max(tops[b.l + 1] - 3, b.base + 3) : b.base + 3 * off, (v) => edge(v) + under(v));

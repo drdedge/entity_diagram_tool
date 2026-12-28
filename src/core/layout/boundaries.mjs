@@ -106,26 +106,29 @@ export function cleanRing(pts) {
 export const braceRoom = (theme, grp) => theme.brace.gap + theme.brace.depth + 8 + measure(grp.label, theme.type.group_label_size);
 
 export function drawBracesAndRules(raw, nodes, theme, groups) {
-  const braces = [], rules = [], fs = theme.type.group_label_size;
+  const braces = [], rules = [], turned = [], fs = theme.type.group_label_size;
   for (const g of raw.groups || []) {
     const mem = (g.members || []).map((m) => nodes.get(m)).filter(Boolean);
     if (!mem.length) continue;
     if (g.device === 'brace') {
-      const right = (g.side || 'right') === 'right';
-      const y0 = Math.min(...mem.map((n) => n.y)) - 2, y1 = Math.max(...mem.map((n) => n.y + n.h)) + 2;
-      let x = right ? Math.max(...mem.map((n) => n.x + n.w)) + theme.brace.gap : Math.min(...mem.map((n) => n.x)) - theme.brace.gap;
-      const w = measure(g.label, fs) + 4;
-      // A bracket whose words would sit on a container's edge goes just outside it instead,
-      // if there is nothing in the way.
-      const reach = theme.brace.depth + 4 + w, cuts = groups.map((c) => (right ? c.x + c.w : c.x)).filter((e, i) => {
-        const c = groups[i], from = right ? x : x - reach, to = right ? x + reach : x;
-        return e > from - 1 && e < to + 1 && c.y < y1 && c.y + c.h > y0;
-      });
-      if (cuts.length) {
-        const past = right ? Math.max(...cuts) + 5 : Math.min(...cuts) - 5, a = right ? past : past - reach;
-        const clear = [...nodes.values(), ...groups].every((o) => a >= o.x + o.w || a + reach <= o.x || y0 >= o.y + o.h || y1 <= o.y);
-        if (clear) x = past;
-      }
+      const y0 = Math.min(...mem.map((n) => n.y)) - 2, y1 = Math.max(...mem.map((n) => n.y + n.h)) + 2, w = measure(g.label, fs) + 4;
+      const asked = (g.side || 'right') === 'right', reach = theme.brace.depth + 4 + w;
+      const free = (a, list) => list.every((o) => a >= o.x + o.w || a + reach <= o.x || y0 >= o.y + o.h || y1 <= o.y);
+      const stand = (right) => {
+        let x = right ? Math.max(...mem.map((n) => n.x + n.w)) + theme.brace.gap : Math.min(...mem.map((n) => n.x)) - theme.brace.gap;
+        // A bracket whose words would sit on a container's edge goes just outside it
+        // instead, if there is nothing in the way.
+        const cuts = groups.filter((c) => { const e = right ? c.x + c.w : c.x, from = right ? x : x - reach; return e > from - 1 && e < from + reach + 1 && c.y < y1 && c.y + c.h > y0; }).map((c) => (right ? c.x + c.w : c.x));
+        if (cuts.length) {
+          const past = right ? Math.max(...cuts) + 5 : Math.min(...cuts) - 5;
+          if (free(right ? past : past - reach, [...nodes.values(), ...groups])) x = past;
+        }
+        return { right, x, clear: free(right ? x : x - reach, [...nodes.values()]) };
+      };
+      // On the side asked for, or the other one if a company is in the way there.
+      let at = stand(asked);
+      if (!at.clear) { const other = stand(!asked); if (other.clear) { at = other; turned.push({ id: g.id, label: g.label, side: asked ? 'left' : 'right' }); } }
+      const { right, x } = at;
       braces.push({ id: g.id, label: g.label, x, y0, y1, depth: theme.brace.depth, side: right ? 'right' : 'left', members: mem.map((n) => n.id),
         label_box: { x: right ? x + theme.brace.depth + 4 : x - theme.brace.depth - 4 - w, y: (y0 + y1) / 2 - fs * 0.75, w, h: fs * 1.5, font_size: fs, align: right ? 'left' : 'right' },
         style: { stroke: theme.colour.ink_soft, stroke_width: theme.brace.stroke_width, dash: 'none' } });
@@ -135,5 +138,5 @@ export function drawBracesAndRules(raw, nodes, theme, groups) {
         style: { stroke: theme.colour.ink_soft, stroke_width: 0.9, dash: '5 3' } });
     }
   }
-  return { braces, rules };
+  return { braces, rules, turned };
 }

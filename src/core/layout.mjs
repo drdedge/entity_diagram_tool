@@ -83,7 +83,9 @@ export async function computeLayout(raw, theme, opts = {}) {
   // What stands in the way of a container's heading at a company on its first row: the
   // line coming in, or the whole card if an outline runs round it.
   const ringed = new Set((raw.overlays || []).flatMap((o) => o.members || []));
-  const entry = (id, x, w) => { const r = ringed.has(id) ? w / 2 + outlineReach.widest + 4 : 0; return [x - r, x + r]; };
+  // How far either side of its middle a card's lines come in: several owners, several lines.
+  const split = new Set(st.ids.filter((id) => st.up.get(id).length > 1 && st.up.get(id).some((l) => !st.sharedLink.has(l.id))));
+  const entry = (id, x, w) => { const r = ringed.has(id) ? w / 2 + outlineReach.widest + 4 : split.has(id) ? w * 0.2 : 0; return [x - r, x + r]; };
   const optionsFor = (width, sibGap, scope = null) => ({
     width: (id) => (byId.get(id).wide ? theme.box.width_wide : width),
     pad: theme.group_box.padding,
@@ -240,7 +242,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     const lines = strokes(buses);
     const groups = drawGroups(st, nodes, theme, entry);
     headGroups(groups, lines.map(asBox), theme);
-    const { braces, rules } = drawBracesAndRules(raw, nodes, theme, groups);
+    const { braces, rules, turned } = drawBracesAndRules(raw, nodes, theme, groups);
     const borders = [...rules.map((r) => ({ x1: -1e5, x2: 1e5, y1: r.y, y2: r.y })), ...groups.flatMap((g) => [{ x1: g.x, x2: g.x + g.w, y1: g.y, y2: g.y }, { x1: g.x, x2: g.x + g.w, y1: g.y + g.h, y2: g.y + g.h }])];
     const inside = new Map(st.ids.map((id) => [id, Math.max(-Infinity, ...st.groups.map((g, i) => (g.members.has(id) ? groups.find((q) => q.id === g.id).y : -Infinity)))]));
 
@@ -278,7 +280,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     if (notes.callouts.length) bb = around([bb, ...notes.callouts.map((n) => n.box)]);
     const got = assess({ w: bb.w, h: bb.h, d, cfg, mixed: levelInfo(arr).mixed, crossings: plan.crossings, unresolved: lab.unresolved, faults: notes.findings.filter((f) => f.severity === 'error').length });
     return { ...got, score: got.score - (tight ? 4 : 0), c, cfg, tight, d, arr, tops, heights, nodes, buses, edges, labels: lab.labels, unresolved: lab.unresolved, groups, overlays, braces, rules,
-      callouts: notes.callouts, calloutFindings: notes.findings, chips: chips.chips, chipsMoved: moved, bb, y: { cfg, tight } };
+      callouts: notes.callouts, calloutFindings: notes.findings, turned, chips: chips.chips, chipsMoved: moved, bb, y: { cfg, tight } };
   }
 
   let drawn = asked.length && xMatches.length ? search(xMatches, true) : [];
@@ -310,6 +312,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     findings.push({ code: 'name-does-not-fit', severity: 'warn', subject: e.id, message: `The name of ${e.name.slice(0, 60)}${e.name.length > 60 ? '…' : ''} is too long for its box and has been cut short. Give it a short name.` });
   }
   findings.push(...best.calloutFindings);
+  for (const b of best.turned) findings.push({ code: 'bracket-side-overridden', severity: 'warn', subject: b.id, message: `There is no clear space on the ${b.side === 'left' ? 'right' : 'left'} for the bracket “${b.label}”, so it is on the ${b.side}.` });
   for (const id of best.chipsMoved) {
     findings.push({ code: 'pct-box-fallback', severity: 'warn', subject: id, message: `There is no room for a percentage on the box of ${name(id)}, so it is shown on the line.` });
   }
