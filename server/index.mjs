@@ -231,25 +231,49 @@ const POST = {
 const MIME = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
 
+/**
+ * The page's files, read once. Every address in them is written with a version that changes
+ * whenever any file does, so a browser can keep them for good: coming back costs one
+ * request instead of thirty. The page also names every module it is going to need, which a
+ * browser would otherwise find out one level of imports at a time.
+ */
 function loadStatic() {
-  const files = new Map();
-  const add = (url, abs) => {
-    const body = readFileSync(abs);
-    files.set(url, { body, gz: gzipSync(body, { level: 9 }), type: MIME[extname(abs)] ?? 'application/octet-stream',
-      etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 20)}"` });
-  };
+  const raw = new Map();
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).forEach((e) => {
     const abs = join(dir, e.name);
     if (e.isDirectory()) walk(abs);
-    else if (MIME[extname(abs)]) add(`/${relative(join(ROOT, 'web'), abs).split(sep).join('/')}`, abs);
+    else if (MIME[extname(abs)]) raw.set(`/${relative(join(ROOT, 'web'), abs).split(sep).join('/')}`, readFileSync(abs));
   });
   walk(join(ROOT, 'web'));
-  files.set('/', files.get('/index.html'));
   // The browser draws with the engine's own renderer, so the canvas and the exported
   // SVG cannot differ.
-  add('/engine/render/svg.mjs', join(ROOT, 'src/render/svg.mjs'));
-  add('/engine/core/metrics.mjs', join(ROOT, 'src/core/metrics.mjs'));
-  return files;
+  for (const f of ['render/svg.mjs', 'core/metrics.mjs']) raw.set(`/engine/${f}`, readFileSync(join(ROOT, 'src', f)));
+
+  const all = createHash('sha256');
+  for (const [url, body] of raw) all.update(url).update(body);
+  const version = `/v-${all.digest('hex').slice(0, 12)}`;
+
+  const modules = new Set();
+  const follow = (url) => {
+    if (modules.has(url) || !raw.has(url)) return;
+    modules.add(url);
+    for (const [, from] of raw.get(url).toString().matchAll(/^(?:import|export)\b[^;]*?['"]([^'"]+)['"];/gm)) follow(new URL(from, `http://x${url}`).pathname);
+  };
+  follow('/app.mjs');
+  const preload = [...modules].map((url) => `<link rel="modulepreload" href="${url}">\n`).join('')
+    + '<link rel="preload" href="/api/bootstrap" as="fetch" crossorigin>\n';
+
+  const files = new Map();
+  for (const [url, bytes] of raw) {
+    let body = bytes;
+    if (/\.(html|mjs)$/.test(url)) {
+      const text = url === '/index.html' ? bytes.toString().replace('</head>', `${preload}</head>`) : bytes.toString();
+      body = Buffer.from(text.replace(/(["'])(\/[\w./-]+)\1/g, (as, q, to) => (raw.has(to) ? q + version + to + q : as)));
+    }
+    files.set(url, { body, gz: gzipSync(body, { level: 9 }), type: MIME[extname(url)], etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 20)}"` });
+  }
+  files.set('/', files.get('/index.html'));
+  return { files, version };
 }
 const dev = process.argv.includes('--dev');
 let statics = loadStatic();
@@ -310,9 +334,12 @@ async function handle(req, res) {
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (GET[url.pathname]) return sendJson(req, res, 200, await GET[url.pathname](url.searchParams));
     if (dev) statics = loadStatic();
-    const f = statics.get(url.pathname);
+    // A page left open while the server was updated still asks for the version it started with.
+    const [, version, name] = /^(\/v-[0-9a-f]+)?(\/.*)$/.exec(url.pathname);
+    const f = statics.files.get(name);
     if (!f) deny(404, 'not-found', 'no such page');
-    const headers = { ...HEADERS, 'content-type': f.type, etag: f.etag, 'cache-control': 'no-cache', vary: 'accept-encoding' };
+    const headers = { ...HEADERS, 'content-type': f.type, etag: f.etag, vary: 'accept-encoding',
+      'cache-control': version === statics.version ? 'private, max-age=31536000, immutable' : 'no-cache' };
     if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, headers); return res.end(); }
     const zip = /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
     const body = zip ? f.gz : f.body;
