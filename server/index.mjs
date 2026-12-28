@@ -13,6 +13,7 @@ import { createPool } from './pool.mjs';
 import { createStore, StoreError, revOf } from './store.mjs';
 import { createAssets } from './assets.mjs';
 import { assist } from './assist.mjs';
+import { countryCode } from '../web/js/rows.mjs';
 import { alignIds, fillIn, describe } from './compare.mjs';
 
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
@@ -23,6 +24,7 @@ const store = await createStore(config);
 const assets = createAssets(shared);
 const pool = createPool({ size: config.workers, timeoutMs: config.jobTimeoutMs, workerData: shared });
 
+const REGISTER = /\.(csv|tsv|xlsx)$/i;
 const deny = (status, code, reason) => { throw new StoreError(status, code, reason); };
 
 /* ---------------------------------------------------------------- charts -- */
@@ -51,7 +53,7 @@ const view = (doc, laid) => ({
 
 async function open({ path }) {
   const doc = await store.read(path);
-  const register = /\.(csv|tsv|xlsx)$/i.test(doc.file);
+  const register = REGISTER.test(doc.file);
   const laid = await layOut(doc.file, register ? doc.bytes : undefined, doc.text);
   return view(register ? { ...doc, text: '' } : doc, laid);
 }
@@ -87,7 +89,7 @@ async function preview({ path, layout_hint: hint, patch }) {
     const { patched, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
     return laid ? { ok: true, geometry: laid.geometry, payload: laid.payload } : { ...patched.payload, ok: false };
   }
-  const register = /\.(csv|tsv|xlsx)$/i.test(doc.file);
+  const register = REGISTER.test(doc.file);
   const laid = await layOut(doc.file, register ? doc.bytes : undefined, doc.text, hint);
   return laid.geometry ? { ok: true, geometry: laid.geometry, payload: laid.payload } : { ...laid.payload, ok: false };
 }
@@ -99,8 +101,14 @@ async function adopt(source, title) {
   if (!made.yaml) return { ...made.payload, ok: false };
   let text = made.yaml;
   const name = title || made.model.diagram?.title || source.name.replace(/\.[^.]+$/, '');
-  if (name !== made.model.diagram?.title) {
-    const r = await pool.run('edit', { name: 'new.yaml', text }, { diagram: { title: name } });
+  const tidy = {};
+  if (name !== made.model.diagram?.title) tidy.diagram = { title: name };
+  // Spreadsheets spell countries out, some rows one way and some another; cards show codes.
+  const countries = REGISTER.test(source.name) ? made.model.entities.map((e) => ({ id: e.id, jurisdiction: e.jurisdiction && countryCode(e.jurisdiction) }))
+    .filter((e, i) => e.jurisdiction && e.jurisdiction !== made.model.entities[i].jurisdiction) : [];
+  if (countries.length) tidy.entities = countries;
+  if (Object.keys(tidy).length) {
+    const r = await pool.run('edit', { name: 'new.yaml', text }, tidy);
     if (r.patched.yaml) text = r.patched.yaml;
   }
   const { path } = await store.create(name, text);
@@ -134,7 +142,7 @@ async function version(given, side) {
   const src = given && typeof given === 'object' ? uploaded(given) : await store.read(given);
   const made = await pool.run('create', { name: src.file ?? src.name, text: src.text, bytes: src.bytes });
   if (!made.yaml) return { refused: { ...made.payload, ok: false, side } };
-  return { model: made.model, sheet: /\.(csv|tsv|xlsx)$/i.test(src.file ?? src.name) };
+  return { model: made.model, sheet: REGISTER.test(src.file ?? src.name) };
 }
 async function versions({ from, to }) {
   const [a, b] = await Promise.all([version(from, 'from'), version(to, 'to')]);

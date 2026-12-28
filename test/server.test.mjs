@@ -127,3 +127,9 @@ test('two versions are compared, and a file can be one of them', async () => {
   const bad = (await post('/api/compare', { from: doc.path, to: { name: 'bad.csv', data: Buffer.from('Colour,Size\nred,4\n').toString('base64') } })).body;
   assert.deepEqual([bad.ok, bad.side], [false, 'to']);
 });
+
+test('countries spelled out in a spreadsheet become the codes cards show', async () => {
+  const data = Buffer.from('Company,Country,Owned by,%\nA Limited,United Kingdom,,\nB SAS,France,A Limited,100\nC Limited,uk,A Limited,100\nD,Atlantis,A Limited,100\n').toString('base64');
+  const made = (await post('/api/import', { name: 'countries.csv', data })).body;
+  assert.deepEqual(made.model.entities.map((e) => e.jurisdiction), ['GB', 'FR', 'GB', 'Atlantis']);
+});
