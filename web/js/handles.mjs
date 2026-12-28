@@ -1,11 +1,11 @@
 // Small controls over the canvas: "+" buttons on the card under the pointer, and a bar
 // of actions for whatever is selected.
-import { S, on, emit, select, selectedCompanies, onlySelected, company, companies, nameOf, holding, groups, perimeters, cardOf } from './state.mjs';
+import { S, on, emit, select, selectedCompanies, onlySelected, company, companies, nameOf, holding, groups, perimeters, cardOf, linkOf } from './state.mjs';
 import { $, h, icon, iconButton, menu, render, plural } from './dom.mjs';
 import { screenBox, textSize } from './canvas.mjs';
 import { newSubsidiary, newOwner, editShare } from './inline.mjs';
-import { setRole, removeSelected, createOutline, setOutline, align, resetPosition, isMoved, rowOf, moveAlong } from './actions.mjs';
-import { ROLES, roleOf, roleWord, roleSwatch, pctText } from './words.mjs';
+import { setRole, removeSelected, createOutline, setOutline, align, resetPosition, isMoved, rowOf, moveAlong, canGroup, groupAsOne, showAll } from './actions.mjs';
+import { ROLES, LINK_TYPES, roleOf, roleWord, roleSwatch, pctText } from './words.mjs';
 
 let hovered = null, hideTimer, busy = false;
 
@@ -63,12 +63,15 @@ function drawBar() {
     items = [b('Subsidiary', 'plus', () => newSubsidiary(id)), b('Owner', 'plus', () => newOwner(id)), row.length ? [rule(), row] : null,
       isMoved(id) ? b('Reset position', null, () => resetPosition(ids)) : null, details, rule(), del];
   } else if (ids.length > 1) {
-    items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group box', 'group', (e) => outlineMenu(e, 'group', ids)), b('Guarantor outline', 'ring', (e) => outlineMenu(e, 'overlay', ids)),
+    items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group box', 'group', (e) => outlineMenu(e, 'group', ids)), b('Guarantor outline', 'ring', (e) => outlineMenu(e, 'overlay', ids)), canGroup(ids) ? b('Show as one box', null, () => groupAsOne(ids)) : null,
       b('Line up', 'down', (e) => menu(e, [{ label: 'In one row', run: () => align('row') }, { label: 'On one centre line', run: () => align('centre') },
         ids.length > 2 ? { label: 'Space evenly', run: () => align('spread') } : null, ids.some(isMoved) ? { label: 'Reset positions', run: () => resetPosition(ids) } : null]), '.flip'), along(), details, rule(), del];
   } else {
     const one = S.sel.length === 1 ? S.sel[0] : null, x = one?.type === 'edge' && holding(one.id);
-    items = x ? [h('span.count-text', `${nameOf(x.parent)} owns ${pctText(x.pct) || 'a share'} of ${nameOf(x.child)}`), rule(), b('Change %', null, () => editShare(one.id)), details, del]
+    const line = one?.type === 'link' && linkOf(one.id);
+    items = line ? [h('span.count-text', `${LINK_TYPES.find(([v]) => v === line.type)[1]}: ${nameOf(line.from)} → ${nameOf(line.to)}`), rule(), details, del]
+      : one?.type === 'box' ? [h('span.count-text', nameOf(one.id)), rule(), b('Show each company', null, () => showAll(one.id)), details]
+      : x ? [h('span.count-text', `${nameOf(x.parent)} owns ${pctText(x.pct) || 'a share'} of ${nameOf(x.child)}`), rule(), b('Change %', null, () => editShare(one.id)), details, del]
       : [h('span.count-text', one ? [...groups(), ...perimeters()].find((g) => g.id === one.id)?.label ?? '' : plural(S.sel.length, 'item')), rule(),
         one && b('Select companies', null, () => select([...groups(), ...perimeters()].find((g) => g.id === one.id).members.map((id) => ({ type: 'node', id })))), details, del];
   }

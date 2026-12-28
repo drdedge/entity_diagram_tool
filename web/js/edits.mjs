@@ -39,6 +39,12 @@ function loadHistory() {
     if (e?.rev === S.doc.rev) { history.undo = e.undo.map((text) => ({ text })); history.redo = e.redo.map((text) => ({ text })); }
   } catch { /* nothing stored */ }
 }
+/** A new title gives the chart's file a new name, and with it a new address. */
+function moved(was) {
+  if (S.doc.path === was) return;
+  try { sessionStorage.removeItem(KEY(was)); } catch { /* fine */ }
+  emit('moved');
+}
 const snapshot = () => ({ text: S.doc.text, model: S.doc.model, geometry: S.doc.geometry, payload: S.doc.payload });
 
 /* ---------------------------------------------------------------- loading -- */
@@ -74,8 +80,8 @@ export function load(view) {
 }
 export function unload() { writeHistory(); S.doc = null; S.model = null; S.geometry = null; S.payload = null; S.sel = []; }
 export async function reload() {
-  const view = await post('/api/open', { path: S.doc.path });
-  if (view.ok) load(view); else toast(view.reason, { kind: 'error' });
+  const was = S.doc.path, view = await post('/api/open', { path: was });
+  if (view.ok) { load(view); moved(was); } else toast(view.reason, { kind: 'error' });
   return view.ok;
 }
 
@@ -174,10 +180,11 @@ async function pump() {
     if (history.undo.length > 60) history.undo.shift();
   } else if (op.kind === 'undo') { history.undo.pop(); history.redo.push(before); } else { history.redo.pop(); history.undo.push(before); }
   adopt(r);
+  moved(path);
   finish(op, true);
   emit('doc', { animate: true });
   storeHistory();
-  tabs?.postMessage({ path, rev: r.rev });
+  tabs?.postMessage({ path, now: r.path, rev: r.rev });
 }
 function finish(op, ok) {
   ops.shift(); running = null;

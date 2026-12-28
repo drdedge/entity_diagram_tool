@@ -1,6 +1,6 @@
 // Mouse, pen and touch on the canvas: select, drag to another owner, nudge, marquee,
 // pan and pinch.
-import { S, select, isSelected, selectedCompanies, nameOf, cardOf, emit, ownersOf } from './state.mjs';
+import { S, select, isSelected, selectedCompanies, nameOf, cardOf, emit, ownersOf, pickOf } from './state.mjs';
 import { svgEl, menu, toast, isTyping } from './dom.mjs';
 import { view, zoomBy, panBy, toChart, px, carry, screenBox } from './canvas.mjs';
 import { canOwn, reparent, nudge, addOwner, resetPosition, rowOf, reorder } from './actions.mjs';
@@ -76,7 +76,7 @@ function marquee(ev) {
       const drawn = rect.parentNode; rect.remove();
       if (!drawn) return;
       const s = spanTo(e);
-      select(S.geometry.nodes.filter((n) => n.x < s.x1 && n.x + n.w > s.x0 && n.y < s.y1 && n.y + n.h > s.y0).map((n) => ({ type: 'node', id: n.id })));
+      select(S.geometry.nodes.filter((n) => n.x < s.x1 && n.x + n.w > s.x0 && n.y < s.y1 && n.y + n.h > s.y0).map(pickOf));
     },
     cancel: () => rect.remove(),
   });
@@ -131,7 +131,7 @@ function dragCard(ev, id) {
   const chart = viewport.querySelector('#chartspace'), unit = S.geometry.canvas.grid || 4;
   const start = toChart(ev), layer = svgEl('g', { class: 'dragging' }), tip = viewport.querySelector('#dragTip');
   const ring = svgEl('rect', { class: 'drop', rx: 5 }), land = cards.map((c) => svgEl('rect', { class: 'landing', width: c.w, height: c.h, rx: c.style.radius })), mark = svgEl('path', { class: 'insert' });
-  const others = S.geometry.nodes.filter((n) => !ids.includes(n.id)), plan = planner(ids, others);
+  const others = S.geometry.nodes.filter((n) => !ids.includes(n.id) && !n.stands_for), plan = planner(ids, others);
   const see = (el, yes) => el.setAttribute('visibility', yes ? 'visible' : 'hidden');
   let ghosts = null, d = { x: 0, y: 0 }, now = { kind: 'nothing' };
 

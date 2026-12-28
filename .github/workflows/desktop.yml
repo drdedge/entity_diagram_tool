@@ -5,7 +5,7 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
-    paths: ['desktop/**', 'server/**', 'src/**', 'web/**', 'schemas/**', 'themes/**', 'templates/**', 'samples/**', 'package*.json', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'server/**', 'src/**', 'web/**', 'schemas/**', 'themes/**', 'templates/**', 'samples/**', 'test/**', 'package*.json', '.github/workflows/desktop.yml']
   workflow_dispatch:
 permissions:
   contents: read

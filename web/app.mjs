@@ -16,7 +16,7 @@ import * as keyboard from './js/keyboard.mjs';
 import { newCompany, editName, closeInline } from './js/inline.mjs';
 
 const narrow = matchMedia('(max-width: 899px)');
-const pathInUrl = () => { try { return /^#\/(charts\/.+)$/.exec(decodeURIComponent(location.hash))?.[1] ?? null; } catch { return null; } };
+const pathInUrl = () => { try { return /^#\/((?:charts|shared)\/.+)$/.exec(decodeURIComponent(location.hash))?.[1] ?? null; } catch { return null; } };
 
 /* --------------------------------------------------------------- screens -- */
 /** Open a chart the server has returned. */
@@ -118,7 +118,7 @@ function dropping() {
 const put = (id, ...kids) => $(id).prepend(...kids);
 put('btnHome', icon('home', 18)); put('btnUndo', icon('undo')); put('btnRedo', icon('redo'));
 put('btnAdd', icon('plus'), h('span', 'Company')); put('btnPanel', icon('panel')); put('btnClosePanel', icon('close'));
-put('btnExport', icon('download'), h('span', 'Download PowerPoint')); put('btnExportMore', icon('down'));
+put('btnExport', icon('download')); put('btnExportMore', icon('down'));
 put('zoomOut', icon('minus')); put('zoomIn', icon('plus')); put('zoomFit', icon('fit')); put('btnHelp', icon('help'));
 $('btnHome').onclick = openStart;
 $('btnUndo').onclick = edits.undo; $('btnRedo').onclick = edits.redo;
@@ -146,6 +146,7 @@ on('doc', async () => {
   const r = await get(`/api/theme?pin=${encodeURIComponent(pin)}`);
   if (r.ok && S.theme.pin === pin) { S.theme = { ...r.theme, pin }; emit('theme'); }
 });
+on('moved', () => history.replaceState(null, '', `#/${encodeURI(S.doc.path)}`));
 on('elsewhere', () => banner('This chart was just changed somewhere else.'));
 on('conflict', async (r) => {
   const gone = r.status === 404;
@@ -165,4 +166,4 @@ narrow.addEventListener('change', () => { if (!$('editor').hidden) showPanel(!na
 
 const wanted = pathInUrl(), coming = wanted && fetchChart(wanted); // both at once: neither needs the other
 const boot = await get('/api/bootstrap');
-if (boot.ok) { S.boot = boot; await route(coming); } else render($('start'), h('p.lead', 'The server cannot be reached. Reload the page to try again.')), $('start').hidden = false;
+if (boot.ok) { S.boot = boot; exporting.label(); await route(coming); } else render($('start'), h('p.lead', 'The server cannot be reached. Reload the page to try again.')), $('start').hidden = false;

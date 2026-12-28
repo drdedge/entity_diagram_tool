@@ -412,7 +412,7 @@ export async function computeLayout(raw, theme, opts = {}) {
         const c = d.cards.get(n.id), e = c.entity, pin = pins.get(n.id);
         return {
           id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, rank: n.rank, row: n.row, order: i,
-          kind: e.kind || 'entity', ...(n.listed && { listed: true }), external: !!e.external,
+          kind: e.kind || 'entity', ...(n.listed && { listed: true }), ...(e.stands_for && { stands_for: e.stands_for }), external: !!e.external,
           pinned: pin ? true : undefined,
           style: resolveNodeStyle(e, theme),
           text: {

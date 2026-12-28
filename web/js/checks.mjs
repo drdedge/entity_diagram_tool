@@ -1,12 +1,13 @@
 // The Checks panel: what the engine says about the chart, in its own plain messages,
 // with a button where a safe fix exists.
-import { S, on, emit, select, company, companies, holding, ownersOf, nameOf, perimeters, cardOf, edgeId } from './state.mjs';
+import { S, on, emit, select, company, companies, holding, ownersOf, nameOf, perimeters, cardOf, edgeId, groupingKey } from './state.mjs';
 import { $, h, render, icon, dialog, plural } from './dom.mjs';
 import { post } from './api.mjs';
 import { commit, settled } from './edits.mjs';
 import { splitEqually, addOwner, heldByOthers, resetPosition, toggleMember, setCompany, removeSelected } from './actions.mjs';
 import { reveal } from './canvas.mjs';
 import { editShare } from './inline.mjs';
+import { makeItFit } from './fit.mjs';
 
 let cached = { payload: null, model: null, list: [] };
 /** Positions are re-applied on every change, so being "out of date" is not news. */
@@ -78,12 +79,16 @@ function fixesFor(p) {
   else if (/^density-scope/.test(code)) out.push(['Use the chart’s spacing', () => commit({ groups: [{ id: s, density: null }] })]);
   else if (code === 'voting-pct-not-displayed') out.push(['Show voting %', () => commit({ diagram: { dual_pct: true } })]);
   else if (/^callout-/.test(code) && id) out.push(['Edit the callout', to(id, 'callout')]);
-  else if (code === 'collapse-not-supported') out.push(['Show them separately', () => commit({ remove_collapse: [s] })]);
+  else if (code === 'cannot-group' || code === 'nothing-to-group') {
+    const c = (S.model.collapse ?? []).find((x) => x.below === s || x.members?.includes(s));
+    if (c) out.push([c.below ? 'Remove the setting' : 'Show each company', () => commit({ remove_collapse: [groupingKey(c)] })]);
+  } else if (code === 'columns-leave-out') out.push(['Draw it as a tree', () => commit({ diagram: { arrangement: 'tree' } })]);
+  else if (code === 'unknown-effective') out.push(['Turn it off', () => commit({ diagram: { effective: null } })]);
   else if (code === 'subtitle-not-rendered') out.push(['Remove the subtitle', () => commit({ diagram: { subtitle: null } })]);
   else if (code === 'holding-note-not-rendered') out.push(['Remove it', () => { const x = holding(s); return commit({ holdings: [{ parent: x.parent, child: x.child, note: null }] }); }]);
   else if (code === 'too-dense') {
+    out.push(['See what would fit', makeItFit]);
     if (S.payload?.split?.available) out.push(['Download as several slides', () => emit('split')]);
-    else out.push(['See other layouts', () => emit('show', { tab: 'layouts' })]);
   } else if (/^R\d/.test(code)) { // something in the drawing itself clashes
     const moved = (S.model.pins ?? []).map((x) => x.id);
     if (moved.length) out.push(['Undo moves made by hand', () => resetPosition(moved)]);
