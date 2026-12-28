@@ -145,6 +145,7 @@ export function mount() {
     if (!S.model) return;
     const s = summary(), chip = $('statusChip'), n = $('checksCount');
     chip.className = s.kind;
+    chip.hidden = s.kind === 'ok' && S.model.entities.length < 2; // one company is not a chart yet
     const [, number, words] = /^(\d*)(.*)$/.exec(s.text); // a phone has room for the number only
     render(chip, icon(s.kind === 'ok' ? 'check' : 'alert'), h('span', number, h('span.words', words)));
     n.textContent = s.count || ''; n.className = `count ${s.kind}`;

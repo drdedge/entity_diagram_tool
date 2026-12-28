@@ -9,7 +9,7 @@ import { text, field, pick, pills, tick, more, SPACING, spacingOf } from './deta
 
 const FIELDS = ['row_target', 'box_width', 'rank_gap', 'sib_gap', 'comb_row_gap', 'external_gap'];
 const CFG = { rowTarget: 'row_target', boxWidth: 'box_width', rankGap: 'rank_gap', sibGap: 'sib_gap', combRowGap: 'comb_row_gap', externalGap: 'external_gap' };
-const MAX = 6;
+const MAX = 3; // with the one in use, four to choose from
 let run = 0, found = [], looking = false, forRev = null;
 
 /** Where every card is on the slide, and which row it is in. */
@@ -53,7 +53,8 @@ async function search() {
     if (me !== run) return;
     if (!r.ok || !r.geometry || errors(r.payload) > now) continue;
     const l = look(r.geometry);
-    if (seen.some((s) => alike(s, l))) continue;
+    // Two that would carry the same words are the same choice to a reader.
+    if (seen.some((s) => alike(s, l)) || found.some((f) => wordsFor(f.geometry) === wordsFor(r.geometry))) continue;
     seen.push(l);
     found.push({ hint, geometry: r.geometry });
     draw();

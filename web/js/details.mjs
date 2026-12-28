@@ -175,6 +175,8 @@ const ALIAS = { as_at: 'chart:as_at', source: 'chart:source', notes: 'chart:sour
 export function mount() {
   $('countries').append(...COUNTRIES.map(([c, n]) => h('option', { value: c }, n)));
   on('leaving', flush);
+  // The first company needs a name and nothing else, so its form waits for that.
+  on('editing', (now) => { $('pane-details').classList.toggle('waiting', now && S.model.entities.length < 2); });
   let was;
   on('select', () => { const now = JSON.stringify(S.sel); if (now !== was) { adding = null; $('pane-details').scrollTop = 0; } was = now; });
   on('doc', draw); on('select', draw); on('tab', draw); on('theme', draw);
