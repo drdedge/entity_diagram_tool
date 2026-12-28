@@ -1,17 +1,15 @@
 // A drawing as a PNG, for readers that cannot look at SVG, AI agents above all. The font is
 // bundled, so the picture is the same on every machine; it has Arial's widths, which is what
 // the layout measures with. Loaded only when a picture is asked for.
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { readFontFile, readPacked } from './fonts.mjs';
 
-const FONTS = ['LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'];
 let ready;
 const start = () => (ready ??= (async () => {
   const { initWasm, Resvg } = await import('@resvg/resvg-wasm');
-  const wasm = createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm');
-  const [code, ...fonts] = await Promise.all([readFile(wasm), ...FONTS.map((f) => readFile(new URL(`./fonts/${f}`, import.meta.url)))]);
-  await initWasm(code);
-  return { Resvg, fonts: fonts.map((f) => new Uint8Array(f)) };
+  await initWasm(readPacked(join(dirname(createRequire(import.meta.url).resolve('@resvg/resvg-wasm')), 'index_bg.wasm')));
+  return { Resvg, fonts: ['Regular', 'Bold'].map((w) => new Uint8Array(readFontFile(w))) };
 })());
 
 // Everything the bundled font can draw that a company name might hold: Latin, Greek,

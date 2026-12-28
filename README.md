@@ -16,7 +16,7 @@ readable, it says so in plain English.
 
 ### On a Windows computer
 
-Unzip `structchart-win-x64.zip`, then in PowerShell, in that folder:
+Unzip `structchart-windows.zip`, then in PowerShell, in that folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1

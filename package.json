@@ -25,7 +25,8 @@
     "yaml": "^2.5.0"
   },
   "devDependencies": {
-    "@betteroffice/pptx-native": "^0.8.0"
+    "@betteroffice/pptx-native": "^0.8.0",
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=20.11"

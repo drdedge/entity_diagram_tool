@@ -1,13 +1,13 @@
 // The two bundled fonts, cut down to the characters a document uses, for embedding. Glyph
 // numbers stay as they are and unused outlines are emptied, so nothing needs renumbering.
-import { readFileSync } from 'node:fs';
+import { readFontFile } from '../render/fonts.mjs';
 
 const KEEP = ['cvt ', 'fpgm', 'glyf', 'head', 'hhea', 'hmtx', 'loca', 'maxp', 'prep'];
 const cache = new Map();
 
 /** { glyph(char), width(glyph), subset(glyphs), metrics } for Regular or Bold. */
 export function loadFont(name) {
-  if (!cache.has(name)) cache.set(name, readFont(readFileSync(new URL(`../render/fonts/LiberationSans-${name}.ttf`, import.meta.url))));
+  if (!cache.has(name)) cache.set(name, readFont(readFontFile(name)));
   return cache.get(name);
 }
 

@@ -257,11 +257,12 @@ async function appAddress() {
 
 tool('open_in_app', 'Hand a chart to the user', 'Put a copy of a chart in the structchart app, where the user can see it, edit it and download it, and return its address to give them. It is then a chart of its own, called app:<file name>: '
   + 'render or update it by that name to see or build on what the user has changed.',
-{ path: PATH, title: text('Name for it in the app; the chart title if omitted'), sheet: SHEET }, ['path'], { ...WRITES, destructiveHint: false, idempotentHint: false },
+{ path: PATH, title: text('A new title for the copy; unchanged if omitted'), sheet: SHEET }, ['path'], { ...WRITES, destructiveHint: false, idempotentHint: false },
 async (a) => {
-  const r = await engine.create(await source(a.path), { ...a.base, keepNotes: true });
+  let r = await engine.create(await source(a.path), { ...a.base, keepNotes: true });
+  if (r.yaml && a.title) r = await engine.update({ name: 'chart.yaml', text: r.yaml }, { diagram: { title: a.title } }, a.base);
   if (!r.yaml) return r.payload;
-  const { path } = await (await store()).create(r.model, r.yaml, a.title), { url, running } = await appAddress();
+  const { path } = await (await store()).create(r.model, r.yaml), { url, running } = await appAddress();
   return { ok: true, stage: 'open_in_app', chart: appName(path), url: `${url}#/${encodeURI(path)}`, app_running: running,
     note: running ? undefined : 'The app does not seem to be running; the user needs to start structchart before opening the address.' };
 });

@@ -8,13 +8,28 @@ function Check($what, $ok) { if (-not $ok) { throw "FAILED: $what" }; $script:co
 $work = Join-Path $env:TEMP ('try structchart ' + [Guid]::NewGuid().ToString('N').Substring(0, 6))   # a space, as in many user names
 New-Item -ItemType Directory $work | Out-Null
 $root = Join-Path $work 'Programs\structchart'
-$data = Join-Path $work 'my charts'
+$data = Join-Path $work 'data'
+$charts = Join-Path $work 'my charts'
+$today = Get-Date -Format 'yyyy-MM-dd'
 $installer = Join-Path $Dist 'install.ps1'
-$zip = Join-Path $Dist 'structchart-win-x64.zip'
+$zip = Join-Path $Dist 'structchart-windows.zip'
+$offline = Join-Path $Dist 'structchart-windows-offline.zip'
 $cmd = Join-Path $root 'structchart.cmd'
 function Install([string[]]$more) { & powershell -NoProfile -ExecutionPolicy Bypass -File $installer @more; if ($LASTEXITCODE) { throw "the installer failed with $LASTEXITCODE" } }
 
-Install @('-From', $zip, '-InstallDir', $root, '-DataDir', $data, '-NoOpen')
+# First without Node on the computer: the small package fetches it, the other one has it inside.
+$path = $env:PATH
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+foreach ($p in @($offline, $zip)) {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  Install @('-From', $p, '-InstallDir', $root, '-DataDir', $data, '-NoOpen')
+  $says = & $cmd help
+  Check "installs without Node on the computer, from $(Split-Path $p -Leaf) of $([math]::Round((Get-Item $p).Length / 1MB, 1)) MB, in $([math]::Round($watch.Elapsed.TotalSeconds)) s" ($says -match '^structchart ')
+  Check 'charts go to Documents unless told otherwise' ((& $cmd status | ConvertFrom-Json).charts -eq (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Org Charts'))
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'install.ps1') -Uninstall
+}
+$env:PATH = $path
+Install @('-From', $zip, '-InstallDir', $root, '-DataDir', $data, '-ChartsDir', $charts, '-NoOpen')
 Check 'the program is in place' ((Test-Path $cmd) -and (Test-Path (Join-Path $root 'current\node.exe')))
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'structchart.lnk'
 Check 'the Start menu has it' (Test-Path $lnk)
@@ -48,10 +63,10 @@ $agent = [Diagnostics.Process]::Start($info)
 function Ask($line) { $agent.StandardInput.WriteLine($line); $agent.StandardOutput.ReadLine() | ConvertFrom-Json }
 $r = Ask '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_app_charts","arguments":{}}}'
 Check 'an agent sees the chart' ($r.result.structuredContent.charts[0].title -eq 'Kept chart')
-$r = Ask '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"render","arguments":{"path":"app:Kept chart.yaml"}}}'
+$r = Ask ('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"render","arguments":{"path":"app:' + $today + '/Kept chart.yaml"}}}')
 Check 'and gets a picture of it' ($r.result.content[1].type -eq 'image' -and $r.result.content[1].data.Length -gt 5000)
-$r = Ask '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export","arguments":{"path":"app:Kept chart.yaml","out":"deck.pptx"}}}'
-Check 'and a deck that agrees with the data' ($r.result.structuredContent.verified.ok -and (Test-Path (Join-Path $work 'deck.pptx')))
+$r = Ask ('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export","arguments":{"path":"app:' + $today + '/Kept chart.yaml"}}}')
+Check 'and a deck that agrees with the data, beside the chart' ($r.result.structuredContent.verified.ok -and (Test-Path (Join-Path $charts "$today\Kept chart.pptx")))
 
 $old = (Get-ChildItem $root -Filter 'app-*' -Directory).FullName
 Start-Sleep -Seconds 1
@@ -59,9 +74,9 @@ Install @('-From', $zip, '-InstallDir', $root, '-NoOpen')
 Check 'upgrading while an agent runs works' ((Get-Item (Join-Path $root 'current')).Target -ne $old)
 $status = & $cmd status | ConvertFrom-Json
 # Windows PowerShell spells out short names such as RUNNER~1, so compare like with like.
-$wanted = [IO.Path]::GetFullPath($data)
-Write-Host "charts: $($status.data)  wanted: $wanted"
-Check 'charts stay where they were put' ($status.data -eq $wanted)
+$wanted = [IO.Path]::GetFullPath($charts)
+Write-Host "charts: $($status.charts)  wanted: $wanted"
+Check 'charts stay where they were put' ($status.charts -eq $wanted)
 Check 'the old server was stopped' (-not $status.running)
 $url = & $cmd start
 $list = Invoke-RestMethod "${url}api/bootstrap" -WebSession $session
@@ -71,5 +86,5 @@ $agent.StandardInput.Close(); $agent.WaitForExit(5000) | Out-Null
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'install.ps1') -Uninstall
 Check 'uninstalling removes the program' (-not (Test-Path $root))
 Check 'and the shortcut and the entry' (-not (Test-Path $lnk) -and -not (Test-Path $reg))
-Check 'but not the charts' (Test-Path (Join-Path $data 'charts\Kept chart.yaml'))
+Check 'but not the charts' (Test-Path (Join-Path $charts "$today\Kept chart.yaml"))
 Write-Host "$script:count checks passed"

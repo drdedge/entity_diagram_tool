@@ -316,7 +316,7 @@ function loadStatic() {
   const follow = (url) => {
     if (modules.has(url) || !raw.has(url)) return;
     modules.add(url);
-    for (const [, from] of raw.get(url).toString().matchAll(/^(?:import|export)\b[^;]*?['"]([^'"]+)['"];/gm)) follow(new URL(from, `http://x${url}`).pathname);
+    for (const [, from] of raw.get(url).toString().matchAll(/(?:^|;)(?:import|export)\b[^;]*?['"]([^'"]+)['"](?=;)/gm)) follow(new URL(from, `http://x${url}`).pathname);
   };
   follow('/app.mjs');
   const preload = [...modules].map((url) => `<link rel="modulepreload" href="${url}">\n`).join('')
