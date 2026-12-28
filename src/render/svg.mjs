@@ -141,11 +141,12 @@ export function renderSVG(geo, opts = {}) {
 
   /* ---- callouts: the leader first, then the box over its end ---- */
   for (const c of (callouts || [])) {
-    const s = c.style;
+    const s = c.style, t = c.leader_style ?? s;
     const L = c.leader;
     for (let i = 1; i < L.length; i++) {
-      O.push(`<line x1="${n(L[i - 1].x)}" y1="${n(L[i - 1].y)}" x2="${n(L[i].x)}" y2="${n(L[i].y)}" stroke="${esc(s.stroke)}" stroke-width="${n(s.stroke_width)}"${dashAttr(s.dash)}/>`);
+      O.push(`<line x1="${n(L[i - 1].x)}" y1="${n(L[i - 1].y)}" x2="${n(L[i].x)}" y2="${n(L[i].y)}" stroke="${esc(t.stroke)}" stroke-width="${n(t.stroke_width)}"${dashAttr(t.dash)}/>`);
     }
+    if (t.dot) O.push(`<circle cx="${n(L[0].x)}" cy="${n(L[0].y)}" r="${n(t.dot)}" fill="${esc(t.stroke)}"/>`);
     const b = c.box;
     O.push(`<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(s.radius)}" fill="${esc(s.fill)}" stroke="${esc(s.stroke)}" stroke-width="${n(s.stroke_width)}"${dashAttr(s.dash)}/>`);
     c.lines.forEach((ln, i) => {

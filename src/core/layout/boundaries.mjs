@@ -12,7 +12,7 @@ export const headingHeight = (theme) => theme.type.group_label_size * 1.5 + them
 export function headingSpread(theme, label, x0, x1, taken) {
   const need = measure(label, theme.type.group_label_size, true) + 4 + theme.group_box.label_inset + 4;
   const left = Math.min(...taken.map((t) => t[0])) - x0, right = x1 - Math.max(...taken.map((t) => t[1]));
-  return left >= need || right >= need ? 0 : Math.min(72, Math.ceil((need - left) / 4) * 4);
+  return left >= need || right >= need ? 0 : Math.min(100, Math.ceil((need - left) / 4) * 4);
 }
 
 /** Left and right edge of a container, and the levels it covers, before anything has a
@@ -105,7 +105,7 @@ export function cleanRing(pts) {
 
 export const braceRoom = (theme, grp) => theme.brace.gap + theme.brace.depth + 8 + measure(grp.label, theme.type.group_label_size);
 
-export function drawBracesAndRules(raw, nodes, theme) {
+export function drawBracesAndRules(raw, nodes, theme, groups) {
   const braces = [], rules = [], fs = theme.type.group_label_size;
   for (const g of raw.groups || []) {
     const mem = (g.members || []).map((m) => nodes.get(m)).filter(Boolean);
@@ -113,8 +113,19 @@ export function drawBracesAndRules(raw, nodes, theme) {
     if (g.device === 'brace') {
       const right = (g.side || 'right') === 'right';
       const y0 = Math.min(...mem.map((n) => n.y)) - 2, y1 = Math.max(...mem.map((n) => n.y + n.h)) + 2;
-      const x = right ? Math.max(...mem.map((n) => n.x + n.w)) + theme.brace.gap : Math.min(...mem.map((n) => n.x)) - theme.brace.gap;
+      let x = right ? Math.max(...mem.map((n) => n.x + n.w)) + theme.brace.gap : Math.min(...mem.map((n) => n.x)) - theme.brace.gap;
       const w = measure(g.label, fs) + 4;
+      // A bracket whose words would sit on a container's edge goes just outside it instead,
+      // if there is nothing in the way.
+      const reach = theme.brace.depth + 4 + w, cuts = groups.map((c) => (right ? c.x + c.w : c.x)).filter((e, i) => {
+        const c = groups[i], from = right ? x : x - reach, to = right ? x + reach : x;
+        return e > from - 1 && e < to + 1 && c.y < y1 && c.y + c.h > y0;
+      });
+      if (cuts.length) {
+        const past = right ? Math.max(...cuts) + 5 : Math.min(...cuts) - 5, a = right ? past : past - reach;
+        const clear = [...nodes.values(), ...groups].every((o) => a >= o.x + o.w || a + reach <= o.x || y0 >= o.y + o.h || y1 <= o.y);
+        if (clear) x = past;
+      }
       braces.push({ id: g.id, label: g.label, x, y0, y1, depth: theme.brace.depth, side: right ? 'right' : 'left', members: mem.map((n) => n.id),
         label_box: { x: right ? x + theme.brace.depth + 4 : x - theme.brace.depth - 4 - w, y: (y0 + y1) / 2 - fs * 0.75, w, h: fs * 1.5, font_size: fs, align: right ? 'left' : 'right' },
         style: { stroke: theme.colour.ink_soft, stroke_width: theme.brace.stroke_width, dash: 'none' } });

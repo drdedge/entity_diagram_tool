@@ -19,6 +19,8 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
   const outer = [...cards, ...groups, ...overlays.flatMap((o) => o.label_box ?? []), ...braces.map((b) => b.label_box)];
   const left = Math.min(...outer.map((r) => r.x)), right = Math.max(...outer.map((r) => r.x + r.w));
   const style = { fill: theme.colour.knockout, stroke: theme.colour.ink_soft, stroke_width: theme.bus.stroke_width, dash: 'none', radius: theme.box.radius, colour: theme.colour.ink };
+  // Finer than an ownership line, with a dot where it meets the company.
+  const thread = { stroke: theme.colour.ink_soft, stroke_width: 0.5, dash: 'none', dot: 1.4 };
   const count = new Map();
   for (const c of raw.callouts || []) {
     const t = nodes.get(c.target);
@@ -42,7 +44,9 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
       if (legs.some((s) => cards.some((r) => r !== t && hits(s, r)) || [...words, ...(cross ? [] : connectors)].some((r) => hits(s, r, -0.2))
         || connectors.some((r) => (s.w > s.h) === (r.w > r.h) && hits(s, r, 2.5))
         || out.some((o) => hits(s, o.box) || o.legs.some((l) => hits(s, l, 2))))) return null;
-      return { side, box, legs, leader: path };
+      const reach = path.slice(1).reduce((a, p, i) => a + Math.abs(p.x - path[i].x) + Math.abs(p.y - path[i].y), 0);
+      const crossed = cross ? legs.reduce((a, s) => a + connectors.filter((r) => hits(s, r, -0.2)).length, 0) : 0;
+      return { side, box, legs, leader: path, price: 40 * crossed + reach };
     };
     const mid = Math.round((t.y + t.h / 2) / 2) * 2;
     const levels = [0, -8, 8, -16, 16].map((dy) => mid + dy).filter((y) => y >= t.y + 3 && y <= t.y + t.h - 3);
@@ -105,16 +109,22 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
         }
       }
     };
-    const search = function* () {
+    // Close by and clear of every line if possible; otherwise the way that crosses the
+    // fewest ownership lines over the shortest distance.
+    const clear = function* () {
       yield* beside({ inside: true });
       yield* aboveOrBelow({ inside: true });
       yield* margin({});
+    };
+    const crossing = function* () {
       yield* beside({ inside: true, cross: true });
+      yield* aboveOrBelow({ inside: true, cross: true });
       yield* margin({ cross: true });
       yield* between({ cross: true });
     };
     let chosen = null;
-    for (const found of search()) if (found) { chosen = found; break; }
+    for (const found of clear()) if (found) { chosen = found; break; }
+    if (!chosen || chosen.price > 160) for (const found of crossing()) if (found && (!chosen || found.price < chosen.price)) chosen = found;
     if (!chosen) {
       findings.push({ code: 'callout-cannot-be-placed', severity: 'warn', subject: id,
         message: `There is no clear space near ${name(c.target)} for the note “${String(c.text).slice(0, 40)}”, so it is left off the chart. Use a footnote instead.` });
@@ -125,7 +135,7 @@ export function placeCallouts({ raw, theme, nodes, groups, labels, overlays, bra
         message: `There is no clear space on the ${c.side} of ${name(c.target)} for its note, so the note is on the ${chosen.side}.` });
     }
     out.push({ id, target: c.target, ...chosen, lines: said, font_size: fontSize, line_height: theme.type.line_height,
-      text_x: chosen.box.x + theme.box.padding_x, text_top: chosen.box.y + (h - said.length * fontSize * theme.type.line_height) / 2, style });
+      text_x: chosen.box.x + theme.box.padding_x, text_top: chosen.box.y + (h - said.length * fontSize * theme.type.line_height) / 2, style, leader_style: thread });
   }
-  return { callouts: out.map(({ legs, ...c }) => c), findings };
+  return { callouts: out.map(({ legs, price, ...c }) => c), findings };
 }

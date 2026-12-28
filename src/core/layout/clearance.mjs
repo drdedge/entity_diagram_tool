@@ -3,6 +3,7 @@
 // A new kind of mark needs an entry in `inventory` and rows here, and nothing else:
 // the checks, the audit and the tests all read this table.
 import { strokes } from './route.mjs';
+import { measure } from '../metrics.mjs';
 
 const rect = (x1, y1, x2, y2) => ({ x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x1 - x2), h: Math.abs(y1 - y2) });
 const flat = (b) => b.w >= b.h;
@@ -28,6 +29,9 @@ export function inventory(geo) {
   const add = (kind, id, box, more = {}) => out.push({ kind, id, box: { x: box.x, y: box.y, w: box.w, h: box.h }, ...more });
   for (const n of geo.nodes) {
     add('card', n.id, n, { of: [n.id] });
+    const T = n.text, words = T.lines.length * T.font_size * T.line_height + (T.jurisdiction ? T.jurisdiction.font_size * T.line_height : 0);
+    const wide = Math.max(...T.lines.map((l) => measure(l, T.font_size)));
+    add('name', n.id, { x: n.x + (n.w - wide) / 2, y: n.y + (n.h - words) / 2, w: wide, h: words }, { of: [n.id] });
     for (const b of n.badges || []) add('chip', n.id, b, { of: [n.id] });
   }
   for (const s of strokes(geo.buses)) {
@@ -73,6 +77,8 @@ const attached = (a, b) => a.of.includes(b.id) || b.of.includes(a.id);
 export const RULES = [
   ['card', 'card', { code: 'R2.8', touch: 0, near: 8 }],
   ['chip', 'card', { code: 'R6.3', touch: 0, near: 1, except: own }],
+  ['chip', 'name', { code: 'R6.3', touch: 0, near: 0.9 }],
+  ['chip', 'outline', { touch: -1, near: 0.5 }],
   ['chip', 'chip', { touch: 0, near: 2 }],
   ['chip', 'line', { touch: 0, near: 1 }],
   ['line', 'card', { code: 'R1.3', touch: 0, near: 4, except: (l, c) => l.of.includes(c.id) }],
@@ -128,6 +134,7 @@ export const RULES = [
   ['divider', 'heading', { touch: 0, near: 1 }],
   ['divider', 'tag', { touch: 0, near: 1 }],
   ['divider', 'border', { along: [1.5, 3] }],
+  ['dividerText', 'divider', { touch: 0, near: 0.5 }],
   ['dividerText', 'card', { touch: 0, near: 1 }],
   ['dividerText', 'line', { touch: 0, near: 1 }],
   ['dividerText', 'percent', { touch: 0, near: 1 }],

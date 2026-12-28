@@ -42,8 +42,8 @@ export function structure(seed) {
     if (h && !up.get(c).includes('e0')) { h.pct = 90; own('e0', c, 10); }
   }
   const m = { diagram: { title: `Generated group ${seed}`, as_at: '2026-06-30', theme: 'house-default@1.0' }, entities, holdings };
-  if (chance(0.3)) m.diagram.label_policy = one(['show-all', 'suppress-100']);
-  if (chance(0.15)) m.diagram.pct_display = 'box';
+  if (chance(0.3)) m.diagram.label_policy = one(['show', 'suppress-100']);
+  if (chance(0.15)) m.diagram.pct_position = 'box';
   const inner = all.filter((id) => depth.get(id) >= 1 && down.get(id).length > 1);
   if (chance(0.45) && inner.length) {
     const top = one(inner.slice(0, 3)), members = under(top).filter((id) => !id.startsWith('jv'));
@@ -58,7 +58,7 @@ export function structure(seed) {
     const start = one(all.slice(0, Math.min(5, all.length))), members = [start];
     for (const id of under(start)) if (id !== start && up.get(id).some((p) => members.includes(p)) && chance(0.65)) members.push(id);
     if (members.length > 1) m.overlays = [{ id: 'og', label: 'Guarantor Group', members, style: 'dashed-accent' }];
-    if (m.overlays && chance(0.2)) m.overlays.push({ id: 'sec', label: 'Security Perimeter', members: under(one(inner.length ? inner : ['e0'])), style: 'dashed-ink' });
+    if (m.overlays && chance(0.2)) m.overlays.push({ id: 'sec', label: 'Security Perimeter', members: under(one(inner.length ? inner : ['e0'])), style: 'dashed-green' });
   }
   for (const id of all) { const e = entities.find((x) => x.id === id); if (m.overlays?.[0].members.includes(id)) e.tags = [id === m.overlays[0].members[0] ? 'Borrower' : 'Guarantor']; }
   if (chance(0.2)) {

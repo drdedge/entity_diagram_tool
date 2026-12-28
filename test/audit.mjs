@@ -1,5 +1,5 @@
 // Measures how well charts are laid out, over the fixtures, the samples and a few
-// hundred generated structures.   node test/audit.mjs [count] [--worst N] [--json file]
+// hundred generated structures.   node test/audit.mjs [count] [--from seed] [--json file]
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
@@ -41,8 +41,9 @@ export async function examine(name, m) {
   return { name, m, g, ms, size: m.entities.length, errors: found.filter((f) => f.severity === 'error'), warnings: found.filter((f) => f.severity !== 'error'), clashes: clashes(g), arr: arrangement(g, m) };
 }
 
-export function charts(count) {
+export function charts(count, from = 0) {
   const out = [];
+  if (from) { for (let i = from; i < from + count; i++) out.push([`gen ${i}`, structure(i)]); return out; }
   const dir = here('./fixtures/layout/draws/');
   for (const f of readdirSync(dir).sort()) out.push([f.replace('.json', ''), JSON.parse(readFileSync(dir + f, 'utf8'))]);
   for (const f of readdirSync(here('../samples/')).filter((x) => x.endsWith('.yaml')).sort()) out.push([`sample ${f}`, YAML.parse(readFileSync(here('../samples/') + f, 'utf8'))]);
@@ -53,7 +54,7 @@ export function charts(count) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const count = Number(process.argv[2]) || 600, arg = (k) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]; };
   const all = [], rules = new Map(), codes = new Map(), sum = {};
-  for (const [name, m] of charts(count)) all.push(await examine(name, m));
+  for (const [name, m] of charts(count, Number(arg('--from')) || 0)) all.push(await examine(name, m));
   const tally = (map, key, name) => { if (!map.has(key)) map.set(key, { n: 0, in: new Set() }); const t = map.get(key); t.n++; t.in.add(name); };
   for (const r of all) {
     for (const c of r.clashes) tally(rules, `${c.level.padEnd(5)} ${c.rule}`, r.name);

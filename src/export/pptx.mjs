@@ -87,9 +87,9 @@ function dashXml(dash) {
 }
 
 const NO_LINE = '<a:ln><a:noFill/></a:ln>';
-function lineXml(st, scale, unit) {
+function lineXml(st, scale, unit, dot = false) {
   const w = Math.max(1, Math.round(st.stroke_width * scale * unit));
-  return `<a:ln w="${w}">${solid(st.stroke)}${dashXml(st.dash)}<a:miter lim="800000"/></a:ln>`;
+  return `<a:ln w="${w}">${solid(st.stroke)}${dashXml(st.dash)}<a:miter lim="800000"/>${dot ? '<a:headEnd type="oval" w="med" len="med"/>' : ''}</a:ln>`;
 }
 
 /* --------------------------------------------------------------- chart */
@@ -471,7 +471,7 @@ function drawChart(c, geo, { font, soft }) {
     const path = (o.leader || []).map((q) => [X(q.x), Y(q.y)]);
     for (let i = 1; i < path.length; i++) {
       if (Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) < 0.02) continue;
-      c.connector('leaders', `${TAG}:calloutleader:${o.id}`, attach(path[i - 1], own, 'leaders'), attach(path[i], own, 'leaders'), line(st));
+      c.connector('leaders', `${TAG}:calloutleader:${o.id}`, attach(path[i - 1], own, 'leaders'), attach(path[i], own, 'leaders'), lineXml(o.leader_style ?? st, s, c.unit, i === 1 && !!o.leader_style?.dot));
     }
   }
 

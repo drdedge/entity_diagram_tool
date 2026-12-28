@@ -54,7 +54,7 @@ export function runAssertions(geo, theme, model) {
 
   /* ---- spacing: the table in layout/clearance.mjs ---- */
   const called = {
-    card: (i) => name(i.id), chip: (i) => `the percentage on ${name(i.id)}`, line: (i) => `the line below ${ownersOf(i.bus).map(name).join(' and ')}`,
+    card: (i) => name(i.id), name: (i) => `the name of ${name(i.id)}`, chip: (i) => `the percentage on ${name(i.id)}`, line: (i) => `the line below ${ownersOf(i.bus).map(name).join(' and ')}`,
     percent: (i) => `the percentage ${i.text} for ${name(i.of[1])}`, border: (i) => `the edge of “${i.text}”`, heading: (i) => `the heading “${i.text}”`,
     outline: (i) => `the outline of “${i.text}”`, tag: (i) => `the name “${i.text}”`, bracket: (i) => `the bracket for “${i.text}”`, bracketText: (i) => `the words “${i.text}”`,
     divider: (i) => `the dividing line “${i.text}”`, dividerText: (i) => `the words “${i.text}”`, note: (i) => `the note on ${name(i.of[0])}`, leader: (i) => `the line from the note on ${name(i.of[0])}`,

@@ -80,6 +80,7 @@ export function placeX(st, arr, { width, gaps, pad, braceRoom, spread }) {
     const x = lo.map((v, i) => snap((v + hi[i]) / 2));
     const settle = () => { for (let j = 1; j < n; j++) for (let i = 0; i < j; i++) if (x[i] + sep[i][j] > x[j]) x[j] = x[i] + sep[i][j]; };
     settle();
+    const wants = new Map();
     items.forEach((it, k) => {
       if (!it.aim) return;
       let from = -Infinity, to = Infinity;
@@ -89,8 +90,26 @@ export function placeX(st, arr, { width, gaps, pad, braceRoom, spread }) {
       items.forEach((o, i) => { if (i !== k) for (const id of it.aim) { const v = xOf(o.b, id); if (v !== null) at.push(v + x[i]); } });
       if (!at.length) return;
       const want = snap((Math.min(...at) + Math.max(...at)) / 2 - (it.b.heart ?? 0));
+      wants.set(k, want);
       if (from <= to) x[k] = Math.min(to, Math.max(from, want));
     });
+    settle();
+    // Free ones packed tight against each other share the shortfall, instead of the first
+    // getting its place and the last being pushed off to one side.
+    for (let i = 0; i < n; i++) {
+      let j = i;
+      while (wants.has(j) && wants.has(j + 1) && x[j + 1] - x[j] - sep[j][j + 1] < 0.5) j++;
+      if (j === i) continue;
+      const run = []; for (let k = i; k <= j; k++) run.push(k);
+      let dx = run.reduce((a, k) => a + wants.get(k) - x[k], 0) / run.length;
+      for (const k of run) {
+        for (let q = 0; q < i; q++) dx = Math.max(dx, x[q] + sep[q][k] - x[k]);
+        for (let q = j + 1; q < n; q++) dx = Math.min(dx, x[q] - sep[k][q] - x[k]);
+      }
+      dx = snap(dx);
+      for (const k of run) x[k] += dx;
+      i = j;
+    }
     settle();
     const out = blank(levels);
     items.forEach((it, i) => { put(out, it.b, x[i]); for (const c of it.b.centres) out.centres.push(c + x[i]); });
@@ -200,10 +219,11 @@ export function placeX(st, arr, { width, gaps, pad, braceRoom, spread }) {
  * ------------------------------------------------------------------ */
 
 /** Lower is better: long cross-lines, crossings, strangers inside a container, and
- * departures from the author's order all cost. */
+ * departures from the author's order all cost. The order weighs most after crossings: it
+ * is never given up just to save width, so a small edit does not reshuffle the chart. */
 function cost(st, arr, px, width, start) {
   const { x } = px, { level } = arr;
-  let c = (px.right - px.left) * 0.25;
+  let c = (px.right - px.left) * 0.1;
   const spans = [];
   for (const l of st.links) {
     const a = x.get(l.parent), b = x.get(l.child), la = level.get(l.parent), lb = level.get(l.child);
@@ -222,8 +242,8 @@ function cost(st, arr, px, width, start) {
     for (const id of st.ids) if (!grp.members.has(id) && level.get(id) >= l0 && level.get(id) <= l1 && x.get(id) > x0 - width(id) && x.get(id) < x1 + width(id)) c += 1500;
   }
   st.below(st.top, (t) => {
-    for (let i = 0; i < t.items.length; i++) for (let j = i + 1; j < t.items.length; j++) if (start.get(t.items[i]) > start.get(t.items[j])) c += 25;
-    for (const s of [...t.outside, ...t.beside]) if (s.side === 'left') c += 30;
+    for (let i = 0; i < t.items.length; i++) for (let j = i + 1; j < t.items.length; j++) if (start.get(t.items[i]) > start.get(t.items[j])) c += 60;
+    for (const s of [...t.outside, ...t.beside]) if (s.side === 'left') c += 60;
   });
   return c;
 }
@@ -241,9 +261,8 @@ export function settleOrder(st, arrangeWith, options) {
 
   const start = new Map();
   st.below(st.top, (t) => t.items.forEach((x, i) => start.set(x, i)));
-  let arr = arrangeWith(), left = 160;
-  const score = () => { left--; arr = arrangeWith(); return cost(st, arr, placeX(st, arr, options), options.width, start); };
-  let best = score();
+  let left = 0;
+  const score = () => { left--; const arr = arrangeWith(); return cost(st, arr, placeX(st, arr, options), options.width, start); };
   const mixed = new Set();
   for (const l of st.links) if (l.tangled) { mixed.add(l.parent); mixed.add(l.child); }
   const runs = [], sides = [];
@@ -251,32 +270,48 @@ export function settleOrder(st, arrangeWith, options) {
     if (t.items.length > 1 && t.items.some((x) => x.type === 'hub' || x.soft || [...x.has].some((id) => mixed.has(id)))) runs.push(t);
     sides.push(...t.outside, ...t.beside);
   });
-  for (let round = 0; round < 4 && left > 0; round++) {
-    let moved = false;
+  const place = (t, item, j) => { const list = t.items.filter((x) => x !== item); list.splice(j, 0, item); return list; };
+
+  const switchSides = (best) => {
     for (const s of sides) {
       if (left <= 0) break;
       const was = s.side ?? 'right';
       s.side = was === 'left' ? 'right' : 'left';
       const c = score();
-      if (c < best - 1e-6) { best = c; moved = true; } else s.side = was;
+      if (c < best - 1e-6) best = c; else s.side = was;
     }
+    return best;
+  };
+  const moveAlong = (best) => {
     for (const t of runs) {
       for (const item of t.items.slice()) {
         if (!(item.type === 'hub' || item.soft || [...item.has].some((id) => mixed.has(id)))) continue;
-        const from = t.items.indexOf(item);
-        let to = from;
-        for (let j = 0; j < t.items.length && left > 0; j++) {
-          if (j === from) continue;
-          const kept = t.items;
-          t.items = kept.filter((x) => x !== item);
-          t.items.splice(j, 0, item);
+        const kept = t.items;
+        let to = kept;
+        for (let j = 0; j < kept.length && left > 0; j++) {
+          if (j === kept.indexOf(item)) continue;
+          t.items = place({ items: kept }, item, j);
           const c = score();
-          t.items = kept;
-          if (c < best - 1e-6) { best = c; to = j; }
+          if (c < best - 1e-6) { best = c; to = t.items; }
         }
-        if (to !== from) { t.items = t.items.filter((x) => x !== item); t.items.splice(to, 0, item); moved = true; }
+        t.items = to;
       }
     }
-    if (!moved) break;
+    return best;
+  };
+  // Which kind of move goes first decides where the climb ends, so both are tried.
+  const from = { items: runs.map((t) => t.items), sides: sides.map((s) => s.side) };
+  let won = null;
+  for (const steps of [[switchSides, moveAlong], [moveAlong, switchSides]]) {
+    runs.forEach((t, i) => { t.items = from.items[i]; }); sides.forEach((s, i) => { s.side = from.sides[i]; });
+    left = 120;
+    let best = score();
+    for (let round = 0; round < 3 && left > 0; round++) {
+      const was = best;
+      for (const step of steps) best = step(best);
+      if (best > was - 1e-6) break;
+    }
+    if (!won || best < won.best - 1e-6) won = { best, items: runs.map((t) => t.items), sides: sides.map((s) => s.side) };
   }
+  runs.forEach((t, i) => { t.items = won.items[i]; }); sides.forEach((s, i) => { s.side = won.sides[i]; });
 }
