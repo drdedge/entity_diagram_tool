@@ -126,7 +126,7 @@ as a non-root user and works with a read-only root filesystem; only `/data` is w
 | `MAX_BODY_MB` | `25` | Largest upload |
 | `ACCESS_KEY` | unset | Ask for this key before letting a browser in; the desktop install sets it |
 | `ANTHROPIC_API_KEY` | unset | Turns on *Ask Claude*, below |
-| `ASSIST_MODEL` | `claude-opus-5-6` | The model it asks. That one is not available to accounts with zero data retention |
+| `ASSIST_MODEL` | set in `server/assist.mjs` | The model it asks. The default needs an account with 30-day data retention |
 
 `--host`, `--port` and `--data` set the first ones on the command line too, and `npm run dev`
 reads the page's files afresh each time. Set `ALLOWED_HOSTS` to the public name, and run one
