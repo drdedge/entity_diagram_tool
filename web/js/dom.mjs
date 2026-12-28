@@ -52,7 +52,7 @@ const same = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName &&
 
 /** Make `live` look like `next` while keeping the nodes that already match, so focus,
  * half-typed text and the browser's own undo survive a re-render. */
-export function morph(live, next) {
+function morph(live, next) {
   if (live.nodeType === Node.TEXT_NODE) { if (live.data !== next.data) live.data = next.data; return; }
   if (live.nodeType !== Node.ELEMENT_NODE) return;
   const draft = document.activeElement === live && live.dataset.shown !== undefined && live.value !== live.dataset.shown;
@@ -140,7 +140,7 @@ export function hideToast() { $('toast').hidden = true; }
 
 /* ------------------------------------------------------------ menu, dialog -- */
 let openMenu = null;
-export function closeMenu() { openMenu?.(); }
+function closeMenu() { openMenu?.(); }
 /** A dropdown. Items: { label, hint, icon, run, danger, checked } or '-' for a rule. */
 export function menu(anchor, items) {
   const again = openMenu?.anchor === anchor;

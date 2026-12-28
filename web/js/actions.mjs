@@ -219,8 +219,10 @@ export function toggleMember(type, id, member) {
 }
 
 /* ----------------------------------------- several companies as one box -- */
-/** Whether these can be drawn as one box: the same owner, and nothing beneath them. */
-export const canGroup = (ids) => ids.length > 1 && ids.every((id) => { const own = ownersOf(id); return !ownedBy(id).length && own.length === ownersOf(ids[0]).length && own.length < 2 && own[0]?.parent === ownersOf(ids[0])[0]?.parent; });
+/** Whether these can be drawn as one box: the same owner, in the same groups and outlines,
+ * and nothing beneath them. src/core/fold.mjs has the last word. */
+const boundsOf = (id) => [...groups(), ...perimeters()].filter((g) => g.members.includes(id)).map((g) => g.id).join();
+export const canGroup = (ids) => ids.length > 1 && ids.every((id) => boundsOf(id) === boundsOf(ids[0])) && ids.every((id) => { const own = ownersOf(id); return !ownedBy(id).length && own.length === ownersOf(ids[0]).length && own.length < 2 && own[0]?.parent === ownersOf(ids[0])[0]?.parent; });
 export function groupAsOne(ids) {
   select([]);
   commit({ collapse: [{ label: plural(ids.length, 'company', 'companies'), members: ids }] }).then((ok) => { if (ok && cardOf(`box-${ids[0]}`)) select({ type: 'box', id: `box-${ids[0]}` }); });

@@ -22,7 +22,7 @@ function words(shape) {
 }
 
 /** What the chart slides in a deck say: { slides: [{ slide, title, draft, companies, percentages, lines, other }] }. */
-export function readDeck(bytes) {
+function readDeck(bytes) {
   const parts = readPackage(bytes);
   const deck = related(parts, '', 'officeDocument') ?? 'ppt/presentation.xml';
   const targets = new Map(readRels(parts, deck).filter((r) => r.type === 'slide').map((r) => [r.id, r.target]));

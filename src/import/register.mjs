@@ -32,7 +32,7 @@ export function decodeText(bytes) {
 /** Delimited text to rows of strings. Quoted fields may span lines. A quote mark that is
  * not a pair around a whole field is ordinary text, so one stray mark cannot swallow the
  * rows that follow it. */
-export function parseDelimited(text, d) {
+function parseDelimited(text, d) {
   const rows = [];
   let row = [], field = '', unclosed = 0;
   const ends = (ch) => ch === undefined || ch === d || ch === '\n' || ch === '\r';
@@ -749,7 +749,7 @@ export function columnsOf(source) {
 /** Import delimited text: CSV, semicolon-separated, or cells pasted from a spreadsheet. */
 export function importRegister(source, opts = {}) {
   const text = String(source).replace(/^\uFEFF/, '').replace(/^sep=.\r?\n/i, '');
-  const delimiter = opts.delimiter ?? sniffDelimiter(text);
+  const delimiter = sniffDelimiter(text);
   return importRows(parseDelimited(text, delimiter), { ...opts, delimiter });
 }
 

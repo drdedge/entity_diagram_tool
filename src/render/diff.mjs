@@ -278,7 +278,7 @@ export async function diffGeometry(a, b, theme, opts = {}) {
   const used = new Set(status.values());
   const legend = Object.keys(look).filter((s) => used.has(s)).map((s) => ({ label: STATUS[s]?.chip ?? 'Unchanged', swatch: look[s], dash: s === 'removed' ? '2 2' : 'none' }));
   const geo = await computeLayout({ ...model, diagram: { ...model.diagram, pct_position: 'line' } }, theme,
-    { modelHash: hash, engineVersion: opts.engineVersion, region: opts.region, labelTexts, legend });
+    { modelHash: hash, engineVersion: opts.engineVersion, labelTexts, legend });
 
   /* -- cards: only changes carry colour ----------------------------------- */
   const chipSize = theme.type.label_size;

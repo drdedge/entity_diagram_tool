@@ -63,7 +63,7 @@ export async function computeLayout(raw, theme, opts = {}) {
   const name = (id) => byId.get(id)?.name ?? id;
   const st = buildStructure(raw, { byId });
   const legible = legibility(theme);
-  const { furniture, region } = layFurniture(raw, entities, theme, opts.region || theme.slide.region, opts.legend);
+  const { furniture, region } = layFurniture(raw, entities, theme, theme.slide.region, opts.legend);
   const pins = new Map((raw.pins || []).filter((p) => p && byId.has(p.id)).map((p) => [p.id, p]));
   const routes = (raw.routes || []).filter((r) => r && typeof r.parent === 'string');
   const chipPlan = pctChipPlan(raw);
@@ -250,7 +250,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     }
     const nodes = new Map();
     for (const id of st.ids) {
-      const l = arr.level.get(id), w = width(id), t = st.nodes.get(id);
+      const l = arr.level.get(id), w = width(id);
       const pin = pins.get(id);
       nodes.set(id, { id, x: x.get(id) - w / 2, y: tops[l] + Number(pin?.dy || 0), w, h: heights[l], level: l, rank: st.rank.get(id), row: arr.row.get(id) ?? 0,
         pinned: !!pin });
@@ -261,7 +261,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     headGroups(groups, lines.map(asBox), theme);
     const { braces, rules, turned } = drawBracesAndRules(raw, nodes, theme, groups);
     const borders = [...rules.map((r) => ({ x1: -1e5, x2: 1e5, y1: r.y, y2: r.y })), ...groups.flatMap((g) => [{ x1: g.x, x2: g.x + g.w, y1: g.y, y2: g.y }, { x1: g.x, x2: g.x + g.w, y1: g.y + g.h, y2: g.y + g.h }])];
-    const inside = new Map(st.ids.map((id) => [id, Math.max(-Infinity, ...st.groups.map((g, i) => (g.members.has(id) ? groups.find((q) => q.id === g.id).y : -Infinity)))]));
+    const inside = new Map(st.ids.map((id) => [id, Math.max(-Infinity, ...st.groups.map((g) => (g.members.has(id) ? groups.find((q) => q.id === g.id).y : -Infinity)))]));
 
     const fallback = new Set(chipPlan.fallback);
     let lab, chips = { chips: new Map(), failed: [] };
@@ -340,7 +340,7 @@ export async function computeLayout(raw, theme, opts = {}) {
     }
     if (k > 10) next = best;
     best = next;
-    densityReport = density.report(scope, k, findings, name);
+    densityReport = density.report(scope, k, findings);
   }
 
   /* ---- what the reader should know ---- */
@@ -487,7 +487,7 @@ function densityOf(raw, theme) {
     };
     return scope;
   };
-  const report = (scope, steps, findings, name) => {
+  const report = (scope, steps, findings) => {
     const limited = steps > 0;
     if (limited) {
       findings.push({ code: 'density-limited', severity: 'warn', subject: 'diagram.density', message: 'The chart is as compact as it can be while its percentages stay clear of the lines, which is a little looser than you asked for.' });

@@ -47,6 +47,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const { [name]: gone, ...rest } = users;
     store(dataDir, rest);
     console.log(`${name} can no longer sign in. The charts are kept in ${join(dataDir, 'users', folderFor(name))}.${Object.keys(rest).length ? '' : `\nNobody is on the list now, so nobody can sign in. Delete ${fileIn(dataDir)} to stop asking.`}`);
-  } else if (cmd === 'list') console.log(Object.keys(users).join('\n') || existsSync(fileIn(dataDir)) ? 'Nobody is on the list, so nobody can sign in.' : 'There is no list, so nobody is asked to sign in.');
+  } else if (cmd === 'list') console.log(Object.keys(users).join('\n') || (existsSync(fileIn(dataDir)) ? 'Nobody is on the list, so nobody can sign in.' : 'There is no list, so nobody is asked to sign in.'));
   else { console.log('node server/users.mjs add <name> | remove <name> | list'); process.exitCode = 1; }
 }

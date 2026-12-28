@@ -33,7 +33,7 @@ export function modelHash(model) {
   return 'sha256:' + createHash('sha256').update(canonical(rest)).digest('hex');
 }
 
-export const DENSITY_NAMES = { comfortable: 1, compact: 0.6, dense: 0.25 };
+const DENSITY_NAMES = { comfortable: 1, compact: 0.6, dense: 0.25 };
 
 /** A density name or number as a number from 0 to 1, or null when absent or unusable. */
 export function resolveDensity(v) {

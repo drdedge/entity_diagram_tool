@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { SHAPE_NAME } from './shapes.mjs';
 
-export const THEME_DIR = fileURLToPath(new URL('../../themes/', import.meta.url));
+const THEME_DIR = fileURLToPath(new URL('../../themes/', import.meta.url));
 
 /** Resolve a pin like `house-default@1.0` to its token file. */
 export function loadTheme(pin, dir = THEME_DIR) {

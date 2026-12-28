@@ -102,7 +102,7 @@ async function png(times) {
   saveBlob(await now(times), fileName('png'));
   toast('Picture downloaded.');
 }
-export async function copyImage() {
+async function copyImage() {
   if (!await ready()) return;
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': now(3) })]);

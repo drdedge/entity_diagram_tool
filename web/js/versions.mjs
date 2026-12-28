@@ -1,6 +1,6 @@
 // Earlier versions of a chart: look at what has changed since, or go back.
 import { S, emit } from './state.mjs';
-import { h, dialog, confirmBox, toast, icon } from './dom.mjs';
+import { h, dialog, confirmBox, toast } from './dom.mjs';
 import { post } from './api.mjs';
 import { settled, load } from './edits.mjs';
 
@@ -12,8 +12,8 @@ export async function versionsOf(chart) {
   if (!r.ok) { toast(r.reason, { kind: 'error' }); return false; }
   const picked = await dialog('Earlier versions', (close) => [
     r.versions.length ? h('ul.choices.rows', r.versions.map((v) => h('li', h('span', when(v.at)),
-      h('button.small', { type: 'button', onclick: () => close({ v, compare: true }) }, icon('compare'), 'What changed since'),
-      h('button.small', { type: 'button', onclick: () => close({ v }) }, 'Go back to this'))))
+      h('button.small', { type: 'button', onclick: () => close({ v, compare: true }) }, 'What changed'),
+      h('button.small', { type: 'button', onclick: () => close({ v }) }, 'Go back'))))
       : h('p.hint', 'There are none yet. One is kept every ten minutes while a chart is being changed.')]);
   if (!picked) return false;
   const { v } = picked;

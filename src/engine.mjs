@@ -6,6 +6,7 @@
 // function returns { payload, ...artefacts }. `payload` is the JSON verdict and is
 // always present; `payload.ok === false` carries a `code`, a `reason` and usually
 // `findings`. Refusals are results, never exceptions.
+import { readFileSync } from 'node:fs';
 import { loadTheme } from './core/theme.mjs';
 import { parseModel, schemaErrors, buildGraph, lintModel, modelHash, severityOf, drawable } from './core/model.mjs';
 import { SHEETS, onSheet, sheetName } from './core/sheets.mjs';
@@ -21,7 +22,7 @@ import { diffModels, diffGeometry } from './render/diff.mjs';
 import { detectFormat, importNestedTree } from './import/json.mjs';
 import { decodeText, importRegister, importRows, toYAML } from './import/register.mjs';
 
-export const VERSION = '2.0.0';
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const SPREADSHEET = /\.(xlsx|xlsm)$/i;
 const DELIMITED = /\.(csv|tsv)$/i;

@@ -7,7 +7,7 @@ const count = (n, what = 'companies') => `${n} ${n === 1 ? 'company' : what}`;
 const memberOf = (raw, id) => ['groups', 'overlays'].map((k) => (raw[k] ?? []).filter((x) => x.members.includes(id)).map((x) => x.id).join()).join('|');
 
 /** The share of an owner in several companies, as one label. */
-export function commonShare(holdings) {
+function commonShare(holdings) {
   const pcts = holdings.map((h) => h.pct);
   if (pcts.some((p) => p === undefined)) return { label: 'various' };
   return new Set(pcts).size === 1 ? { pct: pcts[0] } : { label: `${Math.min(...pcts)}% to ${Math.max(...pcts)}%` };

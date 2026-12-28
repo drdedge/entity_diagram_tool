@@ -23,7 +23,7 @@ const FALLBACK_INK = '#5A5F66';
 
 const utf8 = new TextEncoder();
 
-export class ExportError extends Error {
+class ExportError extends Error {
   constructor(code, message) {
     super(message);
     this.name = 'ExportError';

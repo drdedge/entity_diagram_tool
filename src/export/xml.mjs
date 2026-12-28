@@ -47,7 +47,7 @@ const qname = (name) => {
   return i < 0 ? ['', name] : [name.slice(0, i), name.slice(i + 1)];
 };
 
-export class XmlElement {
+class XmlElement {
   constructor(name, parent, start) {
     this.name = name;
     [this.prefix, this.local] = qname(name);
@@ -135,7 +135,7 @@ export class XmlElement {
 }
 
 /** Bytes to text, honouring a byte-order mark; anything not valid is refused. */
-export function decodeXml(bytes) {
+function decodeXml(bytes) {
   const utf16 = bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le'
     : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : null;
   let text;

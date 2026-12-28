@@ -18,7 +18,6 @@ import { clean } from './naming.mjs';
 import { createFolders } from './folders.mjs';
 import { assist } from './assist.mjs';
 
-const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const gz = promisify(gzip);
 
 const shared = { root: ROOT, dataDir: config.dataDir };
@@ -26,6 +25,7 @@ const workspaceOf = createWorkspaces(config);
 const users = createUsers(config);
 const folders = createFolders(shared);
 const pool = createPool({ size: config.workers, timeoutMs: config.jobTimeoutMs, workerData: shared });
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 
 /** What the engine needs to know of a stored chart or an uploaded file. */
 const sourceOf = ({ name, text, bytes }) => ({ name, text, bytes });
@@ -62,7 +62,7 @@ async function layOut(name, input, text, layoutHint) {
 /** What the browser needs to draw and edit one chart. */
 const view = (doc, laid) => ({
   ok: true, path: doc.path, rev: doc.rev, text: doc.text, readOnly: !!doc.readOnly,
-  model: laid.model ?? null, model_hash: laid.payload.model_hash ?? null,
+  model: laid.model ?? null,
   geometry: laid.geometry ?? null, payload: laid.payload,
 });
 
@@ -84,7 +84,7 @@ async function edit({ path, rev, patch }, { store }) {
   if (!laid) return { ...payload, ok: false };
   const saved = await store.save(path, rev, yaml);
   saved.path = await renamed(store, doc, laid.model);
-  return { ...view({ ...saved, text: yaml }, laid), applied: payload.applied, change: payload.change };
+  return view({ ...saved, text: yaml }, laid);
 }
 
 /** A new title, or a new name for the top company, renames the file as well. */
@@ -253,17 +253,17 @@ async function addTemplate({ name, data }) {
   const stem = id, taken = async (x) => readFile(join(config.dataDir, 'templates', `${x}.potx`)).then((b) => !b.equals(bytes), () => false);
   for (let i = 2; await taken(id); i++) id = `${stem}-${i}`;
   const file = `${id}.potx`;
-  const { yaml, theme } = await pool.run('extractTheme', bytes, { id, version: '1.0', source: file });
+  const { yaml } = await pool.run('extractTheme', bytes, { id, version: '1.0', source: file });
   await Promise.all(['themes', 'templates'].map((d) => mkdir(join(config.dataDir, d), { recursive: true })));
   await writeFile(join(config.dataDir, 'templates', file), bytes);
   await writeFile(join(config.dataDir, 'themes', `${id}@1.0.yaml`), yaml);
   cache.clear();
-  return { ok: true, theme: `${id}@1.0`, template: file, fonts: theme?.type };
+  return { ok: true, theme: `${id}@1.0`, template: file };
 }
 
 async function bootstrap(_, at) {
   const [charts, samples, bin] = await Promise.all([at.store.charts(), at.store.samples(), at.store.bin()]);
-  return { ok: true, version: VERSION, charts, samples, themes: folders.themes(), templates: folders.templates(),
+  return { ok: true, charts, samples, themes: folders.themes(), templates: folders.templates(),
     binned: bin.length, person: at.person, saving: savingIn(at), assist: { enabled: !!config.assistKey } };
 }
 

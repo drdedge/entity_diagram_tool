@@ -92,7 +92,7 @@ const SUFFIXES = new Set([
 const GLUED = /\b(S\.?à|sp\. z|S\. de|Pte\.?|Pty\.?|Sdn\.?|Co\.,?|& Co\.?|mbH &|\(No\.|No\.) (?=\S)/giu;
 
 /** A last line holding only a legal suffix or a scrap of a word reads as a mistake. */
-export function isWidow(line) {
+function isWidow(line) {
   if (WIDE.test(line)) return [...line.trim()].length < 2;
   const words = line.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return true;

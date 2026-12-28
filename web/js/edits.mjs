@@ -241,7 +241,7 @@ function foresee(geo, patch) {
       if (!e) return n;
       const text = { ...n.text };
       if (e.name) text.lines = wrap(e.name, n.w - 8, text.font_size) ?? [e.name];
-      if (e.jurisdiction && text.small.length && company(n.id)?.jurisdiction) text.small = [{ ...text.small[0], text: [e.jurisdiction, ...text.small[0].text.split(' \u00b7 ').slice(1)].join(' \u00b7 ') }, ...text.small.slice(1)];
+      if (e.jurisdiction && text.small.length && S.doc.model.entities.find((x) => x.id === n.id)?.jurisdiction) text.small = [{ ...text.small[0], text: [e.jurisdiction, ...text.small[0].text.split(' \u00b7 ').slice(1)].join(' \u00b7 ') }, ...text.small.slice(1)];
       return { ...n, text };
     }),
     labels: geo.labels.map((l) => (shares.has(l.edge) && !/voting/.test(l.text) ? { ...l, text: `${shares.get(l.edge)}%` } : l)),

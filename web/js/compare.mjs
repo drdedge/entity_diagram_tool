@@ -110,7 +110,7 @@ function drawing(r) {
   return { show, box: h('div.drawing-box', paper, h('div.drawing-zoom', button('minus', 'Smaller', 1 / 1.5), button('plus', 'Larger', 1.5), button('fit', 'Fit', 0))) };
 }
 
-export function listCSV(changes) {
+function listCSV(changes) {
   const quote = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const safe = (v) => quote(/^[=+\-@]/.test(v) ? `'${v}` : v); // Excel would run it as a formula
   return `\uFEFF${[['Change', 'Company or outline', 'What changed'], ...changes.flatMap((c) => (c.lines.length ? c.lines : ['']).map((l) => [HEADINGS.find(([t]) => t === c.type)[1], c.title, l]))].map((r) => r.map(safe).join(',')).join('\r\n')}\r\n`;

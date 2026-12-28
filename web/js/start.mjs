@@ -81,7 +81,7 @@ function cannotRead(v) {
 const example = () => saveBlob(new Blob([EXAMPLE_CSV], { type: 'text/csv' }), 'Structure chart example.csv');
 const browse = () => { const f = h('input', { type: 'file', accept: '.xlsx,.xlsm,.csv,.tsv,.yaml,.yml,.json', onchange: () => f.files[0] && importFile(f.files[0]) }); f.click(); };
 
-export function pasteBox(given = '') {
+function pasteBox(given = '') {
   return dialog('Paste from Excel', (close) => {
     const area = h('textarea.paste', { rows: 5, autofocus: true, 'aria-label': 'Rows copied from Excel', placeholder: 'Paste here', spellcheck: 'false' });
     const out = h('div.preview'), make = h('button.primary', { type: 'button', disabled: true }, 'Make the chart');

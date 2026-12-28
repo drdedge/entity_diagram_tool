@@ -97,6 +97,7 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
   async function putNew(folder, name, ext, data) {
     for (let i = 1; i < 1000; i++) {
       const inner = [folder, `${name}${i > 1 ? ` ${i}` : ''}${ext}`].filter(Boolean).join('/');
+      if (moved.has(`${kind}/${inner}`)) continue; // a page somewhere may still know another chart by this name
       try { await put(join(root, inner), data, { create: true }); return `${kind}/${inner}`; } catch (e) { if (e.code !== 'EEXIST') throw e; }
     }
     throw new StoreError(409, 'name-taken', 'choose a different name');
@@ -144,7 +145,7 @@ function shelf({ kind, root, keep, readOnly, filing = 'date' }) {
     const folder = at.inner.split('/').slice(0, -1).join('/');
     for (let i = 1; i < 1000; i++) {
       const inner = [folder, `${is}${m[1] ?? ''}${i > 1 ? ` ${i}` : ''}${ext}`].filter(Boolean).join('/'), abs = join(root, inner);
-      if (await lstat(abs).catch(() => null)) continue;
+      if (await lstat(abs).catch(() => null) || (moved.has(`${kind}/${inner}`) && now(`${kind}/${inner}`) !== at.path)) continue;
       await rename(at.abs, abs);
       await mkdir(dirname(shelfOf(inner)), { recursive: true });
       await rename(shelfOf(at.inner), shelfOf(inner)).catch(() => {}); // it may have none

@@ -7,7 +7,7 @@ import { parseXml, escapeAttr } from './xml.mjs';
 export const LIMITS = { maxEntries: 5000, maxBytes: 200 * 1024 * 1024 };
 export const REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
-export class PackageError extends Error {
+class PackageError extends Error {
   constructor(code, message) {
     super(message);
     this.name = 'PackageError';
@@ -116,7 +116,7 @@ const dirOf = (name) => name.slice(0, name.lastIndexOf('/') + 1);
 export const relsName = (part) => `${dirOf(part)}_rels/${part.slice(dirOf(part).length)}.rels`;
 
 /** Resolve a relationship target against the part that declares it. */
-export function resolveTarget(part, target) {
+function resolveTarget(part, target) {
   const out = [];
   for (const s of (target.startsWith('/') ? target : dirOf(part) + target).split('/')) {
     if (s === '..') out.pop();
