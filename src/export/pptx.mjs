@@ -968,7 +968,7 @@ export function exportPptx({ geometry, pages, theme, template, into, layout, sli
   return {
     bytes: deck.bytes(),
     report: {
-      ok: true, mode, slides: deck.slides.length, replaced_tagged_groups: sum('replaced'),
+      ok: true, mode, first_slide: first, slides: deck.slides.length, replaced_tagged_groups: sum('replaced'),
       placeholders_filled: [...new Set(done.flatMap((d) => d.filled))], shapes: sum('shapes'), nodes: sum('nodes'), connectors: sum('connectors'),
       group_name: done[0].group_name, manifest: { ...list[0].manifest }, layout: used.name, warnings,
       ...(pages ? { pages: done.map((r, i) => bySlide(first + i, r)) } : {}),

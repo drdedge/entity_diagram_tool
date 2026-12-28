@@ -280,6 +280,19 @@ export const update = (src, patch, opts) => guard('update', async () => {
     severity: severityOf(findings), findings } };
 });
 
+/**
+ * update(), for writing back to where the model came from: old problems may stay, but a
+ * change that adds an error is refused, with the new errors in `findings` and `refused` set.
+ */
+export async function amend(src, patch, opts) {
+  const r = await update(src, patch, opts);
+  if (!r.yaml) return r;
+  const key = (f) => `${f.code}|${f.subject}`, before = new Set(((await lint(src, opts)).payload.findings ?? []).map(key));
+  const added = errorsOf(r.payload.findings).filter((f) => !before.has(key(f)));
+  if (added.length) return { ...r, refused: true, payload: { ...r.payload, ok: false, code: 'lint-errors', findings: added, reason: `${headline(added)} Nothing was written.` } };
+  return { ...r, payload: { ...r.payload, ok: true, code: undefined, reason: undefined } };
+}
+
 /** Lay out. The geometry is returned even when assertions fail, so an editor can
  * draw the offending chart with its problems marked on it. */
 export const geometry = (src, opts) => guard('geometry', async () => {

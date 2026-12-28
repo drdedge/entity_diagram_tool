@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -33,7 +33,7 @@ const copy = async (title) => (await post('/api/duplicate', { path: SAMPLE, titl
 
 test('open, edit, undo round-trips the exact text', async () => {
   const doc = await copy('Round trip');
-  assert.equal(doc.path, 'charts/Round trip.yaml');
+  assert.match(doc.path, /^charts\/\d{4}-\d\d-\d\d\/Round trip\.yaml$/);
   const id = doc.model.entities[0].id;
   const edited = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { entities: [{ id, name: 'Renamed Limited' }] } })).body;
   assert.equal(edited.model.entities.find((e) => e.id === id).name, 'Renamed Limited');
@@ -71,7 +71,7 @@ test('no request can reach outside the workspace', async () => {
     assert.equal((await post('/api/open', { path })).status, 400, String(path));
   }
   const made = (await post('/api/create', { title: '../../../evil', text: 'diagram: {title: E}\nentities: [{id: a, name: A}]\nholdings: []' })).body;
-  assert.match(made.path, /^charts\/[^/]+\.yaml$/);
+  assert.match(made.path, /^charts\/[\d-]+\/evil\.yaml$/);
   for (const path of ['/../package.json', '/%2e%2e/package.json', '/src/cli.mjs']) assert.equal(await raw({ path }), 404);
 });
 
@@ -228,4 +228,52 @@ test('a deck is not taken as a template with its slides, nor another chart repla
 test('pasted headings are described as they will be read', async () => {
   const r = (await post('/api/columns', { text: 'Company,Ultimate parent,Immediate parent,Indirect interest %,Direct %\nB,Top,Mid,36,60' })).body;
   assert.deepEqual([r.from, r.columns.name, r.columns.parent, r.columns.pct], [1, 0, 2, 4]);
+});
+
+test('a deleted chart can be put back, and an earlier version made current', async () => {
+  const doc = await copy('Kept safe');
+  const edited = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { diagram: { title: 'Kept safer' } } })).body;
+  assert.match(edited.path, /\/Kept safer\.yaml$/);
+  const [first] = (await post('/api/history', { path: edited.path })).body.versions;
+  const seen = (await post('/api/compare', { from: { path: edited.path, version: first.id }, to: edited.path })).body;
+  assert.deepEqual([seen.from.title, seen.to.title], ['Kept safe', 'Kept safer']);
+  const back = (await post('/api/history/restore', { path: edited.path, rev: edited.rev, id: first.id })).body;
+  assert.deepEqual([back.text, back.path], [doc.text, doc.path]);
+  const { from, id } = (await post('/api/delete', { path: doc.path })).body;
+  assert.equal((await post('/api/open', { path: doc.path })).status, 404);
+  assert.ok((await post('/api/bin', {})).body.charts.some((c) => c.id === id));
+  assert.equal((await post('/api/bin/restore', { from, id })).body.path, doc.path);
+  assert.equal((await post('/api/open', { path: doc.path })).body.text, doc.text);
+});
+
+test('a PDF is exported on any sheet, advice is given, and mistakes in a request are not server errors', async () => {
+  const doc = await copy('On paper');
+  const pdf = await post('/api/export', { path: doc.path, format: 'pdf', page: 'a3' });
+  assert.equal(pdf.body.subarray(0, 5).toString(), '%PDF-');
+  assert.match(pdf.headers.get('content-disposition'), /On paper\.pdf/);
+  assert.equal((await post('/api/advise', { path: doc.path })).body.fits, true);
+  assert.equal((await post('/api/template', { name: 'x.potx', data: 'AAAA' })).status, 400);
+  assert.equal((await post('/api/show', { path: doc.path })).status, 403);
+});
+
+test('people on the list see their own charts, and nobody else gets in', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'structchart-people-')), env = { ...process.env, HOST: '127.0.0.1', DATA_DIR: dir };
+  const cwd = new URL('..', import.meta.url), add = (name) => /key=(\S+)/.exec(execFileSync(process.execPath, ['server/users.mjs', 'add', name], { cwd, env }))[1];
+  const keys = { ann: add('ann'), bo: add('bo') };
+  const other = spawn(process.execPath, ['server/index.mjs', '--port', '0'], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    const at = JSON.parse((await once(other.stdout, 'data'))[0]).url;
+    const ask = (key, path, body) => fetch(at + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(key && { cookie: `structchart=${key}` }) }, body: body && JSON.stringify(body) });
+    assert.deepEqual(await Promise.all([undefined, 'wrong'].map(async (k) => (await ask(k, 'api/bootstrap')).status)), [401, 401]);
+    const signIn = await fetch(`${at}?key=${keys.ann}`, { redirect: 'manual' });
+    assert.deepEqual([signIn.status, signIn.headers.get('location')], [303, '/']);
+    const made = await (await ask(keys.ann, 'api/duplicate', { path: SAMPLE, title: 'Private' })).json();
+    const boot = async (who) => (await ask(keys[who], 'api/bootstrap')).json();
+    assert.deepEqual([(await boot('ann')).charts.length, (await boot('bo')).charts.length, (await boot('bo')).person], [1, 0, 'bo']);
+    assert.equal((await ask(keys.bo, 'api/open', { path: made.path })).status, 404);
+    const moved = await (await ask(keys.ann, 'api/move', { path: made.path, to: 'shared' })).json();
+    assert.equal((await (await ask(keys.bo, 'api/open', { path: moved.path })).json()).ok, true);
+    execFileSync(process.execPath, ['server/users.mjs', 'remove', 'bo'], { cwd, env });
+    assert.equal((await ask(keys.bo, 'api/bootstrap')).status, 401);
+  } finally { other.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); }
 });

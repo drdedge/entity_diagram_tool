@@ -4,13 +4,17 @@
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { join, extname, relative, sep } from 'node:path';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { gzipSync, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { config, ROOT } from './config.mjs';
 import { createPool } from './pool.mjs';
-import { createStore, StoreError, revOf } from './store.mjs';
+import { StoreError, revOf, BIN_DAYS } from './store.mjs';
+import { createWorkspaces, FILING } from './workspace.mjs';
+import { createUsers, sameKey } from './users.mjs';
+import { clean } from './naming.mjs';
 import { createFolders } from './folders.mjs';
 import { assist } from './assist.mjs';
 
@@ -18,26 +22,28 @@ const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).ver
 const gz = promisify(gzip);
 
 const shared = { root: ROOT, dataDir: config.dataDir };
-const store = await createStore(config);
+const workspaceOf = createWorkspaces(config);
+const users = createUsers(config);
 const folders = createFolders(shared);
 const pool = createPool({ size: config.workers, timeoutMs: config.jobTimeoutMs, workerData: shared });
 
 /** What the engine needs to know of a stored chart or an uploaded file. */
 const sourceOf = ({ name, text, bytes }) => ({ name, text, bytes });
-const REGISTER = /\.(csv|tsv|xlsx)$/i;
+const REGISTER = /\.(csv|tsv|xlsx|xlsm)$/i;
 const deny = (status, code, reason) => { throw new StoreError(status, code, reason); };
 
 /* ---------------------------------------------------------------- charts -- */
+// Every handler is given the request and the workspace of whoever sent it.
 
 // Laying out the same text twice gives the same drawing, so the last few are kept: 60 at
-// most, and no more than about 1,000 companies between them, which is some 4 MB.
+// most, and no more than about 6,000 companies between them, which is some 25 MB.
 const cache = new Map();
 const sizeOf = (laid) => laid.model?.entities.length ?? 0;
 function keep(key, laid) {
   cache.set(key, laid);
   let held = [...cache.values()].reduce((n, x) => n + sizeOf(x), 0);
   for (const [old, x] of cache) {
-    if (cache.size === 1 || (cache.size <= 60 && held <= 1000)) break;
+    if (cache.size === 1 || (cache.size <= 60 && held <= 6000)) break;
     cache.delete(old); held -= sizeOf(x);
   }
 }
@@ -60,7 +66,7 @@ const view = (doc, laid) => ({
   geometry: laid.geometry ?? null, payload: laid.payload,
 });
 
-async function open({ path }) {
+async function open({ path }, { store }) {
   const doc = await store.read(path);
   const register = REGISTER.test(doc.file);
   const laid = await layOut(doc.file, register ? doc.bytes : undefined, doc.text);
@@ -70,29 +76,38 @@ async function open({ path }) {
 /** Apply a patch, save, and return the new drawing. Problems such as holdings that add
  * up to 150% are saved and reported on the chart: people fix things one step at a time.
  * Only a patch that is not a valid model at all is refused. */
-async function edit({ path, rev, patch }) {
+async function edit({ path, rev, patch }, { store }) {
   const doc = await store.read(path);
   if (doc.readOnly) deny(403, 'read-only', 'samples cannot be changed; make a copy first');
   if (doc.rev !== rev) deny(409, 'conflict', 'this chart was changed somewhere else since you opened it');
   const { yaml, payload, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
   if (!laid) return { ...payload, ok: false };
   const saved = await store.save(path, rev, yaml);
+  saved.path = await renamed(store, doc, laid.model);
   return { ...view({ ...saved, text: yaml }, laid), applied: payload.applied, change: payload.change };
 }
 
+/** A new title, or a new name for the top company, renames the file as well. */
+async function renamed(store, doc, model) {
+  const { model: before } = await layOut(doc.file, undefined, doc.text);
+  return before && model ? store.follow(doc.path, before, model) : doc.path;
+}
+
 /** Replace the whole text: undo, redo and the source view. */
-async function save({ path, rev, text }) {
+async function save({ path, rev, text }, { store }) {
   if (typeof text !== 'string') deny(400, 'bad-body', 'text must be a string');
   if (text.length > config.maxTextBytes) deny(413, 'too-large', 'this chart is too large');
   const doc = await store.read(path);
   const laid = await layOut(doc.file, undefined, text);
-  if (!laid.geometry) return { ...laid.payload, ok: false };
+  // A chart that is right but cannot be drawn is kept: the text is the only way to mend it.
+  if (!laid.geometry && laid.payload.code !== 'layout-failed') return { ...laid.payload, ok: false };
   const saved = await store.save(path, rev, text);
+  if (laid.model) saved.path = await renamed(store, doc, laid.model);
   return view({ ...saved, text }, laid);
 }
 
 /** Lay out with a hint or a patch, without saving anything. */
-async function preview({ path, layout_hint: hint, patch }) {
+async function preview({ path, layout_hint: hint, patch }, { store }) {
   const doc = await store.read(path);
   if (patch) {
     const { payload, laid } = await pool.run('edit', { name: doc.file, text: doc.text }, patch);
@@ -104,11 +119,11 @@ async function preview({ path, layout_hint: hint, patch }) {
 }
 
 /** Turn any accepted text or file into a stored chart. */
-async function adopt(source, title) {
+async function adopt(source, title, { store }) {
   const made = await pool.run('create', source, { keepNotes: true });
   // Lint errors are kept with the chart and shown on it; an unreadable file is refused.
   if (!made.yaml) return { ...made.payload, ok: false };
-  let text = made.yaml;
+  let text = made.yaml, { model } = made;
   const name = title || made.model.diagram?.title || source.name.replace(/\.[^.]+$/, '');
   const tidy = {};
   if (name !== made.model.diagram?.title) tidy.diagram = { title: name };
@@ -121,21 +136,21 @@ async function adopt(source, title) {
   }
   if (Object.keys(tidy).length) {
     const r = await pool.run('edit', { name: 'new.yaml', text }, tidy);
-    if (r.yaml) text = r.yaml;
+    if (r.yaml) { text = r.yaml; model = r.laid?.model ?? model; }
   }
-  const { path } = await store.create(name, text);
-  return { ...await open({ path }), imported: { format: made.payload.format, counts: made.payload.counts, findings: made.payload.findings } };
+  const { path } = await store.create(model, text, name);
+  return { ...await open({ path }, { store }), imported: { format: made.payload.format, counts: made.payload.counts, findings: made.payload.findings } };
 }
 
 /** A file sent as base64, if it is of a kind that can be read. */
 function uploaded({ name, data }) {
-  if (typeof name !== 'string' || !/\.(yaml|yml|json|csv|tsv|xlsx)$/i.test(name)) {
+  if (typeof name !== 'string' || !/\.(yaml|yml|json|csv|tsv|xlsx|xlsm)$/i.test(name)) {
     deny(400, 'unsupported-file', 'choose an Excel (.xlsx), CSV, YAML or JSON file');
   }
   if (typeof data !== 'string') deny(400, 'bad-body', 'data must be base64');
   return { name, bytes: Buffer.from(data, 'base64') };
 }
-const importFile = ({ title, ...file }) => adopt(uploaded(file), title);
+const importFile = ({ title, ...file }, at) => adopt(uploaded(file), title, at);
 
 /** How pasted headings will be read, by the same code that will read them. */
 async function columns({ text }) {
@@ -143,56 +158,88 @@ async function columns({ text }) {
   return { ok: true, ...(await import('../src/import/register.mjs')).columnsOf(text.slice(0, 200_000)) };
 }
 
-const createChart = ({ title, text }) => {
+const createChart = ({ title, text }, at) => {
   if (typeof text !== 'string') deny(400, 'bad-body', 'text must be a string');
-  return adopt({ name: 'new.yaml', text }, title);
+  return adopt({ name: 'new.yaml', text }, title, at);
 };
 
-async function duplicate({ path, title }) {
-  const doc = await store.read(path);
-  return adopt({ name: doc.file, text: doc.text, bytes: doc.bytes }, title);
+async function duplicate({ path, title }, at) {
+  const doc = await at.store.read(path);
+  return adopt(sourceOf(doc), title, at);
 }
 
-async function remove({ path }) { await store.remove(path); return { ok: true }; }
+/* ------------------------------------------------- earlier versions, the bin -- */
 
-/** One side of a comparison: a chart kept here, or a file sent with the request. */
-const version = (given) => (given && typeof given === 'object' ? uploaded(given) : store.read(given));
-const versions = ({ from, to }) => Promise.all([from, to].map(async (side) => sourceOf(await version(side))));
+const remove = async ({ path }, { store }) => ({ ok: true, from: path.split('/')[0], ...await store.remove(path) });
+const inBin = async (_, { store }) => ({ ok: true, days: BIN_DAYS, charts: await store.bin() });
+const restore = async ({ from, id }, { store }) => ({ ok: true, ...await store.restore(from, id) });
+const discard = async ({ from, id }, { store }) => { await store.discard(from, id); return { ok: true }; };
+const history = async ({ path }, { store }) => ({ ok: true, versions: await store.versions(path) });
 
-const compare = async (body) => pool.run('compare', ...await versions(body));
-async function compareDeck(body) {
-  const r = await pool.run('compareDeck', ...await versions(body));
+/** Make an earlier version the current one. The one it replaces is kept as a version too. */
+async function goBack({ path, rev, id }, { store }) {
+  const doc = await store.read(path), old = await store.version(path, id), laid = await layOut(doc.file, undefined, old.text);
+  const saved = await store.save(path, rev, old.text, { keepNow: true });
+  if (laid.model) saved.path = await renamed(store, doc, laid.model);
+  return view({ ...saved, text: old.text }, laid);
+}
+
+/** Between one's own charts and the folder everyone can use. */
+async function move({ path, to }, { store }) {
+  const doc = await store.read(path), { model } = await layOut(doc.file, undefined, doc.text);
+  return { ok: true, ...await store.moveTo(to, path, model) };
+}
+
+/* ------------------------------------------------------------- comparing -- */
+
+/** One side of a comparison: a chart kept here, an earlier version of one, or a file sent with the request. */
+const version = (given, store) => (!given || typeof given !== 'object' ? store.read(given) : given.version ? store.version(given.path, given.version) : uploaded(given));
+const versions = ({ from, to }, { store }) => Promise.all([from, to].map(async (side) => sourceOf(await version(side, store))));
+
+const compare = async (body, at) => pool.run('compare', ...await versions(body, at));
+async function compareDeck(body, at) {
+  const r = await pool.run('compareDeck', ...await versions(body, at));
   if (!r.bytes) return { ...r.payload, ok: false };
-  return { file: r.bytes, type: PPTX, name: fileName(`${r.title || 'chart'} - what changed`, 'pptx') };
+  return { file: r.bytes, type: TYPE.pptx, name: `${clean(r.title) || 'Chart'} - what changed.pptx` };
 }
 
 /* ---------------------------------------------------------------- export -- */
 
-const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-const fileName = (title, ext) => `${String(title || 'chart').normalize('NFC').replace(/[^\p{L}\p{N} ()&+.-]+/gu, '-').replace(/\s+/g, ' ').trim().slice(0, 100) || 'chart'}.${ext}`;
+const TYPE = { pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', pdf: 'application/pdf', svg: 'image/svg+xml', yaml: 'application/yaml' };
 
-/** A file to download, or a JSON refusal. */
-async function exportFile({ path, rev, format = 'pptx', draft = false, split = false, into, slide, replace = false }) {
+/** A file to download or, on the user's own computer, to save beside the chart; or a JSON refusal. */
+async function exportFile({ path, rev, format = 'pptx', draft = false, split = false, page, into, slide, replace = false, save: keep = false }, { store }) {
   const doc = await store.read(path);
   // What is downloaded has to be what was on the screen.
   if (rev && rev !== doc.rev) deny(409, 'conflict', 'this chart was changed somewhere else since you opened it');
-  const src = sourceOf(doc);
-  if (format === 'yaml') {
-    const r = await pool.run('create', src);
-    if (!r.yaml) return { ...r.payload, ok: false };
-    return { file: Buffer.from(r.yaml), type: 'application/yaml', name: fileName(r.model.diagram?.title, 'yaml') };
-  }
-  if (format === 'svg') {
-    const r = await pool.run('render', src, { draft: !!draft });
-    if (!r.svg) return r.payload;
-    return { file: Buffer.from(r.svg), type: 'image/svg+xml', name: fileName(r.title, 'svg') };
-  }
-  if (format !== 'pptx') deny(400, 'bad-format', 'format must be pptx, svg or yaml');
-  const r = await pool.run('export', src, { draft: !!draft, split: !!split, replace: !!replace, slide: Number.isInteger(slide) ? slide : undefined,
-    into: typeof into === 'string' ? Buffer.from(into, 'base64') : undefined });
-  if (!r.bytes) return r.payload;
-  return { file: r.bytes, type: PPTX, name: fileName(r.title, 'pptx') };
+  if (!TYPE[format]) deny(400, 'bad-format', `format must be ${Object.keys(TYPE).join(', ')}`);
+  const src = sourceOf(doc), ways = { draft: !!draft, split: !!split, page: typeof page === 'string' ? page : undefined };
+  const r = format === 'yaml' ? await pool.run('create', src) : format === 'svg' ? await pool.run('render', src, ways) : format === 'pdf' ? await pool.run('pdf', src, ways)
+    : await pool.run('export', src, { ...ways, replace: !!replace, slide: Number.isInteger(slide) ? slide : undefined, into: typeof into === 'string' ? Buffer.from(into, 'base64') : undefined });
+  const made = r.bytes ?? r.svg ?? r.yaml;
+  if (!made) return { ...r.payload, ok: false };
+  const file = Buffer.from(made), name = `${doc.readOnly ? clean(r.title) || 'Chart' : doc.file.replace(/\.\w+$/, '')}.${format}`;
+  if (keep && config.desktop && !doc.readOnly) return { ok: true, saved: await store.saveBeside(doc.path, name, file) };
+  return { file, type: TYPE[format], name };
 }
+const advise = async ({ path }, { store }) => pool.run('advise', sourceOf(await store.read(path)));
+
+/** Open a saved file, or its folder with the file picked out, on the user's own computer. */
+async function show({ path, open: launch = false }, { store, dir }) {
+  if (!config.desktop) deny(403, 'not-here', 'this server is not on your computer');
+  const abs = path ? await store.find(path) : dir, windows = process.platform === 'win32', mac = process.platform === 'darwin';
+  const [cmd, args] = windows ? ['explorer.exe', [path && !launch ? `/select,"${abs}"` : `"${abs}"`]] : mac ? ['open', path && !launch ? ['-R', abs] : [abs]] : ['xdg-open', [path && !launch ? join(abs, '..') : abs]];
+  const p = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: windows });
+  p.on('error', (e) => console.error(JSON.stringify({ level: 'error', path: '/api/show', message: e.message })));
+  p.unref();
+  return { ok: true };
+}
+async function fileBy({ filing }, at) {
+  if (!FILING.includes(filing)) deny(400, 'bad-filing', `filing must be ${FILING.join(', ')}`);
+  at.setFiling(filing);
+  return { ok: true, saving: savingIn(at) };
+}
+const savingIn = (at) => (config.desktop ? { dir: at.dir, filing: at.filing, blocked: config.chartsBlocked || undefined } : undefined);
 
 /* ---------------------------------------------------------------- brand --- */
 
@@ -214,13 +261,13 @@ async function addTemplate({ name, data }) {
   return { ok: true, theme: `${id}@1.0`, template: file, fonts: theme?.type };
 }
 
-async function bootstrap() {
-  const [charts, samples] = await Promise.all([store.charts(), store.samples()]);
+async function bootstrap(_, at) {
+  const [charts, samples, bin] = await Promise.all([at.store.charts(), at.store.samples(), at.store.bin()]);
   return { ok: true, version: VERSION, charts, samples, themes: folders.themes(), templates: folders.templates(),
-    assist: { enabled: !!config.assistKey } };
+    binned: bin.length, person: at.person, saving: savingIn(at), assist: { enabled: !!config.assistKey } };
 }
 
-async function ask({ path, finding }) {
+async function ask({ path, finding }, { store }) {
   if (!config.assistKey) return { ok: false, code: 'no-api-key', reason: 'Ask Claude is switched off on this server' };
   const doc = await store.read(path);
   return assist({ key: config.assistKey, name: doc.file, text: doc.text, finding });
@@ -228,12 +275,13 @@ async function ask({ path, finding }) {
 
 const GET = {
   '/api/bootstrap': bootstrap,
-  '/api/rev': async (q) => ({ ok: true, rev: (await store.read(q.get('path'))).rev }),
+  '/api/rev': async (q, { store }) => ({ ok: true, rev: (await store.read(q.get('path'))).rev }),
   '/api/theme': async (q) => ({ ok: true, theme: await pool.run('theme', q.get('pin') || undefined) }),
 };
 const POST = {
   '/api/open': open, '/api/edit': edit, '/api/save': save, '/api/preview': preview,
-  '/api/create': createChart, '/api/import': importFile, '/api/columns': columns, '/api/duplicate': duplicate, '/api/delete': remove,
+  '/api/create': createChart, '/api/import': importFile, '/api/columns': columns, '/api/duplicate': duplicate, '/api/delete': remove, '/api/bin': inBin, '/api/bin/restore': restore, '/api/bin/delete': discard,
+  '/api/history': history, '/api/history/restore': goBack, '/api/move': move, '/api/show': show, '/api/filing': fileBy, '/api/advise': advise,
   '/api/compare': compare, '/api/compare/deck': compareDeck,
   '/api/export': exportFile, '/api/template': addTemplate, '/api/assist': ask,
 };
@@ -336,36 +384,52 @@ function hostAllowed(host) {
   return config.allowedHosts.includes(String(host ?? '').toLowerCase().replace(/:\d+$/, ''));
 }
 
-const digest = (s) => createHash('sha256').update(String(s ?? '')).digest();
-const keyed = (given) => timingSafeEqual(digest(given), digest(config.accessKey));
 const COOKIE = 'structchart';
-/** With an access key set: true when the request carries it, as a cookie or once in the address. */
+const whose = async (person) => ({ ...await workspaceOf(person), person });
+/**
+ * Who sent a request: { person }, with no name where nobody is asked who they are, or
+ * nothing at all once it has been answered here because they may not come in.
+ */
 function admitted(req, res, url) {
-  if (!config.accessKey) return true;
-  const cookie = (req.headers.cookie ?? '').split(/; */).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
-  if (cookie && keyed(cookie)) return true;
-  if (req.method === 'GET' && url.pathname === '/' && keyed(url.searchParams.get('key'))) {
-    // Swap the key for a cookie, and take it out of the address bar and the history.
-    res.writeHead(303, { ...HEADERS, location: '/', 'cache-control': 'no-store', 'set-cookie': `${COOKIE}=${config.accessKey}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000` });
-    res.end();
-    return false;
+  if (config.userHeader) {
+    const person = String(req.headers[config.userHeader] ?? '').trim();
+    if (person) return { person: person.slice(0, 200) };
+    deny(401, 'no-access', 'the sign-in in front of this server did not say who you are');
   }
-  if (url.pathname.startsWith('/api/')) deny(401, 'no-access', 'open structchart from the Start menu');
-  const page = '<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>structchart</title><p>Open structchart from the Start menu.</p></html>';
+  const people = users.any();
+  if (!config.accessKey && !people) return {};
+  const holder = (key) => (config.accessKey ? (key && sameKey(key, ownHash) ? {} : undefined) : ((person) => person && { person })(users.whoHas(key)));
+  const cookie = (req.headers.cookie ?? '').split(/; */).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  const known = holder(cookie);
+  const key = req.method === 'GET' && url.pathname === '/' && url.searchParams.get('key');
+  if (key && holder(key)) {
+    // Swap the key for a cookie, and take it out of the address bar and the history.
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    res.writeHead(303, { ...HEADERS, location: '/', 'cache-control': 'no-store', 'set-cookie': `${COOKIE}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure}` });
+    res.end();
+    return undefined;
+  }
+  if (known) return known;
+  const say = people && !config.accessKey ? 'Open structchart with your own sign-in link. Whoever runs this server can give you one.' : 'Open structchart from the Start menu.';
+  if (url.pathname.startsWith('/api/')) deny(401, 'no-access', say);
+  const page = '<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>structchart</title><p>' + say + '</p></html>';
   res.writeHead(401, { ...HEADERS, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(page) });
   res.end(page);
-  return false;
+  return undefined;
 }
+const ownHash = createHash('sha256').update(config.accessKey).digest('hex');
 
 async function handle(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch { deny(400, 'bad-url', 'malformed address'); }
   if (url.pathname === '/healthz') return sendJson(req, res, 200, { ok: true, version: VERSION });
   if (!hostAllowed(req.headers.host)) deny(421, 'unknown-host', 'this server does not answer to that host name (see ALLOWED_HOSTS)');
-  if (!admitted(req, res, url)) return undefined;
+  const who = admitted(req, res, url);
+  if (!who) return undefined;
+  const { person } = who;
 
   if (req.method === 'GET' || req.method === 'HEAD') {
-    if (GET[url.pathname]) return sendJson(req, res, 200, await GET[url.pathname](url.searchParams));
+    if (GET[url.pathname]) return sendJson(req, res, 200, await GET[url.pathname](url.searchParams, await whose(person)));
     if (dev) statics = loadStatic();
     // A page left open while the server was updated still asks for the version it started with.
     const [, version, name] = /^(\/v-[0-9a-f]+)?(\/.*)$/.exec(url.pathname);
@@ -393,7 +457,7 @@ async function handle(req, res) {
     deny(403, 'cross-origin', 'cross-site requests are not accepted');
   }
 
-  const out = await route(await readJson(req));
+  const out = await route(await readJson(req), await whose(person));
   if (!out.file) return sendJson(req, res, 200, out);
   res.writeHead(200, { ...HEADERS, 'content-type': out.type, 'content-length': out.file.length, 'cache-control': 'no-store',
     'content-disposition': `attachment; filename="${out.name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(out.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}` });
@@ -403,12 +467,12 @@ async function handle(req, res) {
 const server = createServer((req, res) => {
   handle(req, res).catch((e) => {
     if (res.headersSent) return res.destroy();
-    const known = e instanceof StoreError;
-    if (!known) console.error(JSON.stringify({ level: 'error', path: req.url, message: String(e?.message || e) }));
+    const known = e instanceof StoreError, status = known ? e.status : e.code === 'busy' ? 503 : e.fromJob && /^[a-z]+(-[a-z]+)+$/.test(e.code ?? '') ? 400 : 500;
+    if (status === 500) console.error(JSON.stringify({ level: 'error', path: req.url, message: String(e?.message || e) }));
     if (known && e.status === 413) res.setHeader('connection', 'close');
     const reason = e.code === 'ENOSPC' ? 'the disk is full, so nothing was saved. Free some space and try again'
       : e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS' ? 'the charts folder cannot be written to, so nothing was saved' : e.message;
-    return sendJson(req, res, known ? e.status : 500, { ok: false, code: known ? e.code : (e.code === 'busy' ? 'busy' : 'server-error'), reason });
+    return sendJson(req, res, status, { ok: false, code: status === 500 ? 'server-error' : e.code, reason });
   });
 });
 server.requestTimeout = 60_000;
@@ -420,7 +484,7 @@ server.on('error', (e) => {
 server.listen(config.port, config.host, () => {
   const { port } = server.address();
   const host = config.host === '0.0.0.0' || config.host === '::' ? 'localhost' : config.host;
-  console.log(JSON.stringify({ ok: true, stage: 'server', version: VERSION, url: `http://${host}:${port}/`, data: config.dataDir }));
+  console.log(JSON.stringify({ ok: true, stage: 'server', version: VERSION, url: `http://${host}:${port}/`, data: config.dataDir, charts: config.chartsDir }));
 });
 
 let stopping = false;
