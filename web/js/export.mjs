@@ -7,7 +7,8 @@ import { settled } from './edits.mjs';
 import { closeInline } from './inline.mjs';
 import { problems } from './checks.mjs';
 
-const fileName = (ext) => `${S.model.diagram.title.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 100) || 'chart'}.${ext}`;
+export const fileNameFor = (title, ext) => `${title.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 100) || 'chart'}.${ext}`;
+const fileName = (ext) => fileNameFor(S.model.diagram.title, ext);
 
 async function ready() {
   closeInline(); emit('leaving');
@@ -45,9 +46,9 @@ async function refused(r, options) {
 }
 
 /* -------------------------------------------------------------- pictures -- */
-async function picture(times) {
-  const { w, h: high } = S.geometry.canvas;
-  const svg = renderSVG(S.geometry, { draft: problems().some((p) => p.error) });
+export async function picture(geometry, times, draft) {
+  const { w, h: high } = geometry.canvas;
+  const svg = renderSVG(geometry, { draft });
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   try {
     const img = new Image();
@@ -59,18 +60,19 @@ async function picture(times) {
     return await new Promise((ok) => { c.toBlob(ok, 'image/png'); });
   } finally { URL.revokeObjectURL(url); }
 }
+const now = (times) => picture(S.geometry, times, problems().some((p) => p.error));
 async function png(times) {
   if (!await ready()) return;
-  saveBlob(await picture(times), fileName('png'));
+  saveBlob(await now(times), fileName('png'));
   toast('Picture downloaded.');
 }
 export async function copyImage() {
   if (!await ready()) return;
   try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture(3) })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': now(3) })]);
     toast('Copied. Paste it into an email or a slide.');
   } catch {
-    saveBlob(await picture(3), fileName('png'));
+    saveBlob(await now(3), fileName('png'));
     toast('The browser did not allow copying, so the picture was downloaded instead.', { kind: 'warn' });
   }
 }
@@ -95,6 +97,10 @@ export function updateDeck(given) {
   });
 }
 
+export async function compareThis() {
+  if (await ready()) (await import('./compare.mjs')).compareWith({ path: S.doc.path, title: S.model.diagram.title });
+}
+
 export function mount() {
   on('split', () => download({ format: 'pptx', split: true }));
   $('btnExport').onclick = () => download({ format: 'pptx' });
@@ -102,7 +108,8 @@ export function mount() {
     { label: 'PowerPoint', hint: 'Boxes and lines you can edit', icon: 'download', run: () => download({ format: 'pptx' }) },
     splitOffer() ? { label: 'PowerPoint, split into several slides', hint: S.payload.split.reason, icon: 'download', run: () => download({ format: 'pptx', split: true }) } : null,
     problems().some((p) => p.error) ? { label: 'Draft PowerPoint', hint: 'As it is now, with a watermark', icon: 'download', run: () => download({ format: 'pptx', draft: true }) } : null,
-    { label: 'Update a chart in my existing deck…', icon: 'file', run: () => updateDeck() }, '-',
+    { label: 'Update a chart in my existing deck…', icon: 'file', run: () => updateDeck() },
+    { label: 'Show what changed…', hint: 'Against another chart or a file', icon: 'compare', run: compareThis }, '-',
     { label: 'Copy image', icon: 'copy', run: copyImage },
     { label: 'Picture (PNG)', hint: 'For documents and email', icon: 'image', run: () => png(2) }, { label: 'Large picture (PNG)', hint: 'For print', icon: 'image', run: () => png(4) },
     { label: 'Drawing (SVG)', icon: 'image', run: () => download({ format: 'svg', draft: problems().some((p) => p.error) }) }, '-',

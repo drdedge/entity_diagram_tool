@@ -74,6 +74,7 @@ const STATES = { saved: ['Saved', 'check'], saving: ['Saving…', null], offline
 let savingTimer;
 function showStatus() {
   const put = () => { const [words, i] = STATES[S.status]; $('saveState').className = S.status; render($('saveState'), i ? icon(i, 14) : null, h('span', words)); };
+  $('saveState').dataset.state = S.status; // at once, unlike the words
   clearTimeout(savingTimer);
   if (S.status === 'saving') savingTimer = setTimeout(put, 500); else put(); // a quick save is not worth a flicker
 }

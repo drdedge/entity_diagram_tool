@@ -6,7 +6,8 @@ import { post, toBase64 } from './api.mjs';
 import { commit, undo } from './edits.mjs';
 import * as act from './actions.mjs';
 import { newSubsidiary } from './inline.mjs';
-import { ROLES, KINDS, COUNTRIES, roleOf, roleSwatch, parsePct } from './words.mjs';
+import { compareThis } from './export.mjs';
+import { ROLES, KINDS, COUNTRIES, roleOf, roleSwatch, parsePct, longDate } from './words.mjs';
 import { countryCode } from './rows.mjs';
 
 /* ---------------------------------------------------------------- fields -- */
@@ -162,7 +163,7 @@ function chartForm() {
   const theme = d.theme ?? 'house-default@1.0';
   return [head('Chart', d.title), h('p.hint', 'Select a company, a line or a box to edit it.'),
     field('Title', text('chart:title', d.title, (t) => (t ? set({ title: t }) : 'The chart needs a title.'), { multiline: true })),
-    field('As at', h('input', { type: 'date', key: 'chart:as_at', value: d.as_at ?? '', 'data-shown': d.as_at ?? '', onchange: (e) => set({ as_at: e.target.value || null }) })),
+    field('As at', h('input', { type: 'date', key: 'chart:as_at', value: d.as_at ?? '', 'data-shown': d.as_at ?? '', onchange: (e) => set({ as_at: e.target.value || null }) }), d.as_at ? `Shown as ${longDate(d.as_at)}` : 'No date is shown'),
     field('Source line', text('chart:source', d.source, (t) => set({ source: t || null }), { multiline: true, placeholder: 'e.g. Company information' })),
     h('h3', 'Look'),
     h('div.field', { key: 'chart:spacing' }, h('span', 'Spacing'), pills('chart:spacings', 'Spacing', SPACING, spacingOf(d.density) ?? 1, (v) => set({ density: v === 1 ? null : v }))),
@@ -171,6 +172,8 @@ function chartForm() {
     h('div.two', field('Max per row', text('chart:max', d.comb_max, (t) => { if (t && !(Number.isInteger(+t) && +t >= 2)) return 'Enter a whole number, 2 or more.'; return set({ comb_max: t ? Number(t) : null }); }, { inputmode: 'numeric', placeholder: '6' })),
       widths.length > 1 ? field('Card width', pick('chart:width', size ?? '', [['', 'Automatic'], ...widths.map((w, i) => [w, i === 0 ? 'Narrowest' : i === widths.length - 1 ? 'Widest' : `Size ${i + 1} of ${widths.length}`])], (v) => commit({ layout_hint: { box_width: v ? Number(v) : null, model_hash: null } }))) : null),
     tick('chart:dual', 'Show voting % beside the share', !!d.dual_pct, (v) => set({ dual_pct: v || null })),
+    h('h3', 'Versions'),
+    h('button.small', { type: 'button', key: 'chart:compare', onclick: compareThis }, icon('compare'), 'Show what changed…'),
     h('h3', 'Your firm’s template'),
     S.boot.themes.length > 1 ? field('Colours and fonts', pick('chart:theme', theme, S.boot.themes.map((t) => [t, themeName(t)]), (v) => {
       const own = S.boot.templates.find((t) => t === `${v.split('@')[0]}.potx`);

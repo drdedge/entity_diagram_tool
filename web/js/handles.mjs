@@ -4,7 +4,7 @@ import { S, on, emit, select, selectedCompanies, onlySelected, company, nameOf, 
 import { $, h, icon, iconButton, menu, render, plural } from './dom.mjs';
 import { screenBox } from './canvas.mjs';
 import { newSubsidiary, newOwner, editName, editShare } from './inline.mjs';
-import { setRole, removeSelected, createOutline, setOutline, align, resetPosition, isMoved } from './actions.mjs';
+import { setRole, removeSelected, createOutline, setOutline, align, resetPosition, isMoved, rowOf, moveAlong } from './actions.mjs';
 import { ROLES, roleOf, roleSwatch, pctText } from './words.mjs';
 
 let hovered = null, hideTimer, busy = false;
@@ -42,16 +42,17 @@ function drawBar() {
   const b = (label, name, fn, cls = '') => h(`button${cls}`, { type: 'button', onclick: (e) => fn(e.currentTarget) }, name && icon(name), h('span', label));
   const rule = () => h('i.rule');
   const del = iconButton('trash', 'Delete', () => removeSelected(), { class: 'danger' });
+  const along = () => (rowOf(ids).length ? [iconButton('left', 'Move left (Shift + ←)', () => moveAlong(ids, -1)), iconButton('right', 'Move right (Shift + →)', () => moveAlong(ids, 1))] : []);
   const details = h('button.only-narrow', { type: 'button', onclick: () => emit('show', { tab: 'details' }) }, 'Edit');
   let items;
   if (ids.length === 1 && S.sel.length === 1) {
     const [id] = ids;
-    items = [b('Subsidiary', 'plus', () => newSubsidiary(id)), b('Owner', 'plus', () => newOwner(id)), rule(), b('Rename', null, () => editName(id)), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'),
+    items = [b('Subsidiary', 'plus', () => newSubsidiary(id)), b('Owner', 'plus', () => newOwner(id)), rule(), b('Rename', null, () => editName(id)), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), along(),
       isMoved(id) ? b('Reset position', null, () => resetPosition(ids)) : null, details, rule(), del];
   } else if (ids.length > 1) {
     items = [h('span.count-text', plural(ids.length, 'company', 'companies')), rule(), b('Role', 'down', (e) => roleMenu(e, ids), '.flip'), b('Group', 'group', (e) => outlineMenu(e, 'group', ids)), b('Perimeter', 'ring', (e) => outlineMenu(e, 'overlay', ids)),
       b('Line up', 'down', (e) => menu(e, [{ label: 'In one row', run: () => align('row') }, { label: 'On one centre line', run: () => align('centre') },
-        ids.length > 2 ? { label: 'Space evenly', run: () => align('spread') } : null, ids.some(isMoved) ? { label: 'Reset positions', run: () => resetPosition(ids) } : null]), '.flip'), details, rule(), del];
+        ids.length > 2 ? { label: 'Space evenly', run: () => align('spread') } : null, ids.some(isMoved) ? { label: 'Reset positions', run: () => resetPosition(ids) } : null]), '.flip'), along(), details, rule(), del];
   } else {
     const one = S.sel.length === 1 ? S.sel[0] : null, x = one?.type === 'edge' && holding(one.id);
     items = x ? [h('span.count-text', `${nameOf(x.parent)} owns ${pctText(x.pct) || 'a share'} of ${nameOf(x.child)}`), rule(), b('Change %', null, () => editShare(one.id)), details, del]

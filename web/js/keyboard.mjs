@@ -6,16 +6,16 @@ import { undo, redo, canUndo, canRedo } from './edits.mjs';
 import { fit, zoomBy, focusCard, reveal } from './canvas.mjs';
 import { holdSpace } from './gestures.mjs';
 import { newCompany, newSubsidiary, newSibling, editName, editShare } from './inline.mjs';
-import { removeSelected, createOutline } from './actions.mjs';
+import { removeSelected, createOutline, moveAlong } from './actions.mjs';
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const C = mac ? '⌘' : 'Ctrl';
 const LIST = [
-  ['Building the chart', [['Enter', 'Add a subsidiary of the selected company'], ['Tab', 'Add another company beside it'], ['N', 'Add a company'], ['F2', 'Rename, or change the %'], ['Delete', 'Delete what is selected'], [`${C} + G`, 'Put the selected companies in a group box'], ['Drag onto a company', 'Move it under that company'], ['Alt + drag', 'Place a card by hand']]],
+  ['Building the chart', [['Enter', 'Add a subsidiary of the selected company'], ['Tab', 'Add another company beside it'], ['N', 'Add a company'], ['F2', 'Rename, or change the %'], ['Delete', 'Delete what is selected'], [`${C} + G`, 'Put the selected companies in a group box'], ['Drag onto a company', 'Move it under that company'], ['Drag between two', 'Change the order'], ['Shift + ← →', 'Move it along its row'], ['Alt + drag', 'Place a card by hand']]],
   ['Getting around', [['Arrow keys', 'Move through owners and subsidiaries'], [`Shift or ${C} + click`, 'Select several'], ['Shift + drag', 'Select everything in an area'], [`${C} + A`, 'Select all companies'], ['Esc', 'Select nothing'], [`${C} and + − 0`, 'Zoom in, out, fit'], ['Space + drag', 'Move the view']]],
   ['Everywhere', [[`${C} + Z`, 'Undo'], [mac ? '⌘ + Shift + Z' : 'Ctrl + Y', 'Redo'], ['?', 'Show this list']]],
 ];
-export const showHelp = () => dialog('Shortcuts', () => h('div.keys', LIST.map(([title, rows]) => h('section', h('h3', title), h('dl', rows.map(([k, what]) => [h('dt', h('kbd', k)), h('dd', what)]))))), { wide: true });
+export const showHelp = () => dialog('Shortcuts', () => h('div.keys', LIST.map(([title, rows]) => h('section', h('h3', title), h('dl', rows.map(([k, what]) => [h('dt', h('kbd', k)), h('dd', what)]))))), { size: 'wide' });
 
 function arrow(key) {
   const now = onlySelected('node') ?? document.activeElement?.closest?.('[data-node]')?.dataset.node ?? selectedCompanies()[0];
@@ -65,6 +65,10 @@ function onKey(e) {
   if (k === 'n') return act(newCompany);
   if (k === 'F2') return act(() => (node ? editName(node) : edge && editShare(edge)));
   if (k === 'Delete' || k === 'Backspace') return act(removeSelected);
+  if (e.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight') && (card || selectedCompanies().length)) {
+    const ids = selectedCompanies().length ? selectedCompanies() : [card];
+    return act(() => moveAlong(ids, k === 'ArrowLeft' ? -1 : 1));
+  }
   if (/^Arrow/.test(k)) return act(() => arrow(k));
   return undefined;
 }

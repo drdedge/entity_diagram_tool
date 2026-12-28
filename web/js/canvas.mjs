@@ -10,7 +10,7 @@ import * as gestures from './gestures.mjs';
 
 const PT = 4 / 3; // CSS pixels in a point
 export const view = { x: 0, y: 0, k: 1, fitted: true };
-let viewport, stage, paper, overlay, shown = null, frame = 0;
+let viewport, stage, paper, overlay, shown = null, carried = null, frame = 0;
 
 /* ------------------------------------------------------------------ zoom -- */
 function applyView() {
@@ -80,17 +80,20 @@ export function reveal(type, id) {
 /* --------------------------------------------------------------- drawing -- */
 function paint(geo) { paper.replaceChildren(parseSVG(renderSVG(geo))); }
 
+const shifted = (geo, { ids, dx, dy }) => ({ ...geo, nodes: geo.nodes.map((n) => (!ids.includes(n.id) ? n : { ...n, x: n.x + dx, y: n.y + dy,
+  text: { ...n.text, top: n.text.top + dy }, badges: (n.badges ?? []).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })) })) });
 /** Leave dropped cards where they were let go until the new drawing arrives. */
 export function carry(ids, dx, dy) {
-  shown = { ...shown, nodes: shown.nodes.map((n) => (!ids.includes(n.id) ? n : { ...n, x: n.x + dx, y: n.y + dy,
-    text: { ...n.text, top: n.text.top + dy }, badges: (n.badges ?? []).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })) })) };
+  carried = { ids, dx, dy };
+  shown = shifted(shown, carried);
   paint(shown);
 }
 
 function draw({ animate = false, optimistic = false } = {}) {
   cancelAnimationFrame(frame);
   stage.classList.remove('moving');
-  const geo = S.geometry;
+  if (!optimistic) carried = null;
+  const geo = carried && S.geometry ? shifted(S.geometry, carried) : S.geometry;
   $('undrawn').hidden = !S.undrawn;
   $('undrawnWhy').textContent = S.undrawn ?? '';
   stage.classList.toggle('stale', !!S.undrawn);

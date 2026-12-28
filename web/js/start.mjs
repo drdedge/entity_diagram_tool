@@ -94,15 +94,21 @@ export function pasteBox(given = '') {
     make.onclick = () => { const csv = toRegister(parseCells(area.value)); close(); importData('pasted.csv', btoa(unescape(encodeURIComponent(csv))), 'Untitled structure'); };
     look();
     return [area, out, h('div.dialog-actions', h('button', { type: 'button', onclick: example }, 'Download an example'), h('button', { type: 'button', onclick: () => close() }, 'Cancel'), make)];
-  }, { wide: true });
+  }, { size: 'wide' });
 }
 
 /* ----------------------------------------------------------------- recent -- */
 const rel = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-function ago(iso) {
+export function ago(iso) {
   const s = (new Date(iso) - Date.now()) / 1000;
   for (const [unit, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(s) >= n) return Math.abs(s) > 86400 * 14 ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : rel.format(Math.round(s / n), unit);
   return 'just now';
+}
+/** Charts can share a title. Then their file names, which cannot, tell them apart. */
+export function twinsOf(charts) {
+  const seen = new Map();
+  for (const c of charts) seen.set(c.title, (seen.get(c.title) ?? 0) + 1);
+  return (c) => (seen.get(c.title) > 1 ? `No. ${/ (\d+)\.\w+$/.exec(c.path)?.[1] ?? 1}` : '');
 }
 async function refresh() { const b = await get('/api/bootstrap'); if (b.ok) S.boot = b; draw(); }
 const manage = (c) => [
@@ -115,6 +121,7 @@ const manage = (c) => [
     refresh();
   } },
   { label: 'Duplicate', icon: 'copy', run: async () => { const r = await post('/api/duplicate', { path: c.path, title: `${c.title} (copy)` }); if (!r.ok) toast(r.reason, { kind: 'error' }); refresh(); } },
+  { label: 'Compare with…', icon: 'compare', run: async () => (await import('./compare.mjs')).compareWith({ path: c.path, title: c.title }) },
   { label: 'Download PowerPoint', icon: 'download', run: async () => { const r = await postForFile('/api/export', { path: c.path, format: 'pptx' }); if (r.ok && r.blob) saveBlob(r.blob, r.name); else toast('This chart has things to fix first. Open it to see them.', { kind: 'warn' }); } },
   '-',
   { label: 'Delete…', icon: 'trash', danger: true, run: async () => {
@@ -124,14 +131,14 @@ const manage = (c) => [
     refresh();
   } },
 ];
-const card = (c) => h('li', { key: c.path }, h('button.chart-card', { type: 'button', onclick: () => begin(post('/api/open', { path: c.path })) }, thumb(c), h('span.name', c.title), h('small', `Edited ${ago(c.modified)}`)),
+const card = (c, twin) => h('li', { key: c.path }, h('button.chart-card', { type: 'button', onclick: () => begin(post('/api/open', { path: c.path })) }, thumb(c), h('span.name', c.title), h('small', [twin, `Edited ${ago(c.modified)}`].filter(Boolean).join(' · '))),
   iconButton('dots', `More for ${c.title}`, (e) => menu(e.currentTarget, manage(c)), { 'aria-haspopup': 'menu' }));
 
 /** The same example can ship in two formats; show it once. */
 const samples = () => { const seen = new Set(); return [...S.boot.samples].sort((a, b) => Number(/\.csv$/.test(a.path)) - Number(/\.csv$/.test(b.path))).filter((s) => !seen.has(s.title) && seen.add(s.title)); };
 
 export function draw() {
-  const { charts } = S.boot, q = find.trim().toLowerCase();
+  const { charts } = S.boot, twins = twinsOf(charts), q = find.trim().toLowerCase();
   const list = q ? charts.filter((c) => c.title.toLowerCase().includes(q)) : charts;
   render($('start'), h('header', icon('chart', 22), h('strong', 'structchart')),
     h('div.start-body',
@@ -145,7 +152,7 @@ export function draw() {
           h('div.way-actions', h('button.primary', { type: 'button', onclick: blank }, 'New chart'))),
         h('section.way.templates', h('h2', 'Start from an example'), h('ul', samples().slice(0, 4).map((s) => h('li', { key: s.path }, h('button.chart-card', { type: 'button', onclick: () => useSample(s) }, thumb(s), h('span.name', s.title))))))),
       charts.length ? h('div.recent-head', { key: 'rh' }, h('h2', 'Recent charts'), charts.length > 8 ? h('label.search', icon('search'), h('input', { type: 'search', key: 'find', placeholder: 'Find a chart', 'aria-label': 'Find a chart', value: find, oninput: (e) => { find = e.target.value; draw(); } })) : null) : null,
-      charts.length ? h('ul.recent', { key: 'rl' }, list.map(card)) : null,
+      charts.length ? h('ul.recent', { key: 'rl' }, list.map((c) => card(c, twins(c)))) : null,
       charts.length && !list.length ? h('p.hint', `No chart called “${find}”.`) : null));
   lookForThumbs();
 }

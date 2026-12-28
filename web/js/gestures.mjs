@@ -3,7 +3,8 @@
 import { S, select, isSelected, selectedCompanies, nameOf, cardOf, emit, ownersOf } from './state.mjs';
 import { svgEl, menu, toast, isTyping } from './dom.mjs';
 import { zoomBy, panBy, toChart, px, carry, screenBox } from './canvas.mjs';
-import { canOwn, reparent, nudge, addOwner, resetPosition } from './actions.mjs';
+import { canOwn, reparent, nudge, addOwner, resetPosition, rowOf, reorder } from './actions.mjs';
+import { placed, keptBy, ownerInCommon } from './order.mjs';
 import { undo } from './edits.mjs';
 import { editName, editShare, editTitle } from './inline.mjs';
 import { problemsOn } from './checks.mjs';
@@ -18,14 +19,18 @@ let viewport, space = false, last = null, opened = null;
 export const holdSpace = (on) => { space = on; viewport.classList.toggle('grab', on); };
 const toggles = (ev) => ev.shiftKey || ev.ctrlKey || ev.metaKey;
 
-/** Follow one pointer until it is released. Escape cancels. */
+/** Follow one pointer until it is released. Escape cancels. Alt counts at once, without
+ * waiting for the pointer to move again. */
 function track(ev, { move, done, cancel }) {
+  let at = ev;
+  const alt = (e) => { if (e.key === 'Alt') { e.preventDefault(); move({ clientX: at.clientX, clientY: at.clientY, altKey: e.type === 'keydown' }); } };
   const stop = () => { for (const [t, f] of on) removeEventListener(t, f, true); };
   const on = [
-    ['pointermove', (e) => { if (e.pointerId === ev.pointerId) move(e); }],
+    ['pointermove', (e) => { if (e.pointerId === ev.pointerId) { at = e; move(e); } }],
     ['pointerup', (e) => { if (e.pointerId === ev.pointerId) { stop(); done(e); } }],
     ['pointercancel', () => { stop(); cancel?.(); }],
-    ['keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); stop(); cancel?.(); } }],
+    ['keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); stop(); cancel?.(); } else alt(e); }],
+    ['keyup', alt],
   ];
   for (const [t, f] of on) addEventListener(t, f, true);
   return () => { stop(); cancel?.(); };
@@ -83,22 +88,58 @@ function ghost(n) {
   n.text.lines.forEach((ln, i) => g.append(svgEl('text', { x: n.x + n.w / 2, y: n.text.top + i * n.text.font_size * n.text.line_height + n.text.font_size * 0.86, 'font-size': n.text.font_size, fill: n.text.colour, 'text-anchor': 'middle' }, ln)));
   return g;
 }
-const HINT = 'Drop on a company to move it there. Hold Alt to place it by hand.';
+const HINT = 'Drop a card on a company to move it there, or between two to change the order. Hold Alt to place it by hand.';
+const within = (n, p, m = 0) => p.x >= n.x - m && p.x <= n.x + n.w + m && p.y >= n.y - m && p.y <= n.y + n.h + m;
+const midX = (n) => n.x + n.w / 2;
+
+/** What letting go at a point would do. A card takes the drop in its middle; its two sides,
+ * and the gaps between cards, are places in the row. */
+function planner(ids, others) {
+  const row = rowOf(ids), beside = others.filter((n) => row.includes(n.id));
+  const own = ids.map(cardOf).filter(Boolean);
+  const gap = (near, p) => { // the two cards either side of the point
+    const line = near.sort((a, b) => a.x - b.x);
+    return { a: line.filter((n) => midX(n) <= p.x).at(-1), b: line.find((n) => midX(n) > p.x) };
+  };
+  const spot = (a, b, more) => ({ kind: 'between', left: a?.id, right: b?.id, a, b, ...more });
+  const inRow = (n, p) => Math.abs(n.y + n.h / 2 - p.y) < n.h * 0.85;
+  return (p) => {
+    const over = others.find((n) => within(n, p)) ?? others.find((n) => within(n, p, Math.min(px(6), 3)));
+    const side = over ? Math.min(over.w * 0.28, Math.max(over.w * 0.18, px(26))) : 0;
+    const atEdge = over && beside.includes(over) && (p.x < over.x + side || p.x > over.x + over.w - side);
+    if (over && !atEdge) return { kind: 'onto', over };
+    const line = beside.filter((n) => inRow(n, p));
+    if (line.length) {
+      const reach = [...line, ...own.filter((n) => inRow(n, p))], w = own[0].w;
+      const cousin = others.some((n) => !beside.includes(n) && inRow(n, p) && Math.abs(midX(n) - p.x) < Math.min(...reach.map((x) => Math.abs(midX(x) - p.x))));
+      if (!cousin && p.x > Math.min(...reach.map((n) => n.x)) - w && p.x < Math.max(...reach.map((n) => n.x + n.w)) + w) {
+        const { a, b } = gap(line, p);
+        return { ...spot(a, b), same: placed(row, ids, { left: a?.id, right: b?.id }).join() === row.join(), kept: keptBy(S.model, row, ids, { left: a?.id, right: b?.id }) };
+      }
+    }
+    // Between two companies of another owner: under that owner, at that place.
+    const { a, b } = gap(others.filter((n) => inRow(n, p)), p);
+    const owner = a && b && ownerInCommon(S.model, S.geometry, a.id, b.id);
+    if (owner && !ids.includes(owner) && ids.every((x) => canOwn(owner, x) && !ownersOf(x).some((o) => o.parent === owner))) return spot(a, b, { owner });
+    return { kind: 'nothing' };
+  };
+}
 
 function dragCard(ev, id) {
   const ids = isSelected('node', id) ? selectedCompanies() : [id];
   const cards = ids.map(cardOf).filter(Boolean), lead = cardOf(id);
   const chart = viewport.querySelector('#chartspace'), unit = S.geometry.canvas.grid || 4;
   const start = toChart(ev), layer = svgEl('g', { class: 'dragging' }), tip = viewport.querySelector('#dragTip');
-  const ring = svgEl('rect', { class: 'drop', rx: 5 }), land = cards.map((c) => svgEl('rect', { class: 'landing', width: c.w, height: c.h, rx: c.style.radius }));
-  const others = S.geometry.nodes.filter((n) => !ids.includes(n.id));
-  let ghosts = null, over = null, ok = false, d = { x: 0, y: 0 }, snap = null;
+  const ring = svgEl('rect', { class: 'drop', rx: 5 }), land = cards.map((c) => svgEl('rect', { class: 'landing', width: c.w, height: c.h, rx: c.style.radius })), mark = svgEl('path', { class: 'insert' });
+  const others = S.geometry.nodes.filter((n) => !ids.includes(n.id)), plan = planner(ids, others);
+  const see = (el, yes) => el.setAttribute('visibility', yes ? 'visible' : 'hidden');
+  let ghosts = null, d = { x: 0, y: 0 }, now = { kind: 'nothing' };
 
   const move = (e) => {
     if (!ghosts) {
       if (!far(ev, e)) return;
       ghosts = cards.map(ghost);
-      layer.append(...land, ring, ...ghosts);
+      layer.append(...cards.map((c) => svgEl('rect', { class: 'origin', x: c.x - 1, y: c.y - 1, width: c.w + 2, height: c.h + 2, rx: c.style.radius })), ...land, ring, ...ghosts, mark);
       chart.append(layer);
       viewport.classList.add('dragging-card');
       emit('dragging', true);
@@ -106,59 +147,72 @@ function dragCard(ev, id) {
     const p = toChart(e);
     d = { x: p.x - start.x, y: p.y - start.y };
     for (const g of ghosts) g.setAttribute('transform', `translate(${d.x} ${d.y})`);
-    const near = px(6);
-    over = e.altKey ? null : others.find((n) => p.x >= n.x - near && p.x <= n.x + n.w + near && p.y >= n.y - near && p.y <= n.y + n.h + near) ?? null;
-    const already = over && ids.every((x) => ownersOf(x).some((o) => o.parent === over.id));
-    ok = !!over && !already && ids.some((x) => canOwn(over.id, x));
-    ring.setAttribute('visibility', over ? 'visible' : 'hidden');
-    ring.setAttribute('class', `drop${ok ? '' : ' no'}`);
-    if (over) for (const [k, v] of Object.entries({ x: over.x - 4, y: over.y - 4, width: over.w + 8, height: over.h + 8 })) ring.setAttribute(k, v);
-    snap = over ? null : landing(e.altKey);
-    land.forEach((r, i) => { r.setAttribute('visibility', snap ? 'visible' : 'hidden'); if (snap) { r.setAttribute('x', cards[i].x + snap.x); r.setAttribute('y', cards[i].y + snap.y); } });
-    layer.classList.toggle('over', !!over);
+    now = e.altKey ? { kind: 'by-hand', ...landing() } : plan(p);
+    let ok = true, words;
+    see(ring, now.kind === 'onto');
+    if (now.kind === 'onto') {
+      const { over } = now, already = ids.every((x) => ownersOf(x).some((o) => o.parent === over.id));
+      ok = now.ok = !already && ids.some((x) => canOwn(over.id, x));
+      words = ok ? `Move under ${nameOf(over.id)}` : already ? `Already under ${nameOf(over.id)}` : `${nameOf(over.id)} is owned by ${listNames(ids.map(nameOf), 1)}`;
+      ring.setAttribute('class', `drop${ok ? '' : ' no'}`);
+      for (const [k, v] of Object.entries({ x: over.x - 4, y: over.y - 4, width: over.w + 8, height: over.h + 8 })) ring.setAttribute(k, v);
+    }
+    const between = now.kind === 'between' && !now.same;
+    see(mark, between);
+    if (between) {
+      const { a, b } = now, one = a ?? b, x = a && b && b.x > a.x + a.w ? (a.x + a.w + b.x) / 2 : b ? b.x - px(7) : a.x + a.w + px(7), cap = px(5);
+      mark.setAttribute('d', `M${x - cap} ${one.y - 2} H${x + cap} M${x} ${one.y - 2} V${one.y + one.h + 2} M${x - cap} ${one.y + one.h + 2} H${x + cap}`);
+      words = `${now.owner ? `Move under ${nameOf(now.owner)}, ` : 'Move '}${b && (!a || b.x - p.x < p.x - a.x - a.w) ? `before ${nameOf(b.id)}` : `after ${nameOf(a.id)}`}`;
+      if (now.kept) { ok = false; words = `“${now.kept.outline.label}” is kept together`; }
+      mark.setAttribute('class', `insert${ok ? '' : ' no'}`);
+    } else if (now.kind === 'between') words = 'Stays here. Hold Alt to place it by hand';
+    land.forEach((r, i) => { see(r, now.kind === 'by-hand'); if (now.kind === 'by-hand') { r.setAttribute('x', cards[i].x + now.x); r.setAttribute('y', cards[i].y + now.y); } });
+    layer.classList.toggle('over', now.kind === 'onto');
+    layer.classList.toggle('sorting', between);
     tip.hidden = false;
-    tip.textContent = over ? (ok ? `Move under ${nameOf(over.id)}` : already ? `Already under ${nameOf(over.id)}` : `${nameOf(over.id)} is owned by ${listNames(ids.map(nameOf), 1)}`)
-      : snap ? (e.altKey ? 'Place by hand' : 'Shift along the row') : HINT;
-    tip.classList.toggle('no', !!over && !ok);
-    const r = viewport.getBoundingClientRect();
-    tip.style.left = `${Math.min(r.width - tip.offsetWidth - 8, e.clientX - r.left + 16)}px`;
-    tip.style.top = `${e.clientY - r.top + 18}px`;
+    tip.textContent = words ?? (now.kind === 'by-hand' ? 'Place by hand' : 'Drop on a company, or between two');
+    tip.classList.toggle('no', !ok);
+    const r = viewport.getBoundingClientRect(), y = e.clientY - r.top;
+    tip.style.left = `${Math.max(8, Math.min(r.width - tip.offsetWidth - 8, e.clientX - r.left + 16))}px`;
+    tip.style.top = `${y + 18 + tip.offsetHeight > r.height ? y - tip.offsetHeight - 12 : y + 18}px`;
   };
-  /** Where a nudge would land: on the grid, in its row unless Alt is held, and pulled
-   * into line with a neighbour's centre when close to it. */
-  const landing = (free) => {
-    if (!free && Math.abs(d.y) > lead.h * 0.75) return null;
+  /** Where placing by hand would land: on the grid, and pulled into line with a
+   * neighbour's centre when close to it. */
+  const landing = () => {
     let x = Math.round(d.x / unit) * unit;
-    const mid = lead.x + lead.w / 2 + d.x;
-    const line = others.map((n) => n.x + n.w / 2).filter((c) => Math.abs(c - mid) < 6).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
-    if (line !== undefined) x = line - lead.x - lead.w / 2;
-    return { x, y: free ? Math.round(d.y / unit) * unit : 0 };
+    const mid = midX(lead) + d.x;
+    const line = others.map(midX).filter((c) => Math.abs(c - mid) < 6).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+    if (line !== undefined) x = line - midX(lead);
+    return { x, y: Math.round(d.y / unit) * unit };
   };
   const end = () => { layer.remove(); tip.hidden = true; viewport.classList.remove('dragging-card'); if (ghosts) emit('dragging', false); };
   const done = (e) => {
-    const drew = !!ghosts;
+    const drew = !!ghosts, back = () => emit('doc', { animate: true });
     end();
     if (!drew) return click({ type: 'node', id }, ev);
-    if (over && ok) drop(ids, over.id, d, e);
-    else if (snap && (snap.x || snap.y)) {
-      carry(ids, snap.x, snap.y);
-      nudge(ids.map((x) => ({ id: x, dx: snap.x, dy: snap.y }))).then((saved) => {
+    if (now.kind === 'onto') { if (now.ok) drop(ids, now.over.id, d, e); else toast(tip.textContent); } else if (now.kind === 'by-hand') {
+      if (!now.x && !now.y) return undefined;
+      carry(ids, now.x, now.y);
+      nudge(ids.map((x) => ({ id: x, dx: now.x, dy: now.y }))).then((saved) => {
         if (saved && ids.some((x) => problemsOn(x).some((p) => p.error && p.position))) {
           toast('The chart does not work with the card there.', { kind: 'warn', actions: [['Undo', undo], ['Reset position', () => resetPosition(ids)]] });
         }
       });
-    } else if (!over && !snap) toast(HINT);
+    } else if (now.kind === 'nothing' || now.same) toast(HINT, { ms: 6000 });
+    else if (now.owner) drop(ids, now.owner, d, e, now);
+    else { carry(ids, d.x, d.y); reorder(ids, now).then((moved) => moved || back()); }
+    return undefined;
   };
   track(ev, { move, done, cancel: end });
 }
-function drop(ids, owner, d, e) {
+function drop(ids, owner, d, e, spot) {
   const owners = ids.length === 1 ? ownersOf(ids[0]) : [];
-  if (owners.length < 2) { carry(ids, d.x, d.y); if (!reparent(ids, owner)) emit('doc', {}); return; }
+  if (owners.length < 2) { carry(ids, d.x, d.y); if (!reparent(ids, owner, undefined, spot)) emit('doc', {}); return; }
   // Several owners: only the person knows which one is giving way.
   const child = ids[0], at = screenBox('node', owner), r = viewport.getBoundingClientRect();
   const anchor = viewport.querySelector('#menuAnchor');
   anchor.style.left = `${at ? at.x : e.clientX - r.left}px`; anchor.style.top = `${at ? at.y + at.h : e.clientY - r.top}px`;
-  menu(anchor, [...owners.map((o) => ({ label: `Take over from ${nameOf(o.parent)}`, hint: pctText(o.pct), run: () => reparent([child], owner, o.parent) })),
+  menu(anchor, [...owners.map((o) => ({ label: `Take over from ${nameOf(o.parent)}`, hint: pctText(o.pct), run: () => reparent([child], owner, o.parent, spot) })),
     '-', { label: `Add ${nameOf(owner)} as another owner`, icon: 'plus', run: () => addOwner(child, { owner }) }]);
 }
 

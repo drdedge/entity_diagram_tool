@@ -30,6 +30,11 @@ export function parsePct(text) {
   const n = Number(t);
   return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 10000) / 10000 : undefined;
 }
+/** 2026-06-30 → 30 June 2026, whatever the browser's own date order. */
+export function longDate(iso) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? String(iso ?? '') : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
 export const pctText = (n) => (typeof n === 'number' ? `${n}%` : '');
 export const listNames = (names, max = 3) => (names.length <= max ? names.join(', ').replace(/, ([^,]*)$/, ' and $1') : `${names.slice(0, max).join(', ')} and ${names.length - max} more`);
 /** Shares that add up to exactly 100, to two decimals. */
