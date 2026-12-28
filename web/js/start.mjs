@@ -1,7 +1,8 @@
-// The start screen: begin a chart, or go back to a recent one.
+// The start screen: the charts there are, what is in each of them, and the ways to begin one.
 import { renderSVG } from '/engine/render/svg.mjs';
 import { S, emit } from './state.mjs';
-import { summary } from './checks.mjs';
+import { summary, problemsIn } from './checks.mjs';
+import { factsOf, countryList } from './facts.mjs';
 import { $, h, render, icon, iconButton, menu, dialog, promptBox, toast, parseSVG, plural } from './dom.mjs';
 import { get, post, saveBlob, toBase64 } from './api.mjs';
 import { fileFrom, here } from './export.mjs';
@@ -9,50 +10,86 @@ import { versionsOf } from './versions.mjs';
 import { parseCells, readColumns, toRegister, COLUMNS, COLUMN_TITLES, EXAMPLE_CSV } from './rows.mjs';
 
 let go = () => {}; // (view, options) → the editor
-let find = '', all = false;
-const FEW = 8;
+let find = '', all = false, place = 'all', sort = { by: 'modified', down: true };
+const MANY = 100;
 
-/* ------------------------------------------------------------- thumbnails -- */
-const drawings = new Map(), waiting = [];
+/* -------------------------------------------- what is only known once opened -- */
+// Each chart in view is opened, two at a time, for its picture and what is in it.
+const known = new Map(), waiting = [], keyOf = (c) => `${c.path}|${c.modified}`;
 let working = 0, watcher;
 async function work() {
   if (working >= 2 || !waiting.length) return;
   working++;
-  const { box, chart } = waiting.shift();
-  if (box.isConnected) {
-    const key = `${chart.path}|${chart.modified}`;
-    if (!drawings.has(key)) {
+  const { row, chart } = waiting.shift(), key = keyOf(chart);
+  if (row.isConnected) {
+    if (!known.has(key)) {
       const v = await post('/api/open', { path: chart.path });
-      drawings.set(key, v.geometry ? renderSVG(v.geometry) : '');
-      if (drawings.size > 100) drawings.delete(drawings.keys().next().value);
+      known.set(key, { svg: v.geometry ? renderSVG(v.geometry) : '', view: v.geometry && extent(v.geometry), facts: v.model && { ...factsOf(v.model), as_at: v.model.diagram.as_at, state: summary(problemsIn(v.payload, v.model, v.geometry ? null : v.reason ?? 'It cannot be drawn')) } });
+      if (known.size > 300) known.delete(known.keys().next().value);
     }
-    const svg = drawings.get(key);
-    if (svg) { const s = parseSVG(svg); s.removeAttribute('width'); s.removeAttribute('height'); box.replaceChildren(s); } else box.replaceChildren(icon('chart', 28));
-    box.classList.add('drawn');
+    fill(row, known.get(key));
   }
   working--;
   work();
 }
-const thumb = (chart) => h('span.thumb', { key: `t:${chart.path}|${chart.modified}`, 'data-path': chart.path, 'aria-hidden': 'true' }, icon('chart', 28));
-function lookForThumbs() {
-  watcher?.disconnect();
-  const all = new Map([...S.boot.charts, ...S.boot.samples].map((c) => [c.path, c]));
-  watcher = new IntersectionObserver((seen) => {
-    for (const e of seen) if (e.isIntersecting) { watcher.unobserve(e.target); waiting.push({ box: e.target, chart: all.get(e.target.dataset.path) }); work(); work(); }
-  }, { rootMargin: '200px' });
-  for (const t of $('start').querySelectorAll('.thumb:not(.drawn)')) watcher.observe(t);
+/** The part of the page the cards are on: a small picture has no room for the title and the notes. */
+function extent({ nodes, canvas }) {
+  const { scale, dx, dy } = canvas.transform ?? { scale: 1, dx: 0, dy: 0 }, edge = (f, of) => f(...nodes.map(of));
+  const x = edge(Math.min, (n) => n.x), y = edge(Math.min, (n) => n.y), w = edge(Math.max, (n) => n.x + n.w) - x, high = edge(Math.max, (n) => n.y + n.h) - y;
+  return [dx + x * scale - 12, dy + y * scale - 12, w * scale + 24, high * scale + 24];
 }
+function fill(row, { svg, view, facts }) {
+  const box = row.querySelector('.thumb');
+  if (svg) {
+    const s = parseSVG(svg);
+    s.removeAttribute('width'); s.removeAttribute('height');
+    s.dataset.page = s.getAttribute('viewBox'); s.setAttribute('viewBox', view.join(' '));
+    const f = view[2] / view[3] / (58 / 30), cut = (part) => `${Math.max(0, 50 * (1 - part))}%`; // what lies outside the cards would show in the space beside them
+    s.style.clipPath = `inset(${cut(1 / f)} ${cut(f)}) content-box`;
+    box.replaceChildren(s);
+  }
+  box.classList.add('drawn');
+  render(row.querySelector('.facts'), cells(facts));
+}
+function lookIntoRows() {
+  watcher?.disconnect();
+  const charts = new Map([...S.boot.charts, ...S.boot.samples].map((c) => [c.path, c]));
+  watcher = new IntersectionObserver((seen) => {
+    for (const e of seen) if (e.isIntersecting) { watcher.unobserve(e.target); waiting.push({ row: e.target, chart: charts.get(e.target.dataset.key) }); work(); work(); }
+  }, { rootMargin: '200px' });
+  for (const row of $('start').querySelectorAll('.charts > li')) {
+    if (row.querySelector('.thumb.drawn')) continue;
+    const got = known.get(keyOf(charts.get(row.dataset.key)));
+    if (got) fill(row, got); else watcher.observe(row);
+  }
+}
+/** The picture in a row is small: resting on it shows it at a size that can be read. */
+let peekTimer;
+function peek(e) {
+  const svg = e.currentTarget.querySelector('svg:not(.icon)');
+  clearTimeout(peekTimer);
+  if (!svg || e.pointerType !== 'mouse') return;
+  const r = e.currentTarget.getBoundingClientRect();
+  peekTimer = setTimeout(() => {
+    const page = svg.cloneNode(true), big = h('div', { id: 'peek' }, page), high = 480 * 9 / 16;
+    page.setAttribute('viewBox', svg.dataset.page); page.style.clipPath = '';
+    big.style.left = `${r.right + 8}px`; big.style.top = `${Math.max(8, Math.min(r.top - 8, innerHeight - high - 16))}px`;
+    unpeek(); document.body.append(big);
+  }, 300);
+}
+function unpeek() { clearTimeout(peekTimer); $('peek')?.remove(); }
 
 /* -------------------------------------------------------------- beginning -- */
 async function begin(request, options) {
   $('start').classList.add('busy');
   const v = await request;
   $('start').classList.remove('busy');
-  if (v.ok) go(v, options); else toast(v.reason, { kind: 'error' });
+  unpeek();
+  if (v.ok && place === 'examples') place = 'all'; // which is where the new chart will be
+  if (v.ok) { go(v, options); if (options?.checks) emit('show', { tab: 'checks' }); } else toast(v.reason, { kind: 'error' });
 }
 export const blank = () => begin(post('/api/create', { title: 'Untitled structure',
   text: JSON.stringify({ diagram: { title: 'Untitled structure', as_at: new Date().toLocaleDateString('sv') }, entities: [{ id: 'company-1', name: 'New company' }], holdings: [] }) }), { nameFirst: true });
-const useSample = (s) => begin(post('/api/duplicate', { path: s.path }));
 
 const READS = /\.(xls[xm]|csv|tsv|yaml|yml|json)$/i;
 /** Turn a file into a chart and open it, or say in words what is wrong with it. */
@@ -119,16 +156,14 @@ export function ago(iso) {
   for (const [unit, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(s) >= n) return Math.abs(s) > 86400 * 14 ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : rel.format(Math.round(s / n), unit);
   return 'just now';
 }
+/** A date as people write it; anything else stays as it is. */
+const day = (iso) => { const d = /^\d{4}-\d\d-\d\d$/.test(iso) ? new Date(`${iso}T00:00:00Z`) : NaN; return Number.isNaN(+d) ? iso : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
 const fileOf = (path) => path.split('/').at(-1).replace(/\.\w+$/, '');
 /** Charts can share a title. Then their folders and file names, which cannot, tell them apart. */
 export function twinsOf(charts) {
-  const seen = new Map();
-  for (const c of charts) seen.set(c.title, (seen.get(c.title) ?? 0) + 1);
-  return (c) => {
-    if (seen.get(c.title) < 2) return '';
-    const no = / (\d{1,3})$/.exec(fileOf(c.path))?.[1], folder = c.path.split('/').slice(1, -1).join('/');
-    return [folder, `No. ${no ?? 1}`].filter(Boolean).join(', ');
-  };
+  const seen = new Map(), folder = (c) => c.path.split('/').slice(1, -1).join('/'), both = (c) => `${c.title}|${folder(c)}`;
+  for (const c of charts) for (const k of [c.title, both(c)]) seen.set(k, (seen.get(k) ?? 0) + 1);
+  return (c) => (seen.get(c.title) < 2 ? '' : [day(folder(c)), seen.get(both(c)) > 1 || !folder(c) ? `no. ${/ (\d{1,3})$/.exec(fileOf(c.path))?.[1] ?? 1}` : null].filter(Boolean).join(', '));
 }
 async function refresh() { const b = await get('/api/bootstrap'); if (b.ok) S.boot = b; draw(); }
 const manage = (c) => [
@@ -186,32 +221,71 @@ function whereSaved() {
     h('p.hint', 'PowerPoint files and PDFs are saved beside their chart. Charts you already have stay where they are.'),
     h('div.dialog-actions', h('button', { type: 'button', onclick: () => post('/api/show', {}) }, 'Open the folder'))]);
 }
-const card = (c, twin) => h('li', { key: c.path }, h('button.chart-card', { type: 'button', onclick: () => begin(post('/api/open', { path: c.path })) }, thumb(c), h('span.name', c.title), h('small', [c.path.startsWith('shared/') && 'Shared', twin, `Edited ${ago(c.modified)}`].filter(Boolean).join(' · '))),
-  iconButton('dots', `More for ${c.title}`, (e) => menu(e.currentTarget, manage(c)), { 'aria-haspopup': 'menu' }));
-
+/* ----------------------------------------------------------------- places -- */
+/** Charts are filed in folders, by day or by company. A year of days is a dozen months. */
+function folderOf(c) {
+  const [kind, folder] = c.path.split('/').slice(0, -1);
+  if (kind !== 'charts' || !folder) return null;
+  const month = /^(\d{4}-\d\d)-\d\d$/.exec(folder)?.[1];
+  return month ? { id: `in:${month}`, label: new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }), month } : { id: `in:${folder}`, label: folder };
+}
+function placesOf(charts) {
+  const folders = new Map();
+  for (const c of charts) { const f = folderOf(c); if (f) (folders.get(f.id) ?? folders.set(f.id, { ...f, charts: [] }).get(f.id)).charts.push(c); }
+  const sub = [...folders.values()].sort((a, b) => (a.month && b.month ? b.month.localeCompare(a.month) : !!b.month - !!a.month || a.label.localeCompare(b.label)));
+  const shared = charts.filter((c) => c.path.startsWith('shared/'));
+  return [{ id: 'all', label: 'All charts', icon: 'stack', charts }, ...(sub.length > 1 ? sub.map((f) => ({ ...f, icon: 'folder', sub: true })) : []),
+    ...(S.boot.person || shared.length ? [{ id: 'shared', label: 'Shared', icon: 'people', charts: shared }] : []), { id: 'examples', label: 'Examples', icon: 'file', charts: samples() }];
+}
 /** The same example can ship in two formats; show it once. */
-const samples = () => { const seen = new Set(); return [...S.boot.samples].sort((a, b) => Number(/\.csv$/.test(a.path)) - Number(/\.csv$/.test(b.path))).filter((s) => !seen.has(s.title) && seen.add(s.title)); };
+const samples = () => { const seen = new Set(); return [...S.boot.samples].sort((a, b) => Number(/\.csv$/.test(a.path)) - Number(/\.csv$/.test(b.path))).filter((s) => !seen.has(s.title) && seen.add(s.title)).slice(0, 5); };
 
-/** What an example shows, without its made-up project name. */
-const kindOf = (title) => title.replace(/^[^:]+: ./, (m) => m.at(-1).toUpperCase());
+/* ------------------------------------------------------------------- rows -- */
+const none = () => h('span.none', '–');
+/** The columns that come from inside a chart; blank until it has been looked into. */
+function cells(f) {
+  if (!f) return ['num', 'countries', 'obligors', 'state', 'date'].map((c) => h(`span.${c}`));
+  const obligors = f.borrowers + f.guarantors, part = (n) => `width:${100 * n / f.companies}%`;
+  return [h('span.num', String(f.companies)),
+    h('span.countries', f.countries.length ? { title: countryList(f.countries) } : null, f.countries.length ? [f.countries.slice(0, 4).map(([c]) => c).join(' '), f.countries.length > 4 ? h('small', ` +${f.countries.length - 4}`) : null] : none()),
+    h('span.obligors', obligors ? { title: `Borrowers and issuers ${f.borrowers}, guarantors ${f.guarantors}, of ${f.companies} companies` } : null,
+      obligors ? [h('i.meter', h('i.lead', { style: part(f.borrowers) }), h('i', { style: part(f.guarantors) })), h('span', `${obligors} of ${f.companies}`)] : none()),
+    h(`span.state.${f.state.kind}`, icon(f.state.kind === 'ok' ? 'check' : 'alert', 14), f.state.kind === 'ok' ? 'Ready' : f.state.text.replace(/ things?/, '')),
+    h('span.date', f.as_at ? day(f.as_at) : none())];
+}
+const row = (c, { twin, sample } = {}) => h('li', { key: c.path }, h('button.chart-row', { type: 'button', title: c.title, 'aria-label': [c.title, twin].filter(Boolean).join(', '),
+  onclick: (e) => (sample ? begin(post('/api/duplicate', { path: c.path })) : begin(post('/api/open', { path: c.path }), { checks: !!e.target.closest?.('.state:not(.ok)') })) },
+h('span.thumb', { key: `t:${keyOf(c)}`, 'aria-hidden': 'true', onpointerenter: peek, onpointerleave: unpeek }, icon('chart')),
+h('span.name', h('span', c.title), c.path.startsWith('shared/') || twin ? h('small', [c.path.startsWith('shared/') && 'Shared', twin].filter(Boolean).join(' · ')) : null),
+h('span.facts', cells(known.get(keyOf(c))?.facts)), sample ? null : h('span.when', ago(c.modified))),
+sample ? null : iconButton('dots', `More for ${c.title}`, (e) => menu(e.currentTarget, manage(c)), { 'aria-haspopup': 'menu' }));
+function heads(sample) {
+  const by = (key, label, cls = '') => h(`button.${cls || 'name'}`, { type: 'button', 'aria-pressed': String(sort.by === key), title: `Sort by ${label.toLowerCase()}`, onclick: () => { sort = { by: key, down: sort.by === key ? !sort.down : key === 'modified' }; draw(); } }, label, sort.by === key ? icon(sort.down ? 'down' : 'up', 12) : null);
+  return h('div.heads', { key: 'heads' }, sample ? h('span.name', 'Example') : by('title', 'Name'), h('span.num', 'Companies'), h('span.countries', 'Countries'), h('span.obligors', 'Obligors'), sample ? null : [h('span.state', 'Checks'), h('span.date', 'As at'), by('modified', 'Edited', 'when')]);
+}
+const sorted = (list) => { const s = [...list].sort((a, b) => (sort.by === 'title' ? a.title.localeCompare(b.title, 'en', { numeric: true }) : a.modified.localeCompare(b.modified))); return sort.down ? s.reverse() : s; };
+const examples = () => [heads(true), h('ul.charts.templates', { key: 'el' }, samples().map((s) => row(s, { sample: true })))];
 
 export function draw() {
-  const { charts } = S.boot, twins = twinsOf(charts), q = find.trim().toLowerCase();
-  const hits = q ? charts.filter((c) => c.title.toLowerCase().includes(q)) : charts, list = q || all ? hits : hits.slice(0, FEW);
-  const way = (cls, pic, label, hint, run) => h(`button.way${cls}`, { type: 'button', onclick: run }, icon(pic, 22), h('span', label, hint ? h('small', hint) : null));
-  render($('start'), h('header', icon('chart', 22), h('strong', 'structchart'), h('i.grow'), S.boot.person ? h('span.who', S.boot.person) : null,
-    S.boot.saving ? h(`button.link${S.boot.saving.blocked ? '.warn-text' : ''}`, { type: 'button', key: 'where', onclick: whereSaved }, 'Where charts are saved') : null),
-    h('div.start-body',
-      h('h1', 'Make an ownership chart for PowerPoint'),
-      h('div.ways', way('.primary', 'table', 'Import a spreadsheet', 'Excel or CSV, or drop it here', browse), way('', 'copy', 'Paste from Excel', null, () => pasteBox()), way('', 'plus', 'Blank chart', null, blank)),
-      h('button.link', { type: 'button', onclick: example }, 'Download an example spreadsheet'),
-      charts.length ? [h('div.start-head', { key: 'rh' }, h('h2', 'Recent charts'), charts.length > FEW ? h('label.search', icon('search'), h('input', { type: 'search', key: 'find', placeholder: 'Find a chart', 'aria-label': 'Find a chart', value: find, oninput: (e) => { find = e.target.value; draw(); } })) : null),
-        h('ul.cards.recent', { key: 'rl' }, list.map((c) => card(c, twins(c)))),
-        !hits.length ? h('p.hint', `No chart called “${find}”.`) : list.length < hits.length ? h('button.small', { type: 'button', key: 'all', onclick: () => { all = true; draw(); } }, `Show all ${hits.length} charts`) : null] : null,
-      S.boot.binned ? h('button.link', { type: 'button', key: 'bin', onclick: bin }, icon('trash'), `Bin (${S.boot.binned})`) : null,
-      h('div.start-head', { key: 'eh' }, h('h2', 'Examples')),
-      h('ul.cards.templates', { key: 'el' }, samples().slice(0, 4).map((s) => h('li', { key: s.path }, h('button.chart-card', { type: 'button', title: s.title, onclick: () => useSample(s) }, thumb(s), h('span.name', kindOf(s.title))))))));
-  lookForThumbs();
+  const { charts, saving } = S.boot, places = placesOf(charts), here = places.find((p) => p.id === place) ?? places[0], sample = here.id === 'examples';
+  const twins = twinsOf(charts), q = find.trim().toLowerCase(), hits = sorted(q ? here.charts.filter((c) => c.title.toLowerCase().includes(q)) : here.charts), list = all ? hits : hits.slice(0, MANY);
+  const start = !charts.length && !sample, visit = (p) => () => { place = p.id; find = ''; draw(); };
+  const ways = h('div.ways', { key: 'ways' }, h('button.primary', { type: 'button', onclick: browse }, icon('table'), 'Import a spreadsheet'), h('button', { type: 'button', onclick: () => pasteBox() }, icon('copy'), 'Paste from Excel'), h('button', { type: 'button', onclick: blank }, icon('plus'), 'Blank chart'));
+  render($('start'),
+    h('nav', { 'aria-label': 'Charts' }, h('div.brand', icon('chart', 18), h('strong', 'structchart')),
+      places.map((p) => h(`button.place${p.sub ? '.sub' : ''}`, { type: 'button', key: p.id, 'aria-current': p === here ? 'page' : null, onclick: visit(p) }, icon(p.icon), h('span', p.label), h('small', String(p.charts.length)))),
+      S.boot.binned ? h('button.place', { type: 'button', key: 'bin', onclick: bin }, icon('trash'), h('span', 'Bin'), h('small', String(S.boot.binned))) : null,
+      h('i.grow'),
+      saving ? h(`button.place${saving.blocked ? '.warn-text' : ''}`, { type: 'button', key: 'where', onclick: whereSaved }, icon(saving.blocked ? 'alert' : 'folder'), h('span', 'Where charts are saved')) : null,
+      S.boot.person ? h('div.who', icon('people'), h('span', S.boot.person)) : null),
+    h('div.listing', start
+      ? h('div.first', { key: 'first' }, h('h1', 'Make an ownership chart for PowerPoint'), h('div.drop', icon('upload', 20), h('p', 'Drop an Excel or CSV file here, or'), ways, h('button.link', { type: 'button', onclick: example }, 'Download an example spreadsheet')), h('h2', 'Or start from an example'), examples())
+      : [h('header', { key: 'head' }, h('h1', here.label),
+        here.charts.length > 1 && !sample ? h('label.search', icon('search'), h('input', { type: 'search', key: 'find', placeholder: 'Find a chart', 'aria-label': 'Find a chart', value: find, oninput: (e) => { find = e.target.value; draw(); } })) : null,
+        sample ? h('button.link', { type: 'button', onclick: example }, 'Download an example spreadsheet') : null, h('i.grow'), ways),
+      sample ? examples() : [heads(), h('ul.charts.recent', { key: 'rl' }, list.map((c) => row(c, { twin: twins(c) }))),
+        !hits.length ? h('p.nothing', q ? `No chart called “${find}”.` : 'No charts here yet.') : list.length < hits.length ? h('button.more', { type: 'button', key: 'all', onclick: () => { all = true; draw(); } }, `Show all ${hits.length} charts`) : null]]));
+  lookIntoRows();
 }
 export async function show() { $('start').hidden = false; await refresh(); }
 

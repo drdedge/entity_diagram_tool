@@ -1,6 +1,6 @@
 // The Details panel: a form for whatever is selected, or for the chart's own words. Every
 // field saves when it is left or Enter is pressed; there is no Apply.
-import { S, on, emit, select, onlySelected, selectedCompanies, company, companies, nameOf, ownersOf, ownedBy, holding, groups, perimeters, edgeId, links, linkId, linkOf, cardOf, groupingOf } from './state.mjs';
+import { S, on, emit, select, onlySelected, selectedCompanies, company, companies, nameOf, ownersOf, ownedBy, holding, groups, perimeters, edgeId, links, linkId, linkOf, cardOf, pickOf, groupingOf } from './state.mjs';
 import { $, h, render, icon, iconButton, toast, plural } from './dom.mjs';
 import { commit } from './edits.mjs';
 import * as act from './actions.mjs';
@@ -8,7 +8,8 @@ import { reveal } from './canvas.mjs';
 import { finder } from './finder.mjs';
 import { compareThis } from './export.mjs';
 import { versionsOfThis } from './versions.mjs';
-import { ROLES, KINDS, STATUSES, LINK_TYPES, LINK_ENDS, COUNTRIES, roleOf, statusWord, parsePct } from './words.mjs';
+import { factsOf } from './facts.mjs';
+import { ROLES, KINDS, STATUSES, LINK_TYPES, LINK_ENDS, COUNTRIES, roleOf, roleWord, roleSwatch, countryName, statusWord, parsePct } from './words.mjs';
 import { countryCode } from './rows.mjs';
 
 /* ---------------------------------------------------------------- fields -- */
@@ -33,10 +34,11 @@ export function text(key, value, save, { multiline, ...attrs } = {}) {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(e); } else if (e.key === 'Escape') { e.target.value = e.target.dataset.shown; e.target.blur(); }
     } });
 }
-export const field = (label, input, hint) => h('label.field', { key: `f:${input.dataset?.key ?? label}` }, h('span', label), input, hint ? h('small', hint) : null);
+/** The label stands beside its field, or above it if it is long. */
+export const field = (label, input, hint) => h(`label.field${label.length > 22 ? '.tall' : ''}`, { key: `f:${input.dataset?.key ?? label}` }, h('span', label), input, hint ? h('small', hint) : null);
 export const pick = (key, value, options, save, attrs = {}) => h('select', { key, value: value ?? '', onchange: (e) => save(e.target.value), ...attrs }, options.map(([v, l]) => h('option', { value: v }, l)));
 export const tick = (key, label, checked, save, hint) => h('label.tick', { key }, h('input', { type: 'checkbox', checked, onchange: (e) => save(e.target.checked) }), h('span', label, hint ? h('small', hint) : null));
-export const pills = (key, label, options, value, save) => h('div.field', { key }, h('span', label), h('div.pills', { role: 'radiogroup', 'aria-label': label }, options.map(([v, l, sw]) =>
+export const pills = (key, label, options, value, save) => h(`div.field${options.reduce((n, [, l]) => n + l.length + 3, 0) > 34 ? '.tall' : ''}`, { key }, h('span', label), h('div.pills', { role: 'radiogroup', 'aria-label': label }, options.map(([v, l, sw]) =>
   h('button', { type: 'button', role: 'radio', 'aria-checked': String(value === v), onclick: () => save(v) }, sw ? h('i.swatch', { style: `background:${sw[0]};border-color:${sw[1]}` }) : null, l))));
 /** Settings few charts need, folded away under a line saying what they are. `items` are
  * [what is set, control]: whatever is set is named on that line, so folding hides nothing. */
@@ -58,9 +60,9 @@ function companyForm(id) {
   const sum = Math.round(owners.reduce((a, x) => a + (x.pct ?? 0), 0) * 1e4) / 1e4;
   const set = (f, v) => { act.setCompany(id, { [f]: v === '' ? null : v }); return null; };
   const call = (S.model.callouts ?? []).find((c) => c.target === id), side = call?.side ?? 'auto', kind = e.kind === 'entity' ? '' : e.kind ?? '';
-  const add = (label, run) => h('button.small', { type: 'button', key: k(`+${label}`), onclick: run }, icon('plus'), label);
-  const outline = (type) => () => { act.createOutline(type, [id]); emit('show', { tab: 'details', field: 'label' }); };
-  return [h('h2', 'Company'),
+  const add = (label, pic, run) => h('button.quiet', { type: 'button', key: k(`+${label}`), onclick: run }, icon(pic), label);
+  const paint = roleSwatch(roleOf(e), S.theme), outline = (type) => () => { act.createOutline(type, [id]); emit('show', { tab: 'details', field: 'label' }); };
+  return [h('h2', h('i.swatch', { style: `background:${paint[0]};border-color:${paint[1]}` }), 'Company'),
     field('Name', text(k('name'), e.name, (t) => (t ? set('name', t) : 'A company needs a name.'), { 'data-field': 'name' })),
     h('div.two', field('Country', text(k('country'), e.jurisdiction, (t) => set('jurisdiction', countryCode(t)), { list: 'countries', placeholder: 'e.g. LU' })),
       field('Role', pick(k('role'), roleOf(e), ROLES, (v) => act.setRole([id], v)))),
@@ -89,8 +91,8 @@ function companyForm(id) {
       adding === 'add-note' ? text(k('add-note'), '', (t, el) => { if (t) { el.value = ''; act.setNote(id, null, t); } return null; }, { placeholder: 'New footnote', 'aria-label': 'New footnote' }) : null] : null,
     call || adding === 'callout' ? field('Callout beside the card', text(k('callout'), call?.text, (t) => { act.setCallout(id, { text: t }); return null; }, { multiline: true, placeholder: 'e.g. To be sold in Q3' })) : null,
 
-    h('div.row.adds', add('Footnote', () => emit('show', { tab: 'details', field: 'add-note' })), call ? null : add('Callout', () => emit('show', { tab: 'details', field: 'callout' })),
-      add('Loan or security', () => emit('show', { tab: 'details', field: 'add-link' })), add('Group box', outline('group')), add('Guarantor outline', outline('overlay'))),
+    h('h3', 'Add'), h('div.adds', add('Footnote', 'note', () => emit('show', { tab: 'details', field: 'add-note' })), call ? null : add('Callout', 'callout', () => emit('show', { tab: 'details', field: 'callout' })),
+      add('Loan or security', 'link', () => emit('show', { tab: 'details', field: 'add-link' })), add('Group box', 'group', outline('group')), add('Guarantor outline', 'ring', outline('overlay'))),
 
     more(k('more'), 'Type, status, number and position', [
       [[kind && KINDS.find(([v]) => v === kind)?.[1], e.status && e.status !== 'active' && statusWord(e.status).toLowerCase()].filter(Boolean).join(', '), h('div.two', field('Type', pick(k('kind'), kind, KINDS, (v) => set('kind', v))),
@@ -145,7 +147,7 @@ function lineForm(id) {
   const x = holding(id), k = (f) => `${id}:${f}`, line = act.lineOf(id), style = x.style ?? 'solid';
   const set = (fields) => { commit({ holdings: [{ parent: x.parent, child: x.child, ...fields }] }); return null; };
   const percent = (label, f, value, save, attrs) => field(label, text(k(f), value, (t) => { const n = parsePct(t); return n === undefined ? 'Enter a number from 0 to 100.' : save(n); }, { inputmode: 'decimal', ...attrs }));
-  return [h('h2', link(x.parent), ' → ', link(x.child)),
+  return [h('h2.names', link(x.parent), icon('right', 14), link(x.child)),
     percent('Share, %', 'pct', x.pct, (n) => { act.setShare(x.parent, x.child, n); return null; }),
     field('Owner', pick(k('owner'), x.parent, companies().filter((e) => e.id === x.parent || (act.canOwn(e.id, x.child) && !ownersOf(x.child).some((o) => o.parent === e.id))).map((e) => [e.id, e.name]),
       (v) => { if (act.reparent([x.child], v, x.parent)) select({ type: 'edge', id: edgeId(v, x.child) }); })),
@@ -184,14 +186,23 @@ function outlineForm(type, id) {
 }
 
 /* ----------------------------------------------------------------- chart -- */
+/** How many of each there are, as bars. Each one selects its companies on the chart. */
+const bars = (title, total, rows) => (rows.length ? [h('h3', title), h('ul.bars', rows.map(([label, ids, paint]) => h('li', { key: `bar:${title}:${label}` }, h('button', { type: 'button', title: `Select ${plural(ids.length, 'company', 'companies')}`, onclick: () => pickAll(ids) },
+  h('span', label), h('i.track', h('i', { style: `width:${100 * ids.length / total}%${paint ? `;background:${paint}` : ''}` })), h('b', String(ids.length))))))] : null);
+/** A company drawn inside a box is selected as that box. */
+const pickAll = (ids) => select([...new Map(ids.map((id) => cardOf(id) ?? S.geometry?.nodes.find((n) => n.stands_for?.includes(id))).filter(Boolean).map((c) => [c.id, pickOf(c)])).values()]);
 function chartForm() {
+  const f = factsOf(S.model), most = f.countries.slice(0, f.countries.length > 7 ? 6 : 7), rest = f.countries.slice(most.length);
   const d = S.model.diagram, set = (fields) => { commit({ diagram: fields }); return null; };
   return [h('h2', 'Chart'),
     field('Title', text('chart:title', d.title, (t) => (t ? set({ title: t }) : 'The chart needs a title.'), { multiline: true })),
     field('As at', h('input', { type: 'date', key: 'chart:as_at', value: d.as_at ?? '', 'data-shown': d.as_at ?? '', onchange: (e) => set({ as_at: e.target.value || null }) })),
     field('Source', text('chart:source', d.source, (t) => set({ source: t || null }), { multiline: true, placeholder: 'e.g. Company information' })),
-    h('div.row.adds', h('button.small', { type: 'button', key: 'chart:compare', onclick: compareThis }, icon('compare'), 'Compare…'),
-      h('button.small', { type: 'button', key: 'chart:versions', onclick: versionsOfThis }, icon('undo'), 'Earlier versions…'))];
+    f.companies > 1 ? [h('dl.figures', [[f.companies, 'Companies'], [f.levels, 'Levels'], [f.countries.length, 'Countries']].map(([n, l]) => h('div', h('dt', l), h('dd', String(n))))),
+      bars('Roles', f.companies, f.roles.map(([r, ids]) => [roleWord(r), ids, roleSwatch(r, S.theme)[1]])),
+      bars('Countries', f.companies, [...most.map(([c, ids]) => [countryName(c), ids]), ...(rest.length ? [[`${rest.length} others`, rest.flatMap(([, ids]) => ids)]] : [])])] : null,
+    h('h3', 'History'), h('div.adds', h('button.quiet', { type: 'button', key: 'chart:compare', onclick: compareThis }, icon('compare'), 'Compare…'),
+      h('button.quiet', { type: 'button', key: 'chart:versions', onclick: versionsOfThis }, icon('undo'), 'Earlier versions…'))];
 }
 
 /* ------------------------------------------------------------------ wiring -- */

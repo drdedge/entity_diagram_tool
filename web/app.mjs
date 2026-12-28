@@ -116,7 +116,7 @@ function dropping() {
 
 /* ---------------------------------------------------------------- wiring -- */
 const put = (id, ...kids) => $(id).prepend(...kids);
-put('btnHome', icon('home', 18)); put('btnUndo', icon('undo')); put('btnRedo', icon('redo'));
+put('btnHome', icon('home')); put('btnUndo', icon('undo')); put('btnRedo', icon('redo'));
 put('btnAdd', icon('plus'), h('span', 'Company')); put('btnPanel', icon('panel')); put('btnClosePanel', icon('close'));
 put('btnExport', icon('download')); put('btnExportMore', icon('down'));
 put('zoomOut', icon('minus')); put('zoomIn', icon('plus')); put('zoomFit', icon('fit')); put('btnHelp', icon('help'));
@@ -139,6 +139,7 @@ on('show', ({ tab }) => { showPanel(true); if (tab !== S.tab) setTab(tab); });
 on('status', showStatus);
 on('history', () => { $('btnUndo').disabled = !edits.canUndo(); $('btnRedo').disabled = !edits.canRedo(); });
 on('doc', drawTitle);
+on('doc', () => { $('tableCount').textContent = S.model?.entities.length || ''; });
 on('doc', async () => {
   const pin = S.geometry?.manifest?.theme ?? S.model?.diagram?.theme ?? 'house-default@1.0';
   if (S.theme?.pin === pin || !S.model) return;

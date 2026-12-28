@@ -90,7 +90,7 @@ function draw() {
   render($('companyNames'), companies().map((e) => h('option', { key: e.id, value: e.name })));
   render($('pane-table'), h('div.grid', { key: 'grid' }, h('table', h('thead', h('tr', COLUMNS.map((c) => h(`th.${c}`, { scope: 'col' }, COLUMN_TITLES[c])), h('th.act', h('span.sr', 'Remove')))),
       h('tbody', rows.map((r, i) => rowEl(r, i, false)), rowEl(draft, rows.length, true)))),
-    h('div.row', { key: 'copy' }, h('button.small', { type: 'button', onclick: copyAll }, icon('copy'), 'Copy the table')));
+    h('div.foot', { key: 'copy' }, h('span', `${plural(companies().length, 'company', 'companies')}, ${plural(S.model.holdings?.length ?? 0, 'shareholding')}`), h('button.quiet', { type: 'button', onclick: copyAll }, icon('copy'), 'Copy the table')));
 }
 async function copyAll() {
   const rows = [COLUMNS.map((c) => COLUMN_TITLES[c]), ...rowsOf(S.model).map((r) => COLUMNS.map((c) => r[c]))].map((r) => r.join('\t')).join('\n');

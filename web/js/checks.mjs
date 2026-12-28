@@ -13,36 +13,38 @@ let cached = { payload: null, model: null, list: [] };
 /** Positions are re-applied on every change, so being "out of date" is not news. */
 const NOISE = new Set(['stale-pin', 'stale-route', 'stale-layout-hint']);
 
-export function problems() {
-  if (cached.payload === S.payload && cached.model === S.model) return cached.list;
-  const p = S.payload ?? {}, seen = new Set(), list = [];
+/** What there is to look at in any chart, open or not. */
+export function problemsIn(payload, model, undrawn) {
+  const p = payload ?? {}, seen = new Set(), list = [], company = (id) => model?.entities.find((e) => e.id === id), aboutOf = about(company, model);
   for (const f of [...(p.findings ?? []), ...(p.assertions ?? []).map((a) => ({ severity: 'error', ...a }))]) {
     const code = String(f.code ?? ''), subject = String(f.subject ?? '');
-    if (NOISE.has(code) || (code === 'orphan-entity' && companies().length === 1)) continue;
+    if (NOISE.has(code) || (code === 'orphan-entity' && model?.entities.length === 1)) continue;
     const key = `${code}|${subject}|${f.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const message = String(f.message ?? '').replace(/"([^"]+)"/g, (m, id) => (company(id) ? company(id).name : m)).replace(/\bperimeter/g, 'outline');
     list.push({ key, code, subject, message, error: f.severity === 'error', about: aboutOf(subject), position: /^pin-/.test(code), raw: f });
   }
-  for (const a of S.model?.annotations ?? []) {
+  for (const a of model?.annotations ?? []) {
     if (a.author === 'import') list.push({ key: `import|${a.text}`, code: 'import-note', subject: a.target, message: a.text, error: false, about: aboutOf(a.target), raw: { code: 'import-note', severity: 'warn', subject: a.target, message: a.text }, note: a });
   }
-  if (p.ok === false && !list.length && S.undrawn) list.push({ key: 'undrawn', code: '', subject: '', message: S.undrawn, error: true, about: [], raw: {} });
-  list.sort((a, b) => Number(b.error) - Number(a.error));
-  cached = { payload: S.payload, model: S.model, list };
-  return list;
+  if (p.ok === false && !list.length && undrawn) list.push({ key: 'undrawn', code: '', subject: '', message: undrawn, error: true, about: [], raw: {} });
+  return list.sort((a, b) => Number(b.error) - Number(a.error));
 }
-function aboutOf(subject) {
+export function problems() {
+  if (cached.payload !== S.payload || cached.model !== S.model) cached = { payload: S.payload, model: S.model, list: problemsIn(S.payload, S.model, S.undrawn) };
+  return cached.list;
+}
+const about = (company, model) => (subject) => {
   if (company(subject)) return [subject];
-  if (holding(subject)) return [subject.split('->')[1]];
+  if (model?.holdings?.some((x) => edgeId(x.parent, x.child) === subject)) return [subject.split('->')[1]];
   const bare = subject.replace(/^(route|callout|lab):/, '').replace(/:\d+$/, '');
   if (company(bare)) return [bare];
   return subject.split(',').filter((x) => company(x));
-}
+};
 export const problemsOn = (id) => problems().filter((p) => p.about.includes(id));
-export function summary() {
-  const list = problems(), must = list.filter((p) => p.error).length, may = list.length - must;
+export function summary(list = problems()) {
+  const must = list.filter((p) => p.error).length, may = list.length - must;
   if (must) return { kind: 'bad', text: `${plural(must, 'thing')} to fix`, count: must };
   if (may) return { kind: 'warn', text: `${plural(may, 'thing')} to check`, count: may };
   return { kind: 'ok', text: 'Ready to download', count: 0 };
@@ -118,7 +120,7 @@ async function ask(p) {
 }
 
 /* ----------------------------------------------------------------- panel -- */
-let about = null;
+let marked = null;
 export function focusOn(p) {
   const edge = holding(p.subject);
   if (edge) { select({ type: 'edge', id: edgeId(edge.parent, edge.child) }); reveal('edge', p.subject); }
@@ -127,18 +129,18 @@ export function focusOn(p) {
 function row(p) {
   const fixes = fixesFor(p), a = answers.get(p.key);
   const run = (fn) => (e) => { e.stopPropagation(); fn(); };
-  return h(`li.check.${p.error ? 'bad' : 'warn'}`, { key: p.key, class: about && p.about.includes(about) ? 'about' : null },
+  return h(`li.check.${p.error ? 'bad' : 'warn'}`, { key: p.key, class: marked && p.about.includes(marked) ? 'about' : null },
     h('button.check-text', { type: 'button', onclick: () => focusOn(p), disabled: !p.about.length },
       icon('alert'), h('span', p.about.length === 1 && !p.message.includes(nameOf(p.about[0])) ? h('strong', nameOf(p.about[0])) : null, p.message)),
     fixes.length || S.boot.assist.enabled ? h('div.fixes', fixes.map(([label, fn]) => h('button.small', { type: 'button', onclick: run(fn) }, label)),
-      S.boot.assist.enabled ? h('button.small.quiet', { type: 'button', disabled: !!a?.waiting, onclick: run(() => ask(p)) }, a?.waiting ? 'Asking…' : 'Ask Claude') : null) : null,
+      S.boot.assist.enabled ? h('button.small.ask', { type: 'button', disabled: !!a?.waiting, onclick: run(() => ask(p)) }, a?.waiting ? 'Asking…' : 'Ask Claude') : null) : null,
     a?.text ? h('div.answer', h('p', a.text), a.patch ? h('button.small', { type: 'button', onclick: run(() => { answers.delete(p.key); commit(a.patch); }) }, 'Make this change') : null) : null);
 }
 export function draw() {
   const host = $('pane-checks');
   if (S.tab !== 'checks' || !S.model) return;
   const list = problems(), must = list.filter((p) => p.error), may = list.filter((p) => !p.error && !p.note), read = list.filter((p) => p.note);
-  const section = (title, items) => items.length > 0 && [h('h3', title), h('ul.checks', items.map(row))];
+  const section = (title, items) => items.length > 0 && [h('h3', title, h('span.sum', String(items.length))), h('ul.checks', items.map(row))];
   render(host, list.length ? [section('Fix before downloading', must), section('About the import', read), section('Worth a look, but optional', may)]
     : h('div.empty', icon('check', 28), h('h3', 'Ready to download'), h('p', 'Ownership adds up and everything on the slide is readable.')));
 }
@@ -158,5 +160,5 @@ export function mount() {
   const tab = () => { $('tab-checks').hidden = !problems().length && S.tab !== 'checks'; };
   on('doc', update);
   on('tab', () => { tab(); draw(); });
-  on('show', ({ about: id }) => { about = id ?? null; draw(); if (id) document.querySelector('.check.about')?.scrollIntoView({ block: 'nearest' }); });
+  on('show', ({ about: id }) => { marked = id ?? null; draw(); if (id) document.querySelector('.check.about')?.scrollIntoView({ block: 'nearest' }); });
 }

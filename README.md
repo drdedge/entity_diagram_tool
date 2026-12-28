@@ -76,6 +76,10 @@ npm start
 - **Start with a blank chart** and build it on the canvas.
 - **Start from an example**, such as a holding stack, guarantor group or fund structure.
 
+The list of charts shows what is in each: companies, countries, how many are obligors, and
+whether anything needs fixing. Press *1 to fix* to open the chart at the problem. With nothing
+selected, the side panel counts roles and countries; press one to select its companies.
+
 Drag a company between two others to change the order, or onto a company to change its
 owner. The layout keeps everything apart and in line as you go
 ([the rules](docs/layout-rules.md)).
@@ -99,7 +103,7 @@ offers what came out readable. It copes with thousands of companies:
 earlier version is kept every ten minutes; *Earlier versions…* shows what has changed since, or
 goes back. *Compare…* does the same with another chart or a spreadsheet, as a list and a slide.
 
-![Importing and starting](media/start.png)
+![The list of charts](media/start.png)
 
 ### Your own template
 
