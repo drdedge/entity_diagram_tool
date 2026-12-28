@@ -3,23 +3,30 @@
 // with ok: false and its findings, marked isError so the agent cannot take it for success;
 // protocol errors are kept for malformed requests.
 //
+// A drawing comes back as a picture as well as a file, so the agent can look at what it made.
+//
 // Files are read and written only inside one folder: STRUCTCHART_ROOT, or the current
-// directory. Paths are checked after following symbolic links.
+// directory. Paths are checked after following symbolic links. Charts in the app are
+// reached by name, as `app:Project Falcon.yaml`, through the app's own store.
 import { constants, realpathSync } from 'node:fs';
-import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as engine from '../src/engine.mjs';
 import { createAssets } from './assets.mjs';
+import { createStore, StoreError } from './store.mjs';
+import { facts, verifyDeck } from '../src/verify.mjs';
 
 const APP = fileURLToPath(new URL('..', import.meta.url));
-const ROOT = realpathSync(resolve(process.env.STRUCTCHART_ROOT || process.cwd()));
+// The native form, because on Windows it alone spells out short names such as C:\Users\LONGNA~1.
+const ROOT = realpathSync.native(resolve(process.env.STRUCTCHART_ROOT || process.cwd()));
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_FILE = 50 * 1024 * 1024, MAX_LINE = 64 * 1024 * 1024;
 const READABLE = ['.yaml', '.yml', '.json', '.csv', '.tsv', '.xlsx', '.xlsm'];
 const DECKS = ['.potx', '.pptx'];
 
-const assets = createAssets({ root: APP, dataDir: resolve(process.env.DATA_DIR ?? join(APP, 'data')) });
+const DATA = resolve(process.env.DATA_DIR ?? join(APP, 'data'));
+const assets = createAssets({ root: APP, dataDir: DATA });
 
 /* ----------------------------------------------------------------- files -- */
 
@@ -45,7 +52,16 @@ async function readInput(path, allowed = READABLE) {
   try { return await file.readFile(); } finally { await file.close(); }
 }
 
-const source = async (path) => ({ name: path.split(/[\\/]/).pop(), bytes: await readInput(path) });
+const APP_CHART = /^app:(?:charts\/)?(.+)$/;
+let appStore;
+const store = () => (appStore ??= createStore({ dataDir: DATA, samplesDir: join(APP, 'samples') }));
+const inApp = async (path) => (await store()).read(`charts/${APP_CHART.exec(path)[1]}`);
+
+async function source(path) {
+  if (!APP_CHART.test(path)) return { name: path.split(/[\\/]/).pop(), bytes: await readInput(path) };
+  const { file, bytes } = await inApp(path);
+  return { name: file, bytes };
+}
 
 /** Where an output will go, checked before any work is done. */
 async function target(path, allowed) {
@@ -80,13 +96,35 @@ const asModelFile = (abs, r) => (/\.json$/i.test(abs) ? `${JSON.stringify(r.mode
 const MODEL = ['.yaml', '.yml', '.json'], SVG = ['.svg'], GEOMETRY = ['.json'], PPTX = ['.pptx'];
 const json = (v) => `${JSON.stringify(v, null, 2)}\n`;
 
+/* -------------------------------------------------------------- pictures -- */
+
+const MAX_PICTURES = 6;
+/** Drawings as pictures the agent sees. `focus` is a company to look at closely. */
+async function pictures(svgs, geometry, focus) {
+  const { toPNG, undrawable } = await import('../src/render/png.mjs');
+  let box;
+  if (focus) {
+    const at = geometry?.nodes.find((n) => n.id === focus || n.text.full_name.toLowerCase() === focus.toLowerCase());
+    if (!at) throw new Refused('unknown-company', `there is no company "${focus}" on this chart; give its id or full name`);
+    const { scale, dx, dy } = geometry.canvas.transform, w = 340, h = w * 9 / 16;
+    box = { x: dx + (at.x + at.w / 2) * scale - w / 2, y: dy + (at.y + at.h / 2) * scale - h / 2, w, h };
+  }
+  const images = [];
+  for (const svg of svgs.slice(0, MAX_PICTURES)) images.push({ type: 'image', data: (await toPNG(svg, { box })).toString('base64'), mimeType: 'image/png' });
+  const blank = svgs.flatMap(undrawable);
+  return { images, note: [svgs.length > MAX_PICTURES && `Only the first ${MAX_PICTURES} of ${svgs.length} pages are pictured.`,
+    blank.length && `The picture cannot show some characters, though PowerPoint will: ${blank.slice(0, 5).join('; ')}`].filter(Boolean).join(' ') || undefined };
+}
+
 /* ----------------------------------------------------------------- tools -- */
 
 const text = (description) => ({ type: 'string', description });
 const flag = (description, byDefault = false) => ({ type: 'boolean', default: byDefault, description });
-const PATH = text('Model (.yaml, .json) or company register (.csv, .tsv, .xlsx), relative to the server folder');
+const PATH = text('Model (.yaml, .json) or company register (.csv, .tsv, .xlsx), relative to the server folder; or app:<file name> for a chart in the app');
+const IMAGE = flag('Return a picture of the result, to look at', true);
 const SHEET = text('Sheet to read from a workbook; the first one if omitted');
 const DRAFT = flag('Produce the chart even with problems, watermarked DRAFT');
+const IMAGES = Symbol('images'); // pictures travel beside the payload, not in it
 const tools = [];
 const tool = (name, title, description, properties, required, annotations, run) => tools.push({ run,
   spec: { name, title, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { title, openWorldHint: false, ...annotations } } });
@@ -99,12 +137,18 @@ tool('lint', 'Check a chart', 'Check a model or register without drawing it: fie
 { path: PATH, sheet: SHEET }, ['path'], READS,
 async (a) => (await engine.lint(await source(a.path), a.base)).payload);
 
+tool('guide', 'How to use this', 'The model format with an example, the spreadsheet columns that are recognised, and how to work: draw, look, check, correct, verify. Read it before writing a model by hand.',
+  {}, [], READS, async () => ({ ok: true, guide: await readFile(new URL('./agent-guide.md', import.meta.url), 'utf8') }));
+
 tool('create', 'Turn any input into a model', 'Read YAML, JSON, nested-tree JSON or a company register (CSV or Excel), check it, and write it as a model the other '
-  + 'tools accept. With `out` it is written to that file (.yaml or .json). Returns ok, format, model_hash, counts, findings and, unless include_yaml is false, the YAML.',
-{ path: PATH, out: text('File to write the model to, .yaml or .json'), sheet: SHEET, include_yaml: flag('Return the YAML text as well', true) }, ['path'], WRITES,
+  + 'tools accept. Give a file as `path`, or the contents themselves as `text`. With `out` it is written to that file (.yaml or .json). Returns ok, format, model_hash, counts, findings and, unless include_yaml is false, the YAML.',
+{ path: PATH, text: text('The contents, instead of a path: a YAML or JSON model, or a register as CSV with a header row'), out: text('File to write the model to, .yaml or .json'), sheet: SHEET,
+  include_yaml: flag('Return the YAML text as well', true) }, [], WRITES,
 async (a) => {
+  if (!a.path === !a.text) throw new Refused('bad-arguments', 'create needs either "path" or "text"');
   const out = a.out && await target(a.out, MODEL);
-  const r = await engine.create(await source(a.path), a.base);
+  const inline = () => ({ name: /^\s*[{[]/.test(a.text) ? 'text.json' : /^\s*(#|---|\w+:)/.test(a.text) ? 'text.yaml' : 'text.csv', text: a.text });
+  const r = await engine.create(a.path ? await source(a.path) : inline(), a.base);
   if (!r.yaml) return r.payload;
   return { ...r.payload, out: out && await write(out, asModelFile(out, r)), yaml: a.include_yaml === false ? undefined : r.yaml };
 });
@@ -118,7 +162,8 @@ tool('update', 'Change a chart', 'Apply a change to a model and check the result
   in_place: flag('Write the change back to the same file'), include_yaml: flag('Return the YAML text as well', true) }, ['path', 'patch'], WRITES,
 async (a) => {
   if (a.in_place && !MODEL.includes(extname(a.path).toLowerCase())) throw new Refused('unsupported-output', 'a register cannot be changed in place; pass `out` with a .yaml name');
-  const out = (a.out || a.in_place) && await target(a.out ?? a.path, MODEL);
+  const ours = a.in_place && !a.out && APP_CHART.test(a.path) && await inApp(a.path);
+  const out = (a.out || a.in_place) && !ours && await target(a.out ?? a.path, MODEL);
   const src = await source(a.path);
   const r = await engine.update(src, a.patch, a.base);
   if (!r.yaml) return r.payload;
@@ -129,43 +174,94 @@ async (a) => {
     const added = r.payload.findings.filter((f) => f.severity === 'error' && !before.has(key(f)));
     if (added.length) return { ...r.payload, ok: false, code: 'lint-errors', findings: added, yaml, reason: `${added[0].message} Nothing was written.` };
   }
-  return { ...r.payload, out: out ? await write(out, asModelFile(out, r)) : undefined, yaml };
+  if (ours) await (await store()).save(ours.path, ours.rev, asModelFile(ours.file, r)); // refused if someone has edited it since
+  return { ...r.payload, out: ours ? a.path : out ? await write(out, asModelFile(out, r)) : undefined, yaml };
 });
 
-tool('render', 'Draw a chart as SVG', 'Lay the chart out and write it as SVG (out/chart.svg unless `out` is given). A chart that would not be legible on one slide is refused with the '
-  + 'reasons, unless allow_draft is set. A refusal is an answer, not a failure to retry: read `findings` and change the model. If `split.available` is true, export it with split.',
-{ path: PATH, out: text('File to write, .svg'), geometry_out: text('Also write the laid-out geometry here, .json'), allow_draft: DRAFT, sheet: SHEET, include_svg: flag('Return the SVG text as well') }, ['path'], WRITES,
+tool('render', 'Draw a chart and look at it', 'Lay the chart out, write it as SVG (out/chart.svg unless `out` is given) and return a picture of it to check by eye. On a large chart use `focus` for a close view of one company and its neighbours. A chart that would not be legible on one slide is refused with the '
+  + 'reasons and no picture, unless allow_draft is set. A refusal is an answer, not a failure to retry: read `findings` and change the model. If `split.available` is true, export it with split.',
+{ path: PATH, out: text('File to write, .svg'), geometry_out: text('Also write the laid-out geometry here, .json'), allow_draft: DRAFT, sheet: SHEET, image: IMAGE,
+  focus: text('Id or name of a company to show close up'), split: flag('Show it as it would be spread over several slides'), include_svg: flag('Return the SVG text as well') }, ['path'], WRITES,
 async (a) => {
+  if (a.split) {
+    const r = await engine.split(await source(a.path), a.base);
+    if (!r.pages) return r.payload;
+    const { images, note } = await pictures(r.pages.map((p) => p.svg), r.pages[0].geometry);
+    return { ...r.payload, picture_note: note, [IMAGES]: a.image === false ? [] : images };
+  }
   const out = await target(a.out ?? 'out/chart.svg', SVG), geo = a.geometry_out && await target(a.geometry_out, GEOMETRY);
   const r = await engine.render(await source(a.path), { ...a.base, draft: a.allow_draft });
   if (!r.svg) return r.payload;
-  return { ...r.payload, out: await write(out, r.svg), geometry_out: geo && await write(geo, json(r.geometry)), svg: a.include_svg ? r.svg : undefined };
+  const { images, note } = a.image === false ? {} : await pictures([r.svg], r.geometry, a.focus);
+  return { ...r.payload, out: await write(out, r.svg), geometry_out: geo && await write(geo, json(r.geometry)), svg: a.include_svg ? r.svg : undefined, picture_note: note, [IMAGES]: images };
+});
+
+tool('facts', 'Read a chart back as statements', 'What the data says, to compare with its source line by line: every company with its direct owners and percentages, and what each owner at the top holds in it through every '
+  + 'route (`through`, worked out by multiplying down the chain; null where a percentage is missing or ownership is circular). A picture can look right and still be wrong: use this to check the figures.',
+{ path: PATH, sheet: SHEET }, ['path'], READS,
+async (a) => {
+  const r = await engine.create(await source(a.path), a.base);
+  return r.model ? { ok: true, stage: 'facts', title: r.model.diagram?.title, as_at: r.model.diagram?.as_at, companies: facts(r.model), findings: r.payload.findings } : r.payload;
 });
 
 tool('diff', 'Compare two versions', 'Compare two versions of a chart: companies added, removed or renamed, percentages changed, holdings added or sold, and changes in group membership, with a table '
   + 'ready for a slide. Either side may be a model or a register. With render it also draws the changes as SVG: additions highlighted, removals faded, percentages shown as "72.4% → 68.1%".',
 { from_path: PATH, to_path: PATH, render: flag('Also draw the comparison'), out: text('File to write the drawing to, .svg'), geometry_out: text('Also write the laid-out geometry here, .json'),
-  title: text('Title for the drawing'), allow_draft: DRAFT }, ['from_path', 'to_path'], WRITES,
+  title: text('Title for the drawing'), allow_draft: DRAFT, image: IMAGE }, ['from_path', 'to_path'], WRITES,
 async (a) => {
   const out = a.render && await target(a.out ?? 'out/diff.svg', SVG), geo = a.render && a.geometry_out && await target(a.geometry_out, GEOMETRY);
   const r = await engine.diff(await source(a.from_path), await source(a.to_path), { ...a.base, render: a.render, title: a.title, draft: a.allow_draft });
   if (!r.svg) return r.payload;
-  return { ...r.payload, out: await write(out, r.svg), geometry_out: geo ? await write(geo, json(r.geometry)) : undefined };
+  return { ...r.payload, out: await write(out, r.svg), geometry_out: geo ? await write(geo, json(r.geometry)) : undefined,
+    [IMAGES]: a.image === false ? [] : (await pictures([r.svg])).images };
 });
 
 tool('export', 'Export to PowerPoint', 'Write the chart as an editable PowerPoint slide (out/chart.pptx unless `out` is given): boxes, connectors and labels are native shapes in the firm\'s template. Refuses a chart '
   + 'that would not be legible, unless allow_draft. With split, a large group becomes an overview slide and one slide per sub-group. With `into` and `slide`, the chart is refreshed inside a copy of an existing deck and '
   + 'the other slides are left alone.',
 { path: PATH, out: text('File to write, .pptx'), template: text('PowerPoint template (.potx or .pptx) to draw into; the house template if omitted'), into: text('Existing deck (.pptx) whose chart is to be refreshed'),
-  slide: { type: 'integer', minimum: 1, description: 'Slide number in that deck' }, split: flag('Spread a large group over several slides'), allow_draft: DRAFT, sheet: SHEET }, ['path'], WRITES,
+  slide: { type: 'integer', minimum: 1, description: 'Slide number in that deck' }, replace_other: flag('Replace the chart on that slide even though it is a different one. Only when the user wants that'), split: flag('Spread a large group over several slides'), allow_draft: DRAFT, sheet: SHEET }, ['path'], WRITES,
 async (a) => {
   const out = await target(a.out ?? 'out/chart.pptx', PPTX);
   const template = a.template && await readInput(a.template, DECKS), into = a.into && await readInput(a.into, DECKS);
-  const r = await engine.exportDeck(await source(a.path), { ...a.base, draft: a.allow_draft, split: a.split, slide: a.slide, into: into || undefined,
+  const r = await engine.exportDeck(await source(a.path), { ...a.base, draft: a.allow_draft, split: a.split, slide: a.slide, into: into || undefined, replace: a.replace_other,
     template: (name) => template ?? assets.template(name) });
   if (!r.bytes) return r.payload;
-  return { ...r.payload, out: await write(out, r.bytes) };
+  // Read the finished file back before calling it done.
+  const { differences } = a.into ? {} : verifyDeck(r.model, r.bytes);
+  return { ...r.payload, out: await write(out, r.bytes), verified: differences && { ok: !differences.length, differences } };
 });
+
+tool('verify', 'Check a deck against its data', 'Open a PowerPoint file and compare what its chart slides say with a model or register: every company, every line and every percentage, read from the file itself. Finds mistakes, edits made by hand in PowerPoint, '
+  + 'and charts that are out of date because the data has moved on. ok is true only when nothing differs. It compares words and lines; it does not judge appearance, so look at a render as well.',
+{ deck: text('PowerPoint file to check, .pptx'), path: PATH, sheet: SHEET }, ['deck', 'path'], READS,
+async (a) => {
+  const bytes = await readInput(a.deck, ['.pptx']), r = await engine.create(await source(a.path), a.base);
+  if (!r.model) return r.payload;
+  const v = verifyDeck(r.model, new Uint8Array(bytes));
+  return { ok: !v.differences.length, stage: 'verify', code: v.differences.length ? 'deck-differs' : undefined, reason: v.differences[0]?.message, ...v };
+});
+
+/** Where the app is, and whether it is running. */
+async function appAddress() {
+  const url = process.env.STRUCTCHART_URL ?? await readFile(join(DATA, 'app.json'), 'utf8').then((t) => JSON.parse(t).url, () => 'http://localhost:8321/');
+  const running = await fetch(new URL('/healthz', url), { signal: AbortSignal.timeout(1500) }).then((r) => r.ok, () => false);
+  return { url, running };
+}
+
+tool('open_in_app', 'Hand a chart to the user', 'Put a copy of a chart in the structchart app, where the user can see it, edit it and download it, and return its address to give them. It is then a chart of its own, called app:<file name>: '
+  + 'render or update it by that name to see or build on what the user has changed.',
+{ path: PATH, title: text('Name for it in the app; the chart title if omitted'), sheet: SHEET }, ['path'], { ...WRITES, destructiveHint: false, idempotentHint: false },
+async (a) => {
+  const r = await engine.create(await source(a.path), { ...a.base, keepNotes: true });
+  if (!r.yaml) return r.payload;
+  const { path } = await (await store()).create(a.title ?? r.model.diagram?.title, r.yaml), { url, running } = await appAddress();
+  return { ok: true, stage: 'open_in_app', chart: `app:${path.slice('charts/'.length)}`, url: `${url}#/${encodeURI(path)}`, app_running: running,
+    note: running ? undefined : 'The app does not seem to be running; the user needs to start structchart before opening the address.' };
+});
+
+tool('list_app_charts', 'Charts in the app', 'The charts the user has in the structchart app, newest first, with the name to use for each.', {}, [], READS,
+  async () => ({ ok: true, charts: (await (await store()).charts()).map(({ path, title, modified }) => ({ chart: `app:${path.slice('charts/'.length)}`, title, modified })) }));
 
 const TYPES = { string: (v) => typeof v === 'string' && v.length > 0, boolean: (v) => typeof v === 'boolean', integer: Number.isInteger,
   object: (v) => v !== null && typeof v === 'object' && !Array.isArray(v) };
@@ -190,15 +286,19 @@ async function call(name, args) {
     const given = checked(found.spec, args);
     payload = await found.run({ ...given, base: { sheet: given.sheet, loadTheme: assets.theme } });
   } catch (e) {
-    payload = e instanceof Refused ? { ...e.payload, stage: name } : { ok: false, stage: name, code: e.code ?? 'internal-error', reason: `${name} failed: ${e.message}` };
+    payload = e instanceof Refused ? { ...e.payload, stage: name } : e instanceof StoreError ? { ok: false, stage: name, code: e.code, reason: e.message } : { ok: false, stage: name, code: e.code ?? 'internal-error', reason: `${name} failed: ${e.message}` };
   }
   const body = JSON.stringify(payload);
-  return { content: [{ type: 'text', text: body }], structuredContent: JSON.parse(body), isError: payload.ok === false };
+  return { content: [{ type: 'text', text: body }, ...payload[IMAGES] ?? []], structuredContent: JSON.parse(body), isError: payload.ok === false };
 }
 
 /* -------------------------------------------------------------- protocol -- */
 
-const INSTRUCTIONS = `structchart draws corporate ownership charts from data and exports them as native PowerPoint. Work on the model: create it (from YAML, JSON or a CSV or Excel register), lint, render, then export. Layout is worked out from the data, so to change the picture, change the model. render and export refuse a chart that would not be legible and say why; pass allow_draft only when a watermarked draft is wanted. Every result has ok, stage, a code on failure, and findings with a severity; ok: false is an answer to act on, not an error to retry. Files are read and written inside ${ROOT}.`;
+const INSTRUCTIONS = `structchart draws corporate ownership charts from data and exports them as native PowerPoint. Layout is worked out from the data, so to change the picture, change the model.
+
+Work in this order. 1: create a model (from a CSV or Excel register, YAML or JSON; call guide for the format). 2: facts, and compare the figures with the source you were given. 3: render, and look at the picture. 4: correct with update, and repeat 2 and 3. 5: export, and check that verified.ok is true. 6: open_in_app if the user will want to edit it.
+
+Never invent or adjust a percentage to make a check pass: ask the user, or say what is missing. render and export refuse a chart that would mislead or not be legible and say why; pass allow_draft only when a watermarked draft is wanted. Every result has ok, a code on failure, and findings with a severity; ok: false is an answer to act on, not an error to retry. Files are read and written inside ${ROOT}.`;
 
 class RpcError extends Error { constructor(code, message) { super(message); this.rpc = code; } }
 
@@ -232,7 +332,8 @@ async function answer(msg) {
 
 async function handle(line) {
   let msg;
-  try { msg = JSON.parse(line); } catch { return { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the line is not valid JSON' } }; }
+  try { msg = JSON.parse(line.replace(/^\uFEFF/, '')); } // Windows PowerShell starts with a byte order mark
+  catch { return { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the line is not valid JSON' } }; }
   if (!Array.isArray(msg)) return answer(msg);
   if (!msg.length) return answer(null);
   const all = [];

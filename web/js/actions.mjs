@@ -33,28 +33,32 @@ export function addSibling(of) {
   return addCompany();
 }
 
-/** Shares after one more owner joins: 100% becomes 50/50, a gap goes to the newcomer,
- * and anything else is left for the person to decide. */
+/** The share of one more owner: what the others leave free. When they already hold 100% it
+ * stays blank, because only the person knows who gave up what. */
 function sharesWith(child) {
   const now = ownersOf(child);
   const sum = now.reduce((a, x) => a + (x.pct ?? 0), 0);
-  if (!now.length) return { pct: 100, others: [] };
-  if (now.length === 1 && now[0].pct === 100) return { pct: 50, others: [{ parent: now[0].parent, child, pct: 50 }] };
+  if (!now.length) return 100;
   const gap = Math.round((100 - sum) * 10000) / 10000;
-  return { pct: gap > 0 ? gap : null, others: [] };
+  return gap > 0 ? gap : null;
 }
 /** `owner` is an existing company's id or, with `name` (or nothing), a new one. */
 export function addOwner(child, { owner, name } = {}) {
   if (owner && ownersOf(child).some((x) => x.parent === owner)) { toast(`${nameOf(owner)} already owns ${nameOf(child)}.`); return null; }
   if (owner && isBelow(owner, child)) { toast(`${nameOf(child)} owns ${nameOf(owner)}, so it cannot also be owned by it.`, { kind: 'warn' }); return null; }
   const id = owner ?? freeId('company');
-  const { pct, others } = sharesWith(child);
-  const patch = { holdings: [...others, { parent: id, child, ...(pct !== null && { pct }) }] };
+  const now = ownersOf(child), pct = sharesWith(child);
+  const patch = { holdings: [{ parent: id, child, ...(pct !== null && { pct }) }] };
   if (!owner) patch.entities = [{ id, name: name || NEW }];
   commit(patch);
-  if (others.length) toast(`Ownership of ${nameOf(child)} split 50 / 50. Double-click a % to change it.`, { actions: [['Undo', undo]] });
-  else if (pct === null) toast(`The other owners of ${nameOf(child)} already hold 100%. Set the new share.`, { kind: 'warn' });
+  if (pct === null) toast(now.length === 1 ? `Now enter the share of ${name || nameOf(id)}. ${nameOf(now[0].parent)} will have the rest.` : `The other owners of ${nameOf(child)} already hold 100%. Set the new share.`, { kind: 'warn', actions: [['Undo', undo]] });
+  else if (name) toast(`Added ${name} as a new company.`, { actions: [['Undo', undo]] });
   return id;
+}
+/** A holding that is meant to stay under 100% says so on the slide, not only here. */
+export function heldByOthers(id, rest) {
+  const n = Math.max(0, ...(S.model.footnotes ?? []).map((f) => f.id)) + 1;
+  return commit({ entities: [{ id, other_holders: `${rest}% held by others`, footnotes: [...(company(id).footnotes ?? []), n] }], footnotes: [{ id: n, text: `The remaining ${rest}% of ${nameOf(id)} is held by others.` }] });
 }
 /** Change one share. With exactly two owners that made 100%, the other one follows. */
 export function setShare(parent, child, pct, { balance = true } = {}) {

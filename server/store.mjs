@@ -1,7 +1,7 @@
 // The workspace: one YAML file per chart in <data>/charts, plus the read-only samples.
 // A chart is addressed as `charts/<file>` or `samples/<file>`; nothing else resolves,
 // so no request can name a file outside those two folders.
-import { mkdir, open, readFile, writeFile, rename, readdir, stat, unlink, link } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, writeFile, rename, readdir, stat, unlink, link } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -28,7 +28,9 @@ export async function createStore({ dataDir, samplesDir }) {
     const at = locate(path);
     let handle;
     try {
-      handle = await open(at.abs, constants.O_RDONLY | constants.O_NOFOLLOW); // never through a symlink
+      // Windows has no O_NOFOLLOW, so there the link is looked for first.
+      if (!constants.O_NOFOLLOW && (await lstat(at.abs)).isSymbolicLink()) throw Object.assign(new Error(), { code: 'ELOOP' });
+      handle = await open(at.abs, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); // never through a symlink
       const bytes = await handle.readFile();
       const text = bytes.toString('utf8');
       return { ...at, name: at.file, bytes, text, rev: revOf(bytes), readOnly: at.kind === 'samples' };
@@ -54,7 +56,8 @@ export async function createStore({ dataDir, samplesDir }) {
     await writeFile(tmp, text, { mode: 0o640 });
     try {
       if (!create) { await rename(tmp, abs); return; }
-      await link(tmp, abs); // fails if the name is taken, unlike rename
+      // Fails if the name is taken, unlike rename. Some network drives have no links.
+      await link(tmp, abs).catch((e) => { if (e.code === 'EEXIST' || e.code === 'ENOSPC') throw e; return writeFile(abs, text, { mode: 0o640, flag: 'wx' }); });
       await unlink(tmp);
     } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
   }

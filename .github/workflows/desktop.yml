@@ -1,0 +1,40 @@
+# The Windows desktop package: built and installed on a real Windows machine whenever it
+# could have changed. Pushing a tag such as v2.1.0 publishes it as a release.
+name: desktop
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths: ['desktop/**', 'server/**', 'src/**', 'web/**', 'package*.json', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: node desktop/build.mjs --release-url "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/latest/download"
+      - name: Install, use, upgrade and remove it in Windows PowerShell 5.1
+        shell: powershell
+        run: .\desktop\test-install.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: structchart-windows, path: dist, retention-days: 14 }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: structchart-windows, path: dist }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "structchart $GITHUB_REF_NAME" \
+            --notes "Windows: download install.ps1 or structchart-win-x64.zip and see the README."

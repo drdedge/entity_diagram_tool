@@ -25,5 +25,8 @@ export const config = {
   jobTimeoutMs: int(env.JOB_TIMEOUT_MS, 20_000),
   maxBodyBytes: int(env.MAX_BODY_MB, 25) * 1024 * 1024,
   maxTextBytes: 2 * 1024 * 1024,
+  // Set by the desktop install: only a browser that was opened with this key gets in, so other
+  // people signed in to the same machine cannot. Empty means no key is asked for.
+  accessKey: env.ACCESS_KEY || '',
   assistKey: env.ANTHROPIC_API_KEY || '',
 };

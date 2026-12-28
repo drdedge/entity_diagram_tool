@@ -6,6 +6,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 
 const data = mkdtempSync(join(tmpdir(), 'structchart-'));
 let child, base, port;
@@ -75,7 +76,7 @@ test('no request can reach outside the workspace', async () => {
 });
 
 test('a symlink in the workspace is not followed', async () => {
-  symlinkSync('/etc/hostname', join(data, 'charts', 'link.yaml'));
+  symlinkSync(fileURLToPath(new URL('../package.json', import.meta.url)), join(data, 'charts', 'link.yaml'));
   assert.equal((await post('/api/open', { path: 'charts/link.yaml' })).status, 400);
 });
 
@@ -162,4 +163,69 @@ test('countries spelled out in a spreadsheet become the codes cards show', async
   const data = Buffer.from('Company,Country,Owned by,%\nA Limited,United Kingdom,,\nB SAS,France,A Limited,100\nC Limited,uk,A Limited,100\nD,Atlantis,A Limited,100\n').toString('base64');
   const made = (await post('/api/import', { name: 'countries.csv', data })).body;
   assert.deepEqual(made.model.entities.map((e) => e.jurisdiction), ['GB', 'FR', 'GB', 'Atlantis']);
+});
+
+test('with an access key, only a browser opened with it gets in', async (t) => {
+  const key = 'a'.repeat(64), dir = mkdtempSync(join(tmpdir(), 'structchart-'));
+  const own = spawn(process.execPath, ['server/index.mjs', '--port', '0', '--data', dir], { cwd: new URL('..', import.meta.url), env: { ...process.env, HOST: '127.0.0.1', ACCESS_KEY: key }, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { own.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
+  const { url } = JSON.parse((await once(own.stdout, 'data'))[0]);
+  const at = async (path, init) => fetch(new URL(path, url), { redirect: 'manual', ...init });
+  for (const path of ['/', '/app.mjs', '/api/bootstrap', '/?key=', `/?key=${'b'.repeat(64)}`, `/api/bootstrap?key=${key}`]) assert.equal((await at(path)).status, 401, path);
+  assert.equal((await at('/healthz')).status, 200);
+  const quit = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
+  assert.equal((await at('/api/quit', quit)).status, 401);
+  const let_in = await at(`/?key=${key}`), cookie = let_in.headers.get('set-cookie');
+  assert.deepEqual([let_in.status, let_in.headers.get('location')], [303, '/']);
+  assert.match(cookie, /HttpOnly; SameSite=Strict/);
+  const headers = { cookie: cookie.split(';')[0] };
+  assert.equal((await at('/', { headers })).status, 200);
+  assert.equal((await at('/api/quit', { ...quit, headers: { ...quit.headers, ...headers } })).status, 200);
+  assert.equal((await once(own, 'exit'))[0], 0);
+});
+
+test('without an access key the server cannot be asked to stop', async () => {
+  assert.equal((await post('/api/quit', {})).status, 404);
+});
+
+test('the version of a chart can be asked for on its own', async () => {
+  const doc = await copy('Version');
+  const rev = async () => (await (await fetch(`${base}/api/rev?path=${encodeURIComponent(doc.path)}`)).json()).rev;
+  assert.equal(await rev(), doc.rev);
+  const edited = (await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { diagram: { title: 'Newer' } } })).body;
+  assert.equal(await rev(), edited.rev);
+});
+
+test('import notes stay with the chart until they are read', async () => {
+  const csv = 'Company,Owner,%,Status\nB,A,100,Dissolved\n';
+  const made = (await post('/api/import', { name: 'group.csv', data: Buffer.from(csv).toString('base64') })).body;
+  const [note] = (await post('/api/open', { path: made.path })).body.model.annotations;
+  assert.equal(note.author, 'import');
+  assert.match(note.text, /Dissolved/);
+  const read = (await post('/api/edit', { path: made.path, rev: made.rev, patch: { remove_annotations: [note] } })).body;
+  assert.equal(read.model.annotations, undefined);
+});
+
+test('a download is of the version on the screen', async () => {
+  const doc = await copy('Stale');
+  const r = await post('/api/edit', { path: doc.path, rev: doc.rev, patch: { diagram: { title: 'Newer' } } });
+  assert.equal((await post('/api/export', { path: doc.path, rev: doc.rev })).status, 409);
+  assert.equal((await post('/api/export', { path: doc.path, rev: r.body.rev })).status, 200);
+});
+
+test('a deck is not taken as a template with its slides, nor another chart replaced unasked', async () => {
+  const one = await copy('One'), deck = (await post('/api/export', { path: one.path })).body.toString('base64');
+  const taken = await post('/api/template', { name: 'IC paper.pptx', data: deck });
+  assert.match(taken.body.reason, /a slide in it/);
+  const two = (await post('/api/create', { title: 'Two', text: 'diagram: {title: Two}\nentities: [{id: x, name: Heron Limited}, {id: y, name: Wren Limited}]\nholdings: [{parent: x, child: y, pct: 100}]\n' })).body;
+  const no = (await post('/api/export', { path: two.path, into: deck })).body;
+  assert.equal(no.code, 'different-chart');
+  assert.match(no.reason, /"One"/);
+  assert.equal((await post('/api/export', { path: two.path, into: deck, replace: true })).body.length > 5000, true);
+  assert.equal((await post('/api/export', { path: one.path, into: deck })).body.length > 5000, true, 'its own chart needs no question');
+});
+
+test('pasted headings are described as they will be read', async () => {
+  const r = (await post('/api/columns', { text: 'Company,Ultimate parent,Immediate parent,Indirect interest %,Direct %\nB,Top,Mid,36,60' })).body;
+  assert.deepEqual([r.from, r.columns.name, r.columns.parent, r.columns.pct], [1, 0, 2, 4]);
 });

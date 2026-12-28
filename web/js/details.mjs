@@ -68,7 +68,7 @@ function companyForm(id) {
       iconButton('close', `Remove ${nameOf(x.parent)} as an owner`, () => commit({ remove_holdings: [{ parent: x.parent, child: id }] }))))),
     owners.length > 1 && sum !== 100 ? h('button.small', { type: 'button', onclick: () => act.splitEqually(id) }, 'Split equally') : null,
     finder(k('add-owner'), owners.length ? '+ Add another owner' : '+ Add an owner', { fresh: true, may: (x) => act.canOwn(x, id) && !owners.some((o) => o.parent === x),
-      choose: (hit, name) => { act.addOwner(id, hit ? { owner: hit } : { name }); if (!hit) toast(`Added ${name} as a new company.`, { actions: [['Undo', undo]] }); },
+      choose: (hit, name) => { act.addOwner(id, hit ? { owner: hit } : { name }); },
       refuse: (name) => (owners.some((o) => nameOf(o.parent) === name) ? `${name} is already an owner.` : `${name} cannot own ${e.name}, because it is owned by it.`) }),
 
     owned.length ? [h('h3', 'Owns'),

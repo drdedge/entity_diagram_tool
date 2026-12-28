@@ -117,6 +117,7 @@ function cellRef(ref) {
 function readSheet(bytes, { strings, kinds, epoch1904 }) {
   const rows = new Map();     // row number -> Map(column number -> text)
   const merges = [];
+  const hidden = new Set();   // row numbers hidden by hand or by a filter
   let rowNo = 0;
   const value = (c) => {
     const type = c.attr('t') || 'n';
@@ -130,10 +131,11 @@ function readSheet(bytes, { strings, kinds, epoch1904 }) {
     if (type === 'e') return raw;
     return numberText(raw, kinds[Number(c.attr('s') || 0)], epoch1904);
   };
-  const { root } = parseXml(bytes, { onClose(el) {
+  const { root } = parseXml(bytes, { maxChildren: 200_000, onClose(el) {
     if (el.local === 'mergeCell') { merges.push(el.attr('ref') || ''); return false; }
     if (el.local !== 'row' || el.parent?.local !== 'sheetData') return true;
     rowNo = Number(el.attr('r')) || rowNo + 1;
+    if (/^(1|true)$/.test(el.attr('hidden') || '')) hidden.add(rowNo);
     let col = 0;
     for (const c of kids(el, 'c')) {
       const at = c.attr('r') ? cellRef(c.attr('r')) : { row: rowNo, col: col + 1 };
@@ -170,18 +172,19 @@ function readSheet(bytes, { strings, kinds, epoch1904 }) {
   let height = 0;
   let width = 0;
   for (const [r, cells] of rows) for (const c of cells.keys()) { height = Math.max(height, r); width = Math.max(width, c); }
-  return Array.from({ length: height }, (_, r) => {
+  return { hidden, rows: Array.from({ length: height }, (_, r) => {
     const cells = rows.get(r + 1);
     return Array.from({ length: width }, (_x, c) => cells?.get(c + 1) ?? '');
-  });
+  }) };
 }
 
 /**
- * Read a worksheet (the first, unless `sheet` names one). Cells come back as the
+ * Read a worksheet: the one `sheet` names, or the first that is not hidden and, if `suits`
+ * is given, that it accepts. A cover sheet is thus passed over. Cells come back as the
  * text a reader would recognise: percentages as "90%", dates as ISO, formulas as
  * their last calculated value.
  */
-export function xlsxRows(bytes, { sheet } = {}) {
+export function xlsxRows(bytes, { sheet, suits } = {}) {
   const parts = readPackage(bytes, LIMITS);
   const book = related(parts, '', 'officeDocument');
   if (!book || !/\.xml$/i.test(book)) throw new XlsxError('not-a-workbook', 'the file is not an Excel workbook (.xlsx or .xlsm)');
@@ -191,11 +194,12 @@ export function xlsxRows(bytes, { sheet } = {}) {
   const rels = new Map(readRels(parts, book).map((r) => [r.id, r]));
   const all = kids(kid(root, 'sheets') ?? { children: [] }, 'sheet').map((s) => {
     const id = s.attrs.find((a) => a.name.endsWith(':id'))?.value;
-    return { name: s.attr('name') || '', rel: rels.get(id) };
+    return { name: s.attr('name') || '', rel: rels.get(id), hidden: /hidden$/i.test(s.attr('state') || '') };
   });
   const sheets = all.map((s) => s.name);
   const wanted = sheet === undefined || sheet === null || sheet === '' ? null : String(sheet);
-  const pick = wanted === null ? all.find((s) => s.rel?.type === 'worksheet') : all.find((s) => s.name === wanted);
+  const usable = all.filter((s) => s.rel?.type === 'worksheet'), shown = usable.filter((s) => !s.hidden);
+  const pick = wanted === null ? shown[0] ?? usable[0] : all.find((s) => s.name === wanted);
   if (!pick) {
     throw new XlsxError('sheet-not-found', wanted === null ? 'the workbook has no worksheets'
       : `sheet "${wanted}" not found; the workbook has ${sheets.map((s) => `"${s}"`).join(', ')}`);
@@ -206,6 +210,14 @@ export function xlsxRows(bytes, { sheet } = {}) {
   const table = related(parts, book, 'sharedStrings');
   if (table) parseXml(parts.get(table), { onClose(el) { if (el.local !== 'si') return true; strings.push(textOf(el)); return false; } });
   const epoch1904 = /^(1|true)$/.test(kid(root, 'workbookPr')?.attr('date1904') || '');
-  const rows = readSheet(parts.get(pick.rel.target), { strings, kinds: readStyles(parts, book), epoch1904 });
-  return { sheet: pick.name, sheets, rows };
+  const about = { strings, kinds: readStyles(parts, book), epoch1904 };
+  const take = (s) => ({ sheet: s.name, sheets, others: shown.filter((x) => x !== s).map((x) => x.name), ...readSheet(parts.get(s.rel.target), about) });
+  const first = take(pick);
+  if (wanted !== null || !suits || shown.length < 2 || suits(first)) return first;
+  for (const s of shown.slice(1, 12)) {
+    if (!parts.has(s.rel.target)) continue;
+    const next = take(s);
+    if (suits(next)) return next;
+  }
+  return first;
 }

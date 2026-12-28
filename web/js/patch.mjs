@@ -3,7 +3,7 @@
 // authority; test/web.test.mjs checks that the two agree on what this page sends.
 const id = (x) => x.id;
 const KEY = { entities: id, holdings: (x) => `${x.parent}->${x.child}`, groups: id, overlays: id, footnotes: id, callouts: (x) => x.target,
-  collapse: (x) => x.id ?? x.label, pins: id, routes: (x) => `${x.parent}:${x.row ?? 0}` };
+  collapse: (x) => x.id ?? x.label, pins: id, routes: (x) => `${x.parent}:${x.row ?? 0}`, annotations: (x) => `${x.target}\n${x.text}` };
 
 function merge(base, patch) {
   const out = { ...base, ...patch };
@@ -44,6 +44,7 @@ export function applyPatch(model, patch) {
     next.holdings = next.holdings.filter((x) => here.has(x.parent) && here.has(x.child));
     for (const list of ['groups', 'overlays', 'collapse']) if (next[list]) next[list] = next[list].map((x) => ({ ...x, members: x.members.filter((m) => here.has(m)) })).filter((x) => x.members.length);
     if (next.pins) next.pins = next.pins.filter((x) => here.has(x.id));
+    if (next.annotations) next.annotations = next.annotations.filter((x) => !patch.remove_entities.includes(x.target));
     if (next.callouts) next.callouts = next.callouts.filter((x) => here.has(x.target));
   }
   for (const list of Object.keys(KEY)) if (list !== 'entities' && list !== 'holdings' && !next[list]?.length) delete next[list];

@@ -5,6 +5,7 @@
 // a later export can find it and replace it. Pure: bytes in, bytes out.
 import { parseXml, serializeXml, escapeText, escapeAttr, stripIllegal } from './xml.mjs';
 import { readPackage, writePackage, readRels, related, relsName, relXml, relativeTarget, REL_NS } from './package.mjs';
+import { fmtPct } from '../core/layout/percent.mjs';
 
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -540,12 +541,26 @@ const manifestEntries = (m) => Object.entries(m).filter(([, v]) => v !== null &&
   .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 const chartName = (geo) => `${TAG}:chart:${String(geo.manifest.model_hash).split(':').pop().slice(0, 12)}`;
 
+/** The chart in words, which is what a screen reader reads out. */
+function inWords(geo) {
+  const name = new Map(geo.nodes.map((n) => [n.id, n.text.full_name ?? n.text.lines.join(' ')]));
+  const says = new Map((geo.labels ?? []).map((l) => [l.edge, l.text]));
+  let out = `Ownership chart of ${name.size} ${name.size === 1 ? 'company' : 'companies'}.`, left = geo.edges.length;
+  for (const e of geo.edges) {
+    const share = says.get(e.id) ?? (typeof e.pct === 'number' ? fmtPct(e.pct) : null);
+    const next = ` ${name.get(e.parent)} owns ${name.get(e.child)}${share ? ` (${share})` : ''}.`;
+    if (out.length + next.length > 1500) return oneLine(`${out} And ${left} more ${left === 1 ? 'holding' : 'holdings'}.`);
+    out += next; left--;
+  }
+  return oneLine(out);
+}
+
 function groupXml(c, geo, id, decl) {
   const x = Math.min(...c.boxes.map((b) => b.x));
   const y = Math.min(...c.boxes.map((b) => b.y));
   const cx = Math.max(...c.boxes.map((b) => b.x + b.cx)) - x;
   const cy = Math.max(...c.boxes.map((b) => b.y + b.cy)) - y;
-  const descr = manifestEntries(geo.manifest).map(([k, v]) => `${k}=${v}`).join(';');
+  const descr = inWords(geo);
   const title = oneLine(`Structure chart: ${geo.furniture?.title?.text ?? ''}`);
   return `<p:grpSp${decl}><p:nvGrpSpPr><p:cNvPr id="${id}" name="${escapeAttr(chartName(geo))}" descr="${escapeAttr(descr)}" title="${escapeAttr(title)}"/>`
     + `<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/>`
@@ -655,7 +670,7 @@ function composeSlide({ geo, theme, draft, size, slots, slide }) {
   if (draft) drawWatermark(c, geo, font);
   const group = groupXml(c, geo, groupId, tree ? declare(tree, ['a', 'p']) : '');
   const info = { ...counts, shapes: c.boxes.length, group_name: chartName(geo), replaced: old.length, filled,
-    oldHash: old.map((g) => /(?:^|;)model_hash=([^;]+)/.exec(cNvPr(g).attr('descr') || '')?.[1]).find(Boolean) };
+    oldHash: old.map((g) => /:chart:([0-9a-f]+)/.exec(cNvPr(g).attr('name') || '')?.[1]).find(Boolean) };
   if (tree) {
     tree.insert(fresh + group, at);
     return { ...info, xml: serializeXml(slide) };
@@ -827,6 +842,7 @@ function create({ list, theme, template, layout: wanted, draft, limits }) {
     warnings.push(`the template has no layout named "${wanted}"; "${layout.name}" was used`);
   }
 
+  if (deck.slides.length) warnings.push(`the template has ${deck.slides.length === 1 ? 'a slide' : `${deck.slides.length} slides`} of its own, which ${deck.slides.length === 1 ? 'comes' : 'come'} before the chart`);
   neutralProperties(deck, list[0]);
   const { root } = deck.doc(deck.main);
   const sz = root.child(P, 'sldSz');
@@ -852,7 +868,17 @@ function create({ list, theme, template, layout: wanted, draft, limits }) {
   return { deck, done, layout, warnings, mode: 'create', first: deck.slides.length - list.length + 1 };
 }
 
-function refresh({ list, theme, into, slide, draft, limits }) {
+const squeeze = (s) => s.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|apos);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[e]).replace(/\s+/g, '').toLowerCase();
+
+/** The title of the chart on a slide when it is plainly another one, or null. */
+function otherChart(xml, geo) {
+  const title = /title="Structure chart: ([^"]*)"/.exec(xml)?.[1];
+  if (title === undefined || squeeze(title) === squeeze(geo.furniture?.title?.text ?? '')) return null;
+  const words = squeeze(xml), names = geo.nodes.map((n) => squeeze((n.text?.lines ?? n.lines ?? [n.name ?? '']).map((l) => l.text ?? l).join('')));
+  return names.filter((n) => n && words.includes(n)).length * 2 < names.length ? title.replace(/&amp;/g, '&') : null;
+}
+
+function refresh({ list, theme, into, slide, replace, draft, limits }) {
   if (list.length > 1) {
     throw new ExportError('pages-into-deck', 'a chart split over several pages cannot refresh a slide in place; export it as a new deck');
   }
@@ -876,6 +902,8 @@ function refresh({ list, theme, into, slide, draft, limits }) {
     throw new ExportError('slide-out-of-range', `slide ${slide} was requested; the deck has ${count} slide${count === 1 ? '' : 's'}`);
   }
   const part = deck.slides[n - 1];
+  const other = !replace && holds[n - 1] && otherChart(text.decode(deck.parts.get(part)), geo);
+  if (other) throw new ExportError('different-chart', `slide ${n} holds a different chart, "${other}"`);
   const layoutPart = related(deck.parts, part, 'slideLayout');
   const layout = layoutPart ? deck.layout(layoutPart) : { name: null, slots: [] };
   const r = composeSlide({ geo, theme, draft, size: deck.size, slots: layout.slots, slide: deck.doc(part) });
@@ -885,8 +913,8 @@ function refresh({ list, theme, into, slide, draft, limits }) {
   // Update this chart's manifest, leaving those of charts on other slides alone.
   const others = deck.slides.filter((s, i) => i !== n - 1 && holds[i]).map((s) => text.decode(deck.parts.get(s)));
   const all = deck.manifests();
-  const free = all.filter((m) => !others.some((s) => m.hash && s.includes(m.hash)));
-  const mine = free.find((m) => m.hash === r.oldHash) ?? (r.replaced && !others.length ? free[0] : null);
+  const free = all.filter((m) => !others.some((s) => m.hash && s.includes(`:chart:${m.hash.split(':').pop().slice(0, 12)}`)));
+  const mine = free.find((m) => r.oldHash && m.hash?.split(':').pop().startsWith(r.oldHash)) ?? (r.replaced && !others.length ? free[0] : null);
   if (mine) deck.parts.set(mine.part, utf8.encode(manifestXml(geo.manifest)));
   else deck.addManifest(geo.manifest);
   return { deck, done: [r], layout, warnings: [], mode: 'refresh', first: n };
@@ -901,14 +929,14 @@ function refresh({ list, theme, into, slide, draft, limits }) {
  * its bytes. Otherwise a new deck is made from `template`. Refusals throw an Error
  * with a `code`.
  */
-export function exportPptx({ geometry, pages, theme, template, into, layout, slide, draft = false, limits } = {}) {
+export function exportPptx({ geometry, pages, theme, template, into, layout, slide, replace = false, draft = false, limits } = {}) {
   const list = pages ?? (geometry ? [geometry] : []);
   if (!list.length || list.some((g) => !g?.nodes?.length || !g.canvas || !g.manifest)) {
     throw new ExportError('bad-geometry', 'there is no laid-out chart to export');
   }
   const run = { list, theme, draft: !!draft, limits };
   const { deck, done, layout: used, warnings, mode, first } = into
-    ? refresh({ ...run, into, slide })
+    ? refresh({ ...run, into, slide, replace })
     : create({ ...run, template, layout: layout || 'Structure Chart' });
   const { k } = fitTo(deck.size, list[0].canvas);
   if (k !== 1) warnings.push(`the slide size differs from the theme's; the chart was scaled to ${Math.round(k * 100)}%`);

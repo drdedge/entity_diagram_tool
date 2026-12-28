@@ -12,7 +12,7 @@ const USAGE = [
   'structchart lint     <model.yaml | model.json | register.csv | register.xlsx>',
   'structchart create   <any input> --out model.yaml [--sheet name]',
   'structchart render   <model> --out chart.svg [--geometry g.json] [--allow-draft]',
-  'structchart export   <model> --out chart.pptx [--template t.potx] [--into deck.pptx --slide N] [--split] [--allow-draft]',
+  'structchart export   <model> --out chart.pptx [--template t.potx] [--into deck.pptx --slide N [--replace]] [--split] [--allow-draft]',
   'structchart update   <model> --patch patch.json | --patch-json \'{...}\' [--out new.yaml | --in-place]',
   'structchart diff     --from a.yaml --to b.yaml [--render --out diff.svg]',
   'structchart geometry <model> --out geometry.json [--layout-hint \'{"row_target":2}\']',
@@ -89,7 +89,7 @@ const commands = {
   async export() {
     const r = await engine.exportDeck(source(model), { ...base, draft: flags['allow-draft'], split: flags.split,
       template: (name) => (flags.template ? read(flags.template, 'template') : assets.template(name)),
-      into: flags.into && read(flags.into, 'deck'), slide: flags.slide === undefined ? undefined : Number(flags.slide) });
+      into: flags.into && read(flags.into, 'deck'), replace: flags.replace, slide: flags.slide === undefined ? undefined : Number(flags.slide) });
     if (!r.bytes) return r.payload;
     return { ...r.payload, out: write(flags.out ?? 'out/chart.pptx', r.bytes) };
   },
